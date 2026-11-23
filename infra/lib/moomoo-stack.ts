@@ -12,7 +12,7 @@ export interface MooMooStackProps extends cdk.StackProps {
   githubRepo: string;
   /** Secrets Manager secret holding a GitHub token that Amplify uses to read the repo. */
   githubTokenSecretName: string;
-  /** Branch that deploys to the public link. */
+  /** Branch that deploys to the public link. Day-to-day work on main does not deploy. */
   branch: string;
   /** Email that gets the spending alerts. */
   alertEmail: string;
@@ -22,7 +22,7 @@ export interface MooMooStackProps extends cdk.StackProps {
 
 /**
  * Everything MooMoo needs on AWS:
- * - Amplify Hosting (Next.js SSR), auto-deploying from GitHub on every push to `branch`
+ * - Amplify Hosting (Next.js SSR), deploying from GitHub on every push to the release branch
  * - Postgres on RDS for Prisma
  * - a private S3 bucket for menu and bill photos
  * - an IAM role the server code runs as, allowed to call Bedrock and use the bucket
@@ -132,6 +132,8 @@ export class MooMooStack extends cdk.Stack {
         { name: 'AMPLIFY_MONOREPO_APP_ROOT', value: 'apps/web' },
         { name: 'APP_REGION', value: this.region },
         { name: 'S3_BUCKET', value: uploads.bucketName },
+        { name: 'STORAGE_DRIVER', value: 's3' },
+        { name: 'AI_PROVIDER', value: 'bedrock' },
         { name: 'DATABASE_URL', value: databaseUrl },
       ],
     });

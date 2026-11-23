@@ -1,10 +1,12 @@
 # Hạ tầng AWS của MooMoo
 
+Hằng ngày cả đội code và chạy thử **trên máy mình** (xem [README gốc](../README.md)), không tốn tiền AWS. Chỉ tạo hạ tầng AWS khi cần bản chạy online để nộp bài, và xóa ngay sau chung kết.
+
 Toàn bộ hạ tầng được viết bằng AWS CDK (TypeScript) trong thư mục này. Một lệnh `deploy` tạo ra:
 
 | Thành phần | Dịch vụ AWS | Ghi chú |
 |---|---|---|
-| Web (Next.js, có server) | Amplify Hosting | Tự build và deploy mỗi lần push lên `main` |
+| Web (Next.js, có server) | Amplify Hosting | Chỉ build và deploy khi push lên nhánh `release` |
 | Cơ sở dữ liệu | RDS Postgres 16, `db.t4g.micro` | Mật khẩu tự sinh, lưu ở Secrets Manager (`moomoo/db`), bắt buộc TLS |
 | Ảnh menu / bill | S3 bucket riêng tư | Trình duyệt upload thẳng bằng presigned URL |
 | Quyền gọi AI | IAM role cho server | Được gọi Bedrock và đọc/ghi bucket |
@@ -37,13 +39,33 @@ pnpm infra:deploy -c alertEmail=<email-cua-ban>
 
 Khi xong, CDK in ra `WebUrl`, `AmplifyAppId`, `UploadsBucket`, `DbEndpoint`, `DbSecretArn`.
 
-Amplify không tự build lần đầu. Sau khi code đã có trên `main`, chạy:
+## Phát hành một bản
+
+Code trên `main` không tự lên AWS. Khi muốn đưa bản hiện tại lên link online:
 
 ```bash
-aws amplify start-job --app-id <AmplifyAppId> --branch-name main --job-type RELEASE
+git push origin main:release
 ```
 
-Mở `WebUrl` sẽ thấy trang chào, và `WebUrl/api/health` trả về `"database": true, "bucket": true`. Từ đó mỗi lần push lên `main` sẽ tự deploy.
+Amplify thấy nhánh `release` thay đổi và tự build, deploy (vài phút). Lần đầu, nếu Amplify chưa chạy, bấm **Run job** trong Amplify console hoặc:
+
+```bash
+aws amplify start-job --app-id <AmplifyAppId> --branch-name release --job-type RELEASE
+```
+
+Mở `WebUrl` sẽ thấy trang chào, và `WebUrl/api/health` trả về `"database": true, "storage": "s3", "ai": "bedrock"`.
+
+## Lịch đề xuất để tốn ít nhất
+
+| Khi nào | Làm gì |
+|---|---|
+| Đến khoảng 01/12 | Chỉ chạy local, AWS = 0 đồng |
+| 01/12 | `deploy` hạ tầng, `push main:release`, kiểm thử trên link thật |
+| 03/12 | Bản nộp: `push main:release` lần cuối rồi đóng băng |
+| Đến 11/12 | Giữ link chạy cho giám khảo |
+| Sau 11/12 | `pnpm infra:destroy` |
+
+Chạy khoảng 11 ngày nên tổng chi phí dự kiến vài USD đến khoảng 10 USD (chủ yếu là database).
 
 ## Chi phí và giới hạn tiêu tiền
 
@@ -77,7 +99,7 @@ aws secretsmanager get-secret-value --secret-id moomoo/db --query SecretString -
 # postgresql://moomoo_admin:<password>@<host>:5432/moomoo?sslmode=require
 ```
 
-Ghi vào `apps/web/.env.local` (đã bị `.gitignore` chặn).
+Dùng khi cần chạy migration lên DB thật. Không ghi vào `apps/web/.env.local` khi code hằng ngày, vì local dùng Postgres trong Docker.
 
 ## Sửa hạ tầng
 
@@ -98,7 +120,7 @@ CI chạy `cdk synth` trên mỗi PR, nên lỗi cú pháp trong `infra/` sẽ b
 ## Xóa
 
 ```bash
-pnpm --filter infra destroy
+pnpm infra:destroy
 ```
 
 RDS để lại một snapshot cuối và bucket ảnh được giữ lại (vài cent mỗi tháng), xóa tay trong console nếu không cần.
