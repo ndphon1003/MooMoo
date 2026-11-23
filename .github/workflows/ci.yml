@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck web
+        run: pnpm --filter web typecheck
+      - name: Build web
+        run: pnpm --filter web build
+      - name: Typecheck infra
+        run: pnpm --filter infra typecheck
+      - name: Synthesize AWS stack
+        run: pnpm --filter infra synth -q

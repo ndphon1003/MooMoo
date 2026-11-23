@@ -1,0 +1,11 @@
+{
+  "name": "moomoo",
+  "private": true,
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "dev": "pnpm --filter web dev",
+    "build": "pnpm --filter web build",
+    "infra:synth": "pnpm --filter infra synth",
+    "infra:deploy": "pnpm --filter infra deploy"
+  }
+}
