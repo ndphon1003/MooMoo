@@ -8,6 +8,7 @@ Toàn bộ hạ tầng được viết bằng AWS CDK (TypeScript) trong thư m�
 | Cơ sở dữ liệu | RDS Postgres 16, `db.t4g.micro` | Mật khẩu tự sinh, lưu ở Secrets Manager (`moomoo/db`), bắt buộc TLS |
 | Ảnh menu / bill | S3 bucket riêng tư | Trình duyệt upload thẳng bằng presigned URL |
 | Quyền gọi AI | IAM role cho server | Được gọi Bedrock và đọc/ghi bucket |
+| Chặn tiêu tiền | AWS Budgets | Giới hạn tháng, email cảnh báo, tự cắt AI và tắt DB khi chạm trần |
 
 Region mặc định: `ap-southeast-1` (Singapore). Đổi bằng `-c region=...` khi deploy, hoặc sửa `cdk.json`.
 
@@ -29,8 +30,9 @@ aws secretsmanager create-secret --name moomoo/github-token --secret-string '<to
 # 2. Chuẩn bị CDK cho tài khoản + region (chỉ làm một lần)
 pnpm --filter infra exec cdk bootstrap
 
-# 3. Tạo hạ tầng (khoảng 10 phút, phần lâu nhất là RDS)
-pnpm infra:deploy
+# 3. Tạo hạ tầng (khoảng 10 phút, phần lâu nhất là RDS).
+#    alertEmail là email nhận cảnh báo chi phí, bắt buộc.
+pnpm infra:deploy -c alertEmail=<email-cua-ban>
 ```
 
 Khi xong, CDK in ra `WebUrl`, `AmplifyAppId`, `UploadsBucket`, `DbEndpoint`, `DbSecretArn`.
@@ -42,6 +44,31 @@ aws amplify start-job --app-id <AmplifyAppId> --branch-name main --job-type RELE
 ```
 
 Mở `WebUrl` sẽ thấy trang chào, và `WebUrl/api/health` trả về `"database": true, "bucket": true`. Từ đó mỗi lần push lên `main` sẽ tự deploy.
+
+## Chi phí và giới hạn tiêu tiền
+
+Mặc định trần là **20 USD/tháng** (sửa `monthlyBudgetUsd` trong `cdk.json`, hoặc `-c monthlyBudgetUsd=10`).
+
+| Mức | Chuyện gì xảy ra |
+|---|---|
+| Đã tiêu 50% và 80% | Email cảnh báo |
+| Dự báo sẽ vượt 100% trong tháng | Email cảnh báo |
+| Đã tiêu 100% | Tự động: chặn mọi lệnh gọi AI (Bedrock) và upload ảnh, **tắt database**. Trang web vẫn mở nhưng không chạy được luồng chính. Có email báo. |
+
+Chi phí cố định duy nhất là database (`db.t4g.micro`, cỡ 15 đến 20 USD nếu chạy cả tháng; nếu tài khoản còn free tier thì gần như 0). S3, Amplify và Bedrock tính theo lượng dùng, với lượng dùng của bản thi là vài USD.
+
+**Giới hạn cần biết:** AWS chỉ cập nhật số liệu chi phí vài lần mỗi ngày (có thể trễ 8 đến 12 giờ), nên trần này không chặn tức thì. Nếu có vòng lặp gọi AI liên tục, tiền có thể vượt trần một chút trước khi bị chặn. Vì vậy code AI cũng nên tự giới hạn số lượt gọi (xem các issue AI).
+
+Khi bị chặn, mở lại bằng cách:
+
+```bash
+# Gỡ chính sách chặn AI khỏi role (tên đầy đủ xem trong IAM console, bắt đầu bằng MooMoo-SpendingKillSwitch)
+aws iam detach-role-policy --role-name <ComputeRole> --policy-arn <SpendingKillSwitch ARN>
+# Bật lại database
+aws rds start-db-instance --db-instance-identifier <id>
+```
+
+Lưu ý: RDS đang tắt sẽ tự bật lại sau 7 ngày. Sau chung kết (11/12) nhớ chạy `destroy` (mục cuối) để không tốn thêm.
 
 ## Lấy DATABASE_URL để chạy Prisma từ máy
 
@@ -65,7 +92,7 @@ CI chạy `cdk synth` trên mỗi PR, nên lỗi cú pháp trong `infra/` sẽ b
 
 - **Database mở ra internet.** Server của Amplify không có IP cố định và không vào được VPC, nên RDS phải public. Bù lại: mật khẩu dài tự sinh, chỉ nhận kết nối TLS. Đủ cho bản thi; nếu làm thật thì chuyển sang RDS Proxy/VPC hoặc server chạy trong VPC.
 - **`DATABASE_URL` hiện trong Amplify console** (mục Environment variables) cho ai có quyền vào tài khoản AWS.
-- **Chi phí ước tính** khi chạy cả tháng: RDS micro khoảng 15 USD, còn lại (S3, Amplify, Bedrock) tính theo lượng dùng.
+- **Ảnh tự xóa sau 60 ngày** để bucket không phình ra.
 - **Nếu Sandbox chặn một dịch vụ** (ví dụ RDS hoặc Amplify): ghi vào issue "Kiểm tra AWS Sandbox và chọn nơi host", phương án dự phòng là Neon/Supabase cho DB và Vercel cho web.
 
 ## Xóa
@@ -74,4 +101,4 @@ CI chạy `cdk synth` trên mỗi PR, nên lỗi cú pháp trong `infra/` sẽ b
 pnpm --filter infra destroy
 ```
 
-RDS để lại một snapshot cuối và bucket ảnh được giữ lại, xóa tay nếu không cần.
+RDS để lại một snapshot cuối và bucket ảnh được giữ lại (vài cent mỗi tháng), xóa tay trong console nếu không cần.
