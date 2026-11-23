@@ -4,13 +4,13 @@ Hằng ngày cả đội code và chạy thử **trên máy mình** (xem [README
 
 Toàn bộ hạ tầng được viết bằng AWS CDK (TypeScript) trong thư mục này. Một lệnh `deploy` tạo ra:
 
-| Thành phần | Dịch vụ AWS | Ghi chú |
-|---|---|---|
-| Web (Next.js, có server) | Amplify Hosting | Chỉ build và deploy khi push lên nhánh `release` |
-| Cơ sở dữ liệu | RDS Postgres 16, `db.t4g.micro` | Mật khẩu tự sinh, lưu ở Secrets Manager (`moomoo/db`), bắt buộc TLS |
-| Ảnh menu / bill | S3 bucket riêng tư | Trình duyệt upload thẳng bằng presigned URL |
-| Quyền gọi AI | IAM role cho server | Được gọi Bedrock và đọc/ghi bucket |
-| Chặn tiêu tiền | AWS Budgets | Giới hạn tháng, email cảnh báo, tự cắt AI và tắt DB khi chạm trần |
+| Thành phần               | Dịch vụ AWS                     | Ghi chú                                                             |
+| ------------------------ | ------------------------------- | ------------------------------------------------------------------- |
+| Web (Next.js, có server) | Amplify Hosting                 | Chỉ build và deploy khi push lên nhánh `release`                    |
+| Cơ sở dữ liệu            | RDS Postgres 16, `db.t4g.micro` | Mật khẩu tự sinh, lưu ở Secrets Manager (`moomoo/db`), bắt buộc TLS |
+| Ảnh menu / bill          | S3 bucket riêng tư              | Trình duyệt upload thẳng bằng presigned URL                         |
+| Quyền gọi AI             | IAM role cho server             | Được gọi Bedrock và đọc/ghi bucket                                  |
+| Chặn tiêu tiền           | AWS Budgets                     | Giới hạn tháng, email cảnh báo, tự cắt AI và tắt DB khi chạm trần   |
 
 Region mặc định: `ap-southeast-1` (Singapore). Đổi bằng `-c region=...` khi deploy, hoặc sửa `cdk.json`.
 
@@ -43,11 +43,15 @@ Khi xong, CDK in ra `WebUrl`, `AmplifyAppId`, `UploadsBucket`, `DbEndpoint`, `Db
 
 Code trên `main` không tự lên AWS. Khi muốn đưa bản hiện tại lên link online:
 
-```bash
-git push origin main:release
-```
+Tạo một phiên bản trên GitHub: **Releases → Draft a new release**, tạo tag mới dạng `v0.1.0` từ `main`, rồi **Publish release**.
 
-Amplify thấy nhánh `release` thay đổi và tự build, deploy (vài phút). Lần đầu, nếu Amplify chưa chạy, bấm **Run job** trong Amplify console hoặc:
+Workflow `Release` sẽ chạy lại toàn bộ kiểm tra trên đúng commit đó. Chỉ khi tất cả đạt, nó mới chuyển nhánh `release` tới phiên bản này. Amplify thấy nhánh `release` thay đổi và tự build, deploy (vài phút). Nó sẽ từ chối nếu:
+
+- tag không bắt đầu bằng `v`, hoặc là pre-release
+- tag không nằm trên `main`
+- đã qua hạn nộp 03/12 23:59:59 (trừ khi đặt biến repo `ALLOW_AFTER_FREEZE=true`, chỉ khi BTC cho phép)
+
+Không ai cần quyền AWS trên GitHub, và không nên push thẳng lên nhánh `release`. Lần đầu, nếu Amplify chưa chạy, bấm **Run job** trong Amplify console hoặc:
 
 ```bash
 aws amplify start-job --app-id <AmplifyAppId> --branch-name release --job-type RELEASE
@@ -57,13 +61,13 @@ Mở `WebUrl` sẽ thấy trang chào, và `WebUrl/api/health` trả về `"data
 
 ## Lịch đề xuất để tốn ít nhất
 
-| Khi nào | Làm gì |
-|---|---|
-| Đến khoảng 01/12 | Chỉ chạy local, AWS = 0 đồng |
-| 01/12 | `deploy` hạ tầng, `push main:release`, kiểm thử trên link thật |
-| 03/12 | Bản nộp: `push main:release` lần cuối rồi đóng băng |
-| Đến 11/12 | Giữ link chạy cho giám khảo |
-| Sau 11/12 | `pnpm infra:destroy` |
+| Khi nào          | Làm gì                                                         |
+| ---------------- | -------------------------------------------------------------- |
+| Đến khoảng 01/12 | Chỉ chạy local, AWS = 0 đồng                                   |
+| 01/12            | `deploy` hạ tầng, phát hành `v0.1.0`, kiểm thử trên link thật  |
+| 03/12            | Bản nộp: phát hành `v1.0.0` trước hạn, sau đó workflow tự khóa |
+| Đến 11/12        | Giữ link chạy cho giám khảo                                    |
+| Sau 11/12        | `pnpm infra:destroy`                                           |
 
 Chạy khoảng 11 ngày nên tổng chi phí dự kiến vài USD đến khoảng 10 USD (chủ yếu là database).
 
@@ -71,11 +75,11 @@ Chạy khoảng 11 ngày nên tổng chi phí dự kiến vài USD đến khoả
 
 Mặc định trần là **20 USD/tháng** (sửa `monthlyBudgetUsd` trong `cdk.json`, hoặc `-c monthlyBudgetUsd=10`).
 
-| Mức | Chuyện gì xảy ra |
-|---|---|
-| Đã tiêu 50% và 80% | Email cảnh báo |
-| Dự báo sẽ vượt 100% trong tháng | Email cảnh báo |
-| Đã tiêu 100% | Tự động: chặn mọi lệnh gọi AI (Bedrock) và upload ảnh, **tắt database**. Trang web vẫn mở nhưng không chạy được luồng chính. Có email báo. |
+| Mức                             | Chuyện gì xảy ra                                                                                                                           |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Đã tiêu 50% và 80%              | Email cảnh báo                                                                                                                             |
+| Dự báo sẽ vượt 100% trong tháng | Email cảnh báo                                                                                                                             |
+| Đã tiêu 100%                    | Tự động: chặn mọi lệnh gọi AI (Bedrock) và upload ảnh, **tắt database**. Trang web vẫn mở nhưng không chạy được luồng chính. Có email báo. |
 
 Chi phí cố định duy nhất là database (`db.t4g.micro`, cỡ 15 đến 20 USD nếu chạy cả tháng; nếu tài khoản còn free tier thì gần như 0). S3, Amplify và Bedrock tính theo lượng dùng, với lượng dùng của bản thi là vài USD.
 

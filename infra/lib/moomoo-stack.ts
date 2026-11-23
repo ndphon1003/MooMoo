@@ -44,7 +44,11 @@ export class MooMooStack extends cdk.Stack {
     // Amplify's SSR compute has no fixed IPs and can't join a VPC, so the database is reachable
     // from the internet. It is protected by a long generated password and TLS-only connections.
     const dbSg = new ec2.SecurityGroup(this, 'DbSg', { vpc, description: 'Postgres for MooMoo' });
-    dbSg.addIngressRule(ec2.Peer.anyIpv4(), ec2.Port.tcp(5432), 'Postgres over TLS (Amplify has no fixed IPs)');
+    dbSg.addIngressRule(
+      ec2.Peer.anyIpv4(),
+      ec2.Port.tcp(5432),
+      'Postgres over TLS (Amplify has no fixed IPs)',
+    );
 
     const dbUser = 'moomoo_admin';
     const dbName = 'moomoo';
@@ -150,7 +154,12 @@ export class MooMooStack extends cdk.Stack {
     const budgetName = 'moomoo-monthly';
     const email = [{ subscriptionType: 'EMAIL', address: props.alertEmail }];
     const alert = (type: 'ACTUAL' | 'FORECASTED', percent: number) => ({
-      notification: { notificationType: type, comparisonOperator: 'GREATER_THAN', threshold: percent, thresholdType: 'PERCENTAGE' },
+      notification: {
+        notificationType: type,
+        comparisonOperator: 'GREATER_THAN',
+        threshold: percent,
+        thresholdType: 'PERCENTAGE',
+      },
       subscribers: email,
     });
     const budget = new budgets.CfnBudget(this, 'Budget', {
@@ -190,7 +199,9 @@ export class MooMooStack extends cdk.Stack {
       notificationType: 'ACTUAL',
       approvalModel: 'AUTOMATIC',
       executionRoleArn: budgetActionsRole.roleArn,
-      definition: { iamActionDefinition: { policyArn: killSwitch.managedPolicyArn, roles: [computeRole.roleName] } },
+      definition: {
+        iamActionDefinition: { policyArn: killSwitch.managedPolicyArn, roles: [computeRole.roleName] },
+      },
       subscribers: [{ type: 'EMAIL', address: props.alertEmail }],
     });
     // At 100%: stop the database, the one thing that costs money every hour.
@@ -202,7 +213,11 @@ export class MooMooStack extends cdk.Stack {
       approvalModel: 'AUTOMATIC',
       executionRoleArn: budgetActionsRole.roleArn,
       definition: {
-        ssmActionDefinition: { subtype: 'STOP_RDS_INSTANCES', region: this.region, instanceIds: [db.instanceIdentifier] },
+        ssmActionDefinition: {
+          subtype: 'STOP_RDS_INSTANCES',
+          region: this.region,
+          instanceIds: [db.instanceIdentifier],
+        },
       },
       subscribers: [{ type: 'EMAIL', address: props.alertEmail }],
     });
