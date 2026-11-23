@@ -23,4 +23,4 @@ jobs:
       - name: Typecheck infra
         run: pnpm --filter infra typecheck
       - name: Synthesize AWS stack
-        run: pnpm --filter infra synth -q -c alertEmail=ci@example.com
+        run: pnpm --filter infra synth -q

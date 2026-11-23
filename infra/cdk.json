@@ -4,7 +4,6 @@
     "region": "ap-southeast-1",
     "githubRepo": "https://github.com/RainyinSaiGon/MooMoo",
     "githubTokenSecretName": "moomoo/github-token",
-    "branch": "release",
-    "monthlyBudgetUsd": "20"
+    "branch": "main"
   }
 }
