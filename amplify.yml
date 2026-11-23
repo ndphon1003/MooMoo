@@ -1,0 +1,24 @@
+# Build steps for AWS Amplify Hosting (the app itself is created by infra/).
+version: 1
+applications:
+  - appRoot: apps/web
+    frontend:
+      phases:
+        preBuild:
+          commands:
+            - corepack enable
+            - pnpm install --frozen-lockfile
+        build:
+          commands:
+            # Amplify only exposes its environment variables at build time.
+            # Copy the ones the server needs at runtime into .env.production.
+            - env | grep -E '^(APP_REGION|S3_BUCKET|DATABASE_URL)=' >> .env.production || true
+            - pnpm run build
+      artifacts:
+        baseDirectory: .next
+        files:
+          - '**/*'
+      cache:
+        paths:
+          - node_modules/**/*
+          - .next/cache/**/*
