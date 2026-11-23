@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as amplify from 'aws-cdk-lib/aws-amplify';
+import * as budgets from 'aws-cdk-lib/aws-budgets';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as rds from 'aws-cdk-lib/aws-rds';
@@ -11,16 +12,22 @@ export interface MooMooStackProps extends cdk.StackProps {
   githubRepo: string;
   /** Secrets Manager secret holding a GitHub token that Amplify uses to read the repo. */
   githubTokenSecretName: string;
-  /** Branch that deploys to the public link. */
+  /** Branch that deploys to the public link. Day-to-day work on main does not deploy. */
   branch: string;
+  /** Email that gets the spending alerts. */
+  alertEmail: string;
+  /** Monthly spending limit in USD. At 100% the AI and uploads are cut off and the database is stopped. */
+  monthlyBudgetUsd: number;
 }
 
 /**
  * Everything MooMoo needs on AWS:
- * - Amplify Hosting (Next.js SSR), auto-deploying from GitHub on every push to `branch`
+ * - Amplify Hosting (Next.js SSR), deploying from GitHub on every push to the release branch
  * - Postgres on RDS for Prisma
  * - a private S3 bucket for menu and bill photos
  * - an IAM role the server code runs as, allowed to call Bedrock and use the bucket
+ * - a monthly budget that emails alerts and, once the limit is reached, cuts off Bedrock and
+ *   uploads and stops the database, so a bug or abuse can't run up a bill
  */
 export class MooMooStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: MooMooStackProps) {
@@ -60,7 +67,6 @@ export class MooMooStack extends cdk.Stack {
         parameters: { 'rds.force_ssl': '1' },
       }),
       allocatedStorage: 20,
-      maxAllocatedStorage: 50,
       storageEncrypted: true,
       backupRetention: cdk.Duration.days(1),
       deletionProtection: false,
@@ -90,6 +96,10 @@ export class MooMooStack extends cdk.Stack {
           allowedHeaders: ['*'],
           maxAge: 3000,
         },
+      ],
+      lifecycleRules: [
+        // Photos are only needed while a bill is being settled; old ones cost money for nothing.
+        { expiration: cdk.Duration.days(60), abortIncompleteMultipartUploadAfter: cdk.Duration.days(1) },
       ],
       removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
@@ -122,6 +132,8 @@ export class MooMooStack extends cdk.Stack {
         { name: 'AMPLIFY_MONOREPO_APP_ROOT', value: 'apps/web' },
         { name: 'APP_REGION', value: this.region },
         { name: 'S3_BUCKET', value: uploads.bucketName },
+        { name: 'STORAGE_DRIVER', value: 's3' },
+        { name: 'AI_PROVIDER', value: 'bedrock' },
         { name: 'DATABASE_URL', value: databaseUrl },
       ],
     });
@@ -133,6 +145,69 @@ export class MooMooStack extends cdk.Stack {
       framework: 'Next.js - SSR',
       enableAutoBuild: true,
     });
+
+    // ---------- Spending guard ----------
+    const budgetName = 'moomoo-monthly';
+    const email = [{ subscriptionType: 'EMAIL', address: props.alertEmail }];
+    const alert = (type: 'ACTUAL' | 'FORECASTED', percent: number) => ({
+      notification: { notificationType: type, comparisonOperator: 'GREATER_THAN', threshold: percent, thresholdType: 'PERCENTAGE' },
+      subscribers: email,
+    });
+    const budget = new budgets.CfnBudget(this, 'Budget', {
+      budget: {
+        budgetName,
+        budgetType: 'COST',
+        timeUnit: 'MONTHLY',
+        budgetLimit: { amount: props.monthlyBudgetUsd, unit: 'USD' },
+      },
+      notificationsWithSubscribers: [alert('ACTUAL', 50), alert('ACTUAL', 80), alert('FORECASTED', 100)],
+    });
+
+    // Role AWS Budgets uses to carry out the actions below.
+    const budgetActionsRole = new iam.Role(this, 'BudgetActionsRole', {
+      assumedBy: new iam.ServicePrincipal('budgets.amazonaws.com'),
+      managedPolicies: [
+        iam.ManagedPolicy.fromAwsManagedPolicyName('AWSBudgetsActionsWithAWSResourceControlAccess'),
+      ],
+    });
+
+    // At 100%: block every Bedrock call and new uploads from the app (the site itself stays up).
+    const killSwitch = new iam.ManagedPolicy(this, 'SpendingKillSwitch', {
+      description: 'Attached by the MooMoo budget at 100%: blocks AI calls and uploads. Detach to resume.',
+      statements: [
+        new iam.PolicyStatement({
+          effect: iam.Effect.DENY,
+          actions: ['bedrock:*', 's3:PutObject'],
+          resources: ['*'],
+        }),
+      ],
+    });
+    const atLimit = { type: 'PERCENTAGE', value: 100 };
+    const blockAi = new budgets.CfnBudgetsAction(this, 'BudgetBlockAi', {
+      budgetName,
+      actionType: 'APPLY_IAM_POLICY',
+      actionThreshold: atLimit,
+      notificationType: 'ACTUAL',
+      approvalModel: 'AUTOMATIC',
+      executionRoleArn: budgetActionsRole.roleArn,
+      definition: { iamActionDefinition: { policyArn: killSwitch.managedPolicyArn, roles: [computeRole.roleName] } },
+      subscribers: [{ type: 'EMAIL', address: props.alertEmail }],
+    });
+    // At 100%: stop the database, the one thing that costs money every hour.
+    const stopDb = new budgets.CfnBudgetsAction(this, 'BudgetStopDb', {
+      budgetName,
+      actionType: 'RUN_SSM_DOCUMENTS',
+      actionThreshold: atLimit,
+      notificationType: 'ACTUAL',
+      approvalModel: 'AUTOMATIC',
+      executionRoleArn: budgetActionsRole.roleArn,
+      definition: {
+        ssmActionDefinition: { subtype: 'STOP_RDS_INSTANCES', region: this.region, instanceIds: [db.instanceIdentifier] },
+      },
+      subscribers: [{ type: 'EMAIL', address: props.alertEmail }],
+    });
+    blockAi.addDependency(budget);
+    stopDb.addDependency(budget);
 
     // ---------- Outputs ----------
     new cdk.CfnOutput(this, 'WebUrl', {
