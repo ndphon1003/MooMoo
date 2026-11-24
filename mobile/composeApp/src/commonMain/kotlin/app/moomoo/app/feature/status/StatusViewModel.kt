@@ -1,9 +1,9 @@
-package app.moomoo.app
+package app.moomoo.app.feature.status
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import app.moomoo.shared.ServerStatus
-import app.moomoo.shared.ServerStatusRepository
+import app.moomoo.shared.feature.status.ServerStatus
+import app.moomoo.shared.feature.status.ServerStatusRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow

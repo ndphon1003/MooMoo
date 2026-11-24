@@ -40,7 +40,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Database migrations apply and match the schema
-        working-directory: apps/web
+        working-directory: apps/api
         run: |
           pnpm exec prisma migrate deploy
           pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
@@ -52,7 +52,7 @@ jobs:
         run: pnpm typecheck
       - name: Tests
         run: pnpm test
-      - name: Build web
-        run: pnpm --filter web build
+      - name: Build API
+        run: pnpm --filter api build
       - name: Synthesize AWS stack
         run: pnpm --filter infra synth -q -c alertEmail=ci@example.com

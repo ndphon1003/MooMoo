@@ -1,13 +1,37 @@
 # MooMoo mobile (Kotlin Multiplatform)
 
-Một codebase Kotlin cho Android và iOS, giao diện bằng Compose Multiplatform. App gọi API trong `apps/web`; mọi phép tính tiền do server quyết định.
+Một codebase Kotlin cho Android và iOS, giao diện bằng Compose Multiplatform. App gọi API trong `apps/api`; mọi phép tính tiền do server quyết định.
 
 ## Cấu trúc
 
-| Module       | Nội dung                                                                                                                                                                                                             |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `shared`     | Logic dùng chung, không có UI: model, `ApiClient` (Ktor + kotlinx.serialization), repository trả về `Flow`, định dạng tiền VND. Phần riêng từng nền tảng chỉ nằm trong `androidMain` / `iosMain` (`expect`/`actual`) |
-| `composeApp` | Màn hình Compose dùng chung (`commonMain`), ViewModel, điểm vào Android (`MainActivity`) và iOS (`MainViewController`)                                                                                               |
+Hai module Gradle; bên trong chia theo tính năng (package), không tách thêm module để build nhanh và cấu hình gọn.
+
+```
+shared/src/commonMain/kotlin/app/moomoo/shared/
+  core/network/      ApiClient (Ktor, một instance cho cả app), engine riêng từng nền tảng (expect/actual)
+  core/money/        Vnd, formatVnd()
+  feature/<tên>/     model (@Serializable) + repository trả về Flow, ví dụ feature/status
+composeApp/src/commonMain/kotlin/app/moomoo/app/
+  App.kt             điểm vào chung: theme + chọn màn hình
+  AppContainer.kt    tạo ApiClient và các repository một lần
+  ui/theme/          MooMooTheme (màu, chữ)
+  feature/<tên>/     <Tên>Screen.kt + <Tên>ViewModel.kt
+```
+
+| Module       | Nội dung                                                                                                               |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `shared`     | Logic dùng chung, không có UI. Phần riêng từng nền tảng chỉ nằm trong `androidMain` / `iosMain` (`expect`/`actual`)    |
+| `composeApp` | Màn hình Compose dùng chung (`commonMain`), ViewModel, điểm vào Android (`MainActivity`) và iOS (`MainViewController`) |
+
+Tên tính năng giống bên API (`apps/api/src/features`): `groups`, `orders`, `invoices`, `debts`.
+
+### Thêm một tính năng (ví dụ `orders`)
+
+1. `shared/.../feature/orders/`: model khớp JSON của API và `OrderRepository(api: ApiClient)` gọi `api.get<...>("api/...")` / `api.post(...)`, trả về `Flow`.
+2. Test trong `shared/src/commonTest/.../feature/orders/` với Ktor `MockEngine` (xem `feature/status`).
+3. Thêm repository vào `AppContainer`.
+4. `composeApp/.../feature/orders/`: `OrdersViewModel` + `OrdersScreen`, rồi gắn màn hình trong `App.kt`.
+5. Một feature không import package bên trong feature khác; dùng chung thì đưa vào `core/`.
 
 Phiên bản thư viện nằm hết trong `gradle/libs.versions.toml`.
 

@@ -1,7 +1,7 @@
 # Build steps for AWS Amplify Hosting (the app itself is created by infra/).
 version: 1
 applications:
-  - appRoot: apps/web
+  - appRoot: apps/api
     frontend:
       phases:
         preBuild:
