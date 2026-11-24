@@ -63,7 +63,7 @@ Bước cuối, để APK biết gọi API ở đâu: trên GitHub vào **Settin
 Tạo database trên AWS không có dữ liệu demo. Migration tự chạy khi Amplify build; muốn thêm dữ liệu demo thì chạy seed với `DATABASE_URL` thật (xem mục "Lấy DATABASE_URL" bên dưới):
 
 ```bash
-DATABASE_URL='<url>' pnpm --filter web exec prisma db seed
+DATABASE_URL='<url>' pnpm --filter api exec prisma db seed
 ```
 
 ## Phát hành một bản
@@ -130,7 +130,7 @@ aws secretsmanager get-secret-value --secret-id moomoo/db --query SecretString -
 # postgresql://moomoo_admin:<password>@<host>:5432/moomoo?sslmode=require
 ```
 
-Dùng khi cần chạy migration lên DB thật. Không ghi vào `apps/web/.env.local` khi code hằng ngày, vì local dùng Postgres trong Docker.
+Dùng khi cần chạy migration lên DB thật. Không ghi vào `apps/api/.env.local` khi code hằng ngày, vì local dùng Postgres trong Docker.
 
 ## Sửa hạ tầng
 

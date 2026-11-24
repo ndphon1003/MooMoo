@@ -1,6 +1,7 @@
-package app.moomoo.shared
+package app.moomoo.shared.feature.status
 
 import app.cash.turbine.test
+import app.moomoo.shared.core.network.ApiClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.respondError

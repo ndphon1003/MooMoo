@@ -1,5 +1,6 @@
-package app.moomoo.shared
+package app.moomoo.shared.feature.status
 
+import app.moomoo.shared.core.network.ApiClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -19,7 +20,7 @@ class ServerStatusRepository(private val api: ApiClient) {
             emit(ServerStatus.Checking)
             emit(
                 try {
-                    ServerStatus.Online(api.health())
+                    ServerStatus.Online(api.get<Health>("api/health"))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

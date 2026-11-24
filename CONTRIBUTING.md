@@ -23,7 +23,17 @@ Nhãn `owner:...` cho biết ai phụ trách. Nhận một issue thì tự gán 
 4. Mở PR vào `main`, ghi `Closes #<số issue>` trong mô tả để issue tự đóng khi merge.
 5. Cần CI xanh và ít nhất một người khác duyệt trước khi merge. Không push thẳng lên `main` hay `release`.
 
-Đổi schema database: sửa `apps/web/prisma/schema.prisma` rồi chạy `pnpm --filter web db:migrate` để sinh migration và commit cả thư mục migration. CI báo lỗi nếu schema và migration không khớp.
+Đổi schema database: sửa `apps/api/prisma/schema.prisma` rồi chạy `pnpm --filter api db:migrate` để sinh migration và commit cả thư mục migration. CI báo lỗi nếu schema và migration không khớp.
+
+## Cấu trúc code theo tính năng
+
+Mỗi tính năng (`groups`, `orders`, `invoices`, `debts`) có một thư mục ở cả API và app, cùng tên:
+
+- API: `apps/api/src/features/<tên>/` (service, schema Zod, test). Route trong `apps/api/app/api/**` chỉ đọc input, gọi service và trả JSON. Xem [apps/api/src/features/README.md](apps/api/src/features/README.md).
+- App: `mobile/shared/.../feature/<tên>/` (model, repository) và `mobile/composeApp/.../feature/<tên>/` (màn hình, ViewModel). Xem [mobile/README.md](mobile/README.md).
+- Phần dùng chung: `apps/api/src/lib/` (db, http, storage, ai), `packages/core` (tính tiền), `mobile/shared/.../core/`.
+
+Một feature không import file bên trong feature khác (ESLint chặn bên API). Mỗi người nhận một feature thì ít khi sửa chung file với người khác.
 
 ## Quy tắc về tiền trong code
 

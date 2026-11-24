@@ -1,4 +1,4 @@
-package app.moomoo.shared
+package app.moomoo.shared.core.money
 
 /**
  * Money is always a whole number of đồng. The server (the TypeScript API) decides every split;
