@@ -1,7 +1,8 @@
 [versions]
 kotlin = "2.4.21"
 agp = "8.13.0"
-compose-multiplatform = "1.12.2"
+# 1.11+ pulls androidx Compose that needs compileSdk 37 and AGP 9.1; stay on 1.10 until we move to AGP 9.
+compose-multiplatform = "1.10.3"
 ktor = "3.6.1"
 coroutines = "1.10.2"
 serialization = "1.12.0"
