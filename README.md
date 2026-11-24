@@ -4,7 +4,8 @@ Trợ lý AI đặt món theo nhóm và chia bill (MoMo Techday 2027).
 
 ## Cấu trúc
 
-- `apps/web`: API (Next.js) và database (`apps/web/prisma`); app di động KMP sẽ gọi API này
+- `apps/web`: API (Next.js) và database (`apps/web/prisma`); app di động gọi API này
+- `mobile`: app di động Kotlin Multiplatform (Android + iOS), xem [mobile/README.md](mobile/README.md)
 - `packages/core`: logic tiền (chia bill, công nợ), chỉ dùng số nguyên VND
 - `infra`: hạ tầng AWS (CDK), chỉ dùng khi phát hành, xem [infra/README.md](infra/README.md)
 - `docker-compose.yml`: Postgres chạy trên máy để code hằng ngày
