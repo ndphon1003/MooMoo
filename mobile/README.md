@@ -20,6 +20,8 @@ Cần Android Studio (bản mới, có Kotlin Multiplatform plugin) và JDK 17.
    Bản debug gọi `http://10.0.2.2:3000`, tức là máy tính của bạn khi nhìn từ emulator.
 3. Màn hình đầu tiên hiện trạng thái máy chủ (database, AI). Thấy "Máy chủ đang chạy" là đã nối được.
 
+Muốn trỏ app tới API khác (ví dụ điện thoại thật cùng Wi-Fi, hoặc API trên AWS), đặt biến môi trường trước khi build: `MOOMOO_API_URL=http://192.168.1.10:3000 ./gradlew :composeApp:assembleDebug`.
+
 Dòng lệnh:
 
 ```bash
@@ -37,3 +39,12 @@ Cần máy Mac có Xcode. Phần Kotlin đã sẵn (`iosArm64`, `iosSimulatorArm
 - Mỗi PR có thay đổi trong `mobile/`: chạy test `shared`, Android lint, build APK debug (tải về ở tab Actions → Artifacts).
 - Khi phát hành phiên bản (`v0.1.0`…): build APK release trỏ tới `MOOMOO_API_URL` (biến của repo, đặt bằng `WebUrl` mà `cdk deploy` in ra) và đính kèm vào trang Release để giám khảo tải về cài.
 - APK demo được ký bằng debug key để cài trực tiếp được. Không dùng bản này để đưa lên Play Store.
+
+## Quy ước khi code
+
+- Logic (gọi API, xử lý dữ liệu, định dạng tiền) đặt trong `shared/commonMain` và có test trong `shared/commonTest` (`kotlin.test`, Turbine cho `Flow`, Ktor `MockEngine` thay cho server thật).
+- `composeApp` chỉ chứa giao diện và ViewModel; không tự tính tiền chia, luôn lấy kết quả từ API.
+- Tiền là `Vnd` (`Long`), hiển thị bằng `formatVnd()`.
+- Thêm thư viện mới: khai báo trong `gradle/libs.versions.toml`, không ghi phiên bản trực tiếp trong `build.gradle.kts`.
+
+Quy ước nhánh và PR chung của repo ở [CONTRIBUTING.md](../CONTRIBUTING.md).
