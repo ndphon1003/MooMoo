@@ -12,10 +12,46 @@ export default tseslint.config(
     languageOptions: { globals: { ...globals.node } },
   },
   {
-    files: ['apps/web/**/*.{ts,tsx}'],
+    files: ['apps/api/**/*.{ts,tsx}'],
     plugins: { '@next/next': nextPlugin },
     rules: { ...nextPlugin.configs.recommended.rules, ...nextPlugin.configs['core-web-vitals'].rules },
-    settings: { next: { rootDir: 'apps/web' } },
+    settings: { next: { rootDir: 'apps/api' } },
+  },
+  {
+    // Route handlers stay thin: database access lives in src/features/*/service.ts.
+    files: ['apps/api/app/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [{ name: '@prisma/client', message: 'Call a feature service instead of the database.' }],
+          patterns: [
+            { group: ['@/lib/db'], message: 'Call a feature service instead of the database.' },
+            {
+              group: ['@/features/*/*'],
+              message: "Import a feature through its index: '@/features/<name>'.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // Features talk to each other only through their public index.ts.
+    files: ['apps/api/src/features/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['@/features/*/*'],
+              message: "Import a feature through its index: '@/features/<name>'.",
+            },
+          ],
+        },
+      ],
+    },
   },
   prettier,
 );

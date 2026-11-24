@@ -1,24 +1,47 @@
 # MooMoo
 
-Trợ lý AI đặt món theo nhóm và chia bill (MoMo Techday 2027).
+Trợ lý AI đặt món theo nhóm và chia bill, bài dự thi MoMo Techday 2027.
 
-## Cấu trúc
+Cả nhóm tạo plan và nhắn món muốn ăn, AI đọc chat và menu để gom thành một đơn. Khi có hóa đơn, chụp ảnh bill, AI ghép từng dòng với đơn và báo chỗ lệch, rồi app chia tiền (đã tính voucher, phí ship), bù trừ công nợ và để mọi người trả nhau qua MoMo.
 
-- `apps/web`: ứng dụng Next.js
-- `mobile`: app di động Kotlin Multiplatform (Android + iOS), xem [mobile/README.md](mobile/README.md)
-- `infra`: hạ tầng AWS (CDK), chỉ dùng khi phát hành, xem [infra/README.md](infra/README.md)
-- `docker-compose.yml`: Postgres chạy trên máy để code hằng ngày
+## Kiến trúc
+
+```
+App di động (Kotlin Multiplatform, Android + iOS)
+        │  HTTPS / JSON
+        ▼
+API Next.js (apps/api) ──► Postgres
+        ├──► Ảnh bill: S3 (local: thư mục .uploads/)
+        └──► AI: Bedrock Claude (local: mock)
+```
+
+- Server là nơi duy nhất quyết định chia tiền. App chỉ hiển thị và gửi lựa chọn của người dùng.
+- Tiền luôn là số nguyên VND (`number` bên TypeScript, `Long` bên Kotlin), không dùng số thực.
+
+## Cấu trúc repo
+
+| Thư mục              | Nội dung                                                                                   |
+| -------------------- | ------------------------------------------------------------------------------------------ |
+| `mobile/`            | App Kotlin Multiplatform + Compose Multiplatform, xem [mobile/README.md](mobile/README.md) |
+| `apps/api/`          | API (Next.js) cho app: route trong `app/api`, logic theo tính năng trong `src/features`    |
+| `infra/`             | Hạ tầng AWS (CDK), chỉ dùng khi phát hành, xem [infra/README.md](infra/README.md)          |
+| `.github/workflows/` | CI cho mỗi PR và workflow phát hành                                                        |
+| `docker-compose.yml` | Postgres chạy trên máy để code hằng ngày                                                   |
 
 ## Chạy trên máy (không tốn tiền AWS)
 
 Cần: Node 22, Docker Desktop (hoặc Docker Engine), `corepack enable` để có pnpm.
 
 ```bash
-pnpm local:setup   # cài thư viện, tạo apps/web/.env.local từ .env.example, bật Postgres
-pnpm dev           # http://localhost:3000
+pnpm local:setup                  # cài thư viện, tạo apps/api/.env.local, bật Postgres
+pnpm dev                          # API ở http://localhost:3000
 ```
 
 Kiểm tra: http://localhost:3000/api/health trả về `"database": true, "storage": "local", "ai": "mock"`.
+
+Schema database, migration và dữ liệu demo chưa có: chúng được làm trong các issue của backlog mới (epic #38 đến #47).
+
+Sau đó chạy app Android trên emulator theo [mobile/README.md](mobile/README.md). Bản debug tự gọi API ở máy bạn.
 
 | Lệnh               | Việc                                     |
 | ------------------ | ---------------------------------------- |
@@ -29,8 +52,8 @@ Kiểm tra: http://localhost:3000/api/health trả về `"database": true, "stor
 Khi chạy local:
 
 - **Database**: Postgres 16 trong Docker, `postgresql://moomoo:moomoo@localhost:5432/moomoo`
-- **Ảnh** (`STORAGE_DRIVER=local`): lưu vào `apps/web/.uploads/`
-- **AI** (`AI_PROVIDER=mock`): trả lời mẫu, không gọi AWS. Muốn thử AI thật thì đổi thành `bedrock` trong `apps/web/.env.local` và đăng nhập AWS bằng tài khoản của mình (`aws sso login` hoặc `aws configure`); mỗi lần gọi tính tiền theo lượt.
+- **Ảnh** (`STORAGE_DRIVER=local`): lưu vào `apps/api/.uploads/`
+- **AI** (`AI_PROVIDER=mock`): trả lời mẫu, không gọi AWS. Muốn thử AI thật thì đổi thành `bedrock` trong `apps/api/.env.local` và đăng nhập AWS (`aws configure` hoặc chạy trong CloudShell); mỗi lần gọi tính tiền theo lượt.
 
 ## Kiểm tra code
 
@@ -39,8 +62,14 @@ pnpm check   # lint, format, typecheck, test: giống CI
 pnpm format  # tự sửa định dạng
 ```
 
-CI chạy các bước này cùng build web và `cdk synth` trên mỗi PR và mỗi push lên `main`.
+Phần Kotlin kiểm tra bằng Gradle trong `mobile/` (xem [mobile/README.md](mobile/README.md)).
 
-## Phát hành lên AWS
+CI chạy trên mỗi PR: phần TypeScript (gồm build API, kiểm tra migration khớp schema, `cdk synth`) và, khi PR sửa `mobile/`, test Kotlin, Android lint và build APK.
 
-Code trên `main` không tự lên AWS. Chỉ khi phát hành một phiên bản (GitHub Release với tag `v0.1.0`, `v1.0.0`…) và mọi kiểm tra đạt, bản đó mới được deploy. Chi tiết và lịch tiết kiệm chi phí ở [infra/README.md](infra/README.md).
+## Phát hành
+
+Code trên `main` không tự lên AWS. Chỉ khi phát hành một phiên bản (GitHub Release với tag `v0.1.0`, `v1.0.0`…) và mọi kiểm tra đạt, API mới được deploy và APK được đính kèm vào trang Release. Cách tạo hạ tầng lần đầu, lịch tiết kiệm chi phí và trần tiêu tiền ở [infra/README.md](infra/README.md).
+
+## Làm việc cùng nhau
+
+Quy ước nhánh, PR và các quy tắc chi phí ở [CONTRIBUTING.md](CONTRIBUTING.md). Việc cần làm nằm ở tab Issues: 10 epic theo module (#38 đến #47), task có độ ưu tiên P0/P1/P2, chia vào milestone M2 Luồng chính và M3 Hoàn thiện & nộp bài.

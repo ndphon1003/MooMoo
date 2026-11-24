@@ -1,4 +1,4 @@
-package app.moomoo.shared
+package app.moomoo.shared.core.money
 
 import kotlin.test.Test
 import kotlin.test.assertEquals

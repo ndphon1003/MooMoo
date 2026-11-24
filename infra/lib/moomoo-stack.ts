@@ -133,7 +133,7 @@ export class MooMooStack extends cdk.Stack {
       computeRoleArn: computeRole.roleArn,
       // Build steps live in amplify.yml at the repo root.
       environmentVariables: [
-        { name: 'AMPLIFY_MONOREPO_APP_ROOT', value: 'apps/web' },
+        { name: 'AMPLIFY_MONOREPO_APP_ROOT', value: 'apps/api' },
         { name: 'APP_REGION', value: this.region },
         { name: 'S3_BUCKET', value: uploads.bucketName },
         { name: 'STORAGE_DRIVER', value: 's3' },
