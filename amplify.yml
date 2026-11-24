@@ -13,6 +13,9 @@ applications:
             # Amplify only exposes its environment variables at build time.
             # Copy the ones the server needs at runtime into .env.production.
             - env | grep -E '^(APP_REGION|S3_BUCKET|DATABASE_URL|STORAGE_DRIVER|AI_PROVIDER)=' >> .env.production || true
+            # Bring the Supabase database up to the latest schema before the new code goes live
+            # (prisma migrate uses DIRECT_URL, the app uses the pooled DATABASE_URL).
+            - pnpm run db:deploy
             - pnpm run build
       artifacts:
         baseDirectory: .next

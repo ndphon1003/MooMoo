@@ -5,9 +5,17 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "postinstall": "prisma generate",
+    "db:migrate": "dotenv -e .env.local -- prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:status": "dotenv -e .env.local -- prisma migrate status",
+    "db:studio": "dotenv -e .env.local -- prisma studio",
+    "db:reset": "dotenv -e .env.local -- prisma migrate reset --force",
+    "db:test-views": "dotenv -e .env.local -- sh -c 'psql \"$DIRECT_URL\" -v ON_ERROR_STOP=1 -q -f prisma/tests/debt-views.sql'"
   },
   "dependencies": {
+    "@prisma/client": "^6.19.3",
     "next": "^15.5.29",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
@@ -15,6 +23,9 @@
   "devDependencies": {
     "@types/node": "^22.20.5",
     "@types/react": "^19.3.0",
+    "dotenv-cli": "^11.1.0",
+    "prisma": "^6.19.3",
+    "tsx": "^4.23.15",
     "typescript": "^5.9.3"
   }
 }
