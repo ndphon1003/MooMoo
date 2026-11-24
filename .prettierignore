@@ -2,3 +2,6 @@ node_modules
 .next
 cdk.out
 pnpm-lock.yaml
+mobile/**/build
+mobile/.gradle
+mobile/.kotlin
