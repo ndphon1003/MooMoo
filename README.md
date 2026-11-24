@@ -4,7 +4,8 @@ Trợ lý AI đặt món theo nhóm và chia bill (MoMo Techday 2027).
 
 ## Cấu trúc
 
-- `apps/web`: ứng dụng Next.js
+- `apps/web`: API (Next.js) và database (`apps/web/prisma`); app di động KMP sẽ gọi API này
+- `packages/core`: logic tiền (chia bill, công nợ), chỉ dùng số nguyên VND
 - `infra`: hạ tầng AWS (CDK), chỉ dùng khi phát hành, xem [infra/README.md](infra/README.md)
 - `docker-compose.yml`: Postgres chạy trên máy để code hằng ngày
 
@@ -13,8 +14,10 @@ Trợ lý AI đặt món theo nhóm và chia bill (MoMo Techday 2027).
 Cần: Node 22, Docker Desktop (hoặc Docker Engine), `corepack enable` để có pnpm.
 
 ```bash
-pnpm local:setup   # cài thư viện, tạo apps/web/.env.local từ .env.example, bật Postgres
-pnpm dev           # http://localhost:3000
+pnpm local:setup                  # cài thư viện, tạo apps/web/.env.local, bật Postgres
+pnpm --filter web db:migrate      # tạo bảng trong database local
+pnpm --filter web db:seed         # thêm 3 tài khoản demo và 1 nhóm
+pnpm dev                          # http://localhost:3000
 ```
 
 Kiểm tra: http://localhost:3000/api/health trả về `"database": true, "storage": "local", "ai": "mock"`.

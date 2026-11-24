@@ -1,0 +1,329 @@
+// MooMoo data model: Group → Plan → Invoice → MemberShare.
+// Every person is one Member with one id everywhere (chat, orders, bills, debts).
+// Money columns are Int = whole đồng. Never Float/Decimal.
+
+generator client {
+  provider      = "prisma-client-js"
+  // "native" for your machine and CI, rhel-openssl-3.0.x for Amplify (Amazon Linux 2023).
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Member {
+  id          String   @id @default(cuid())
+  displayName String
+  phone       String?  @unique
+  /// Demo accounts the judges can sign in with.
+  isDemo      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  groups       GroupMember[]
+  messages     Message[]
+  orders       Order[]
+  paidInvoices Invoice[]          @relation("InvoicePayer")
+  lineShares   InvoiceLineShare[]
+  shares       MemberShare[]
+  paymentsSent Payment[]          @relation("PaymentFrom")
+  paymentsGot  Payment[]          @relation("PaymentTo")
+  requestsSent PaymentRequest[]   @relation("RequestFrom")
+  requestsGot  PaymentRequest[]   @relation("RequestTo")
+}
+
+model Group {
+  id        String   @id @default(cuid())
+  name      String
+  /// Members agreed that the AI may read this group's chat.
+  aiConsent Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  members  GroupMember[]
+  plans    Plan[]
+  messages Message[]
+}
+
+model GroupMember {
+  groupId  String
+  memberId String
+  role     GroupRole @default(MEMBER)
+  joinedAt DateTime  @default(now())
+
+  group  Group  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, memberId])
+  @@index([memberId])
+}
+
+enum GroupRole {
+  OWNER
+  MEMBER
+}
+
+/// One outing or order round ("trưa nay đặt trà sữa").
+model Plan {
+  id        String     @id @default(cuid())
+  groupId   String
+  title     String
+  status    PlanStatus @default(ORDERING)
+  /// Where the group is ordering from.
+  placeName String?
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  group     Group      @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  messages  Message[]
+  menuItems MenuItem[]
+  orders    Order[]
+  invoices  Invoice[]
+
+  @@index([groupId, createdAt])
+}
+
+enum PlanStatus {
+  ORDERING // collecting what everyone wants
+  ORDERED // order placed with the shop
+  BILLING // bill being entered and checked
+  SETTLED // bill locked, debts created
+  CANCELLED
+}
+
+model Message {
+  id        String      @id @default(cuid())
+  groupId   String
+  planId    String?
+  /// Null for messages written by the AI assistant.
+  authorId  String?
+  kind      MessageKind @default(TEXT)
+  text      String
+  createdAt DateTime    @default(now())
+
+  group  Group   @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  plan   Plan?   @relation(fields: [planId], references: [id], onDelete: SetNull)
+  author Member? @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  orderLines OrderLine[]
+
+  @@index([groupId, createdAt])
+  @@index([planId, createdAt])
+}
+
+enum MessageKind {
+  TEXT
+  ASSISTANT
+  SYSTEM
+}
+
+/// A dish on the menu for a plan (typed in or read from a menu photo).
+model MenuItem {
+  id        String  @id @default(cuid())
+  planId    String
+  name      String
+  /// Menu price in đồng.
+  price     Int
+  /// Options such as size or toppings, as the shop lists them.
+  options   Json?
+  /// Read from a photo, so a person should double-check it.
+  fromPhoto Boolean @default(false)
+
+  plan       Plan        @relation(fields: [planId], references: [id], onDelete: Cascade)
+  orderLines OrderLine[]
+
+  @@index([planId])
+}
+
+/// What one member wants in a plan. Usually built by the AI from chat, then confirmed by the member.
+model Order {
+  id        String      @id @default(cuid())
+  planId    String
+  memberId  String
+  status    OrderStatus @default(DRAFT)
+  updatedAt DateTime    @updatedAt
+
+  plan   Plan        @relation(fields: [planId], references: [id], onDelete: Cascade)
+  member Member      @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  lines  OrderLine[]
+
+  @@unique([planId, memberId])
+}
+
+enum OrderStatus {
+  DRAFT
+  CONFIRMED
+}
+
+model OrderLine {
+  id              String   @id @default(cuid())
+  orderId         String
+  menuItemId      String?
+  /// Free text when the dish isn't on the menu yet.
+  name            String
+  quantity        Int      @default(1)
+  note            String?
+  /// The chat message this line came from, so changes of mind can be traced.
+  sourceMessageId String?
+  /// A newer line that replaced this one when the member changed their mind. Replaced lines are kept as history.
+  replacedById    String?  @unique
+  createdAt       DateTime @default(now())
+
+  order         Order      @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItem      MenuItem?  @relation(fields: [menuItemId], references: [id], onDelete: SetNull)
+  sourceMessage Message?   @relation(fields: [sourceMessageId], references: [id], onDelete: SetNull)
+  replacedBy    OrderLine? @relation("OrderLineHistory", fields: [replacedById], references: [id], onDelete: SetNull)
+  replaces      OrderLine? @relation("OrderLineHistory")
+
+  @@index([orderId])
+}
+
+/// A bill one member paid for the group.
+model Invoice {
+  id        String        @id @default(cuid())
+  planId    String
+  payerId   String
+  status    InvoiceStatus @default(DRAFT)
+  /// What the payer actually paid, in đồng.
+  paidTotal Int
+  /// S3 key (or local path in dev) of the bill photo, if any.
+  photoKey  String?
+  lockedAt  DateTime?
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  plan      Plan          @relation(fields: [planId], references: [id], onDelete: Cascade)
+  payer     Member        @relation("InvoicePayer", fields: [payerId], references: [id])
+  lines     InvoiceLine[]
+  discounts Discount[]
+  shares    MemberShare[]
+
+  @@index([planId])
+}
+
+enum InvoiceStatus {
+  DRAFT // being entered or checked; creates no debts
+  LOCKED // "chốt": shares computed, debts count
+}
+
+model InvoiceLine {
+  id        String  @id @default(cuid())
+  invoiceId String
+  name      String
+  quantity  Int     @default(1)
+  /// Price on the bill for this line, in đồng (the amount that is split).
+  billPrice Int
+  /// Price on the menu, if known, to flag differences.
+  menuPrice Int?
+  /// A person checked this line against the photo.
+  confirmed Boolean @default(false)
+
+  invoice   Invoice            @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  sharedBy  InvoiceLineShare[]
+  discounts DiscountLine[]
+
+  @@index([invoiceId])
+}
+
+/// Who had a bill line, and how many portions.
+model InvoiceLineShare {
+  lineId   String
+  memberId String
+  weight   Int    @default(1)
+
+  line   InvoiceLine @relation(fields: [lineId], references: [id], onDelete: Cascade)
+  member Member      @relation(fields: [memberId], references: [id])
+
+  @@id([lineId, memberId])
+}
+
+/// A voucher or discount (kind DISCOUNT) or an extra charge like shipping (kind FEE).
+model Discount {
+  id        String         @id @default(cuid())
+  invoiceId String
+  kind      AdjustmentKind @default(DISCOUNT)
+  label     String
+  amount    Int
+  split     SplitMethod    @default(BY_PRICE)
+
+  invoice Invoice        @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  /// Lines it applies to. None = the whole bill.
+  lines   DiscountLine[]
+
+  @@index([invoiceId])
+}
+
+model DiscountLine {
+  discountId String
+  lineId     String
+
+  discount Discount    @relation(fields: [discountId], references: [id], onDelete: Cascade)
+  line     InvoiceLine @relation(fields: [lineId], references: [id], onDelete: Cascade)
+
+  @@id([discountId, lineId])
+}
+
+enum AdjustmentKind {
+  DISCOUNT
+  FEE
+}
+
+enum SplitMethod {
+  BY_PRICE
+  EQUAL
+}
+
+/// Each member's computed part of a locked invoice (from @moomoo/core billShares).
+model MemberShare {
+  invoiceId String
+  memberId  String
+  subtotal  Int
+  discount  Int
+  fee       Int
+  total     Int
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  member  Member  @relation(fields: [memberId], references: [id])
+
+  @@id([invoiceId, memberId])
+  @@index([memberId])
+}
+
+/// A confirmed transfer between two members.
+model Payment {
+  id             String   @id @default(cuid())
+  /// Same real-world transfer = same key, so a confirmation sent twice is stored once.
+  idempotencyKey String   @unique
+  fromId         String
+  toId           String
+  amount         Int
+  /// Simulated transfer reference for the demo.
+  reference      String?
+  createdAt      DateTime @default(now())
+
+  from Member @relation("PaymentFrom", fields: [fromId], references: [id])
+  to   Member @relation("PaymentTo", fields: [toId], references: [id])
+
+  @@index([fromId, toId])
+}
+
+/// "Nhắc trả tiền": a member asks another to pay what they owe.
+model PaymentRequest {
+  id        String               @id @default(cuid())
+  fromId    String
+  toId      String
+  amount    Int
+  status    PaymentRequestStatus @default(OPEN)
+  createdAt DateTime             @default(now())
+
+  from Member @relation("RequestFrom", fields: [fromId], references: [id])
+  to   Member @relation("RequestTo", fields: [toId], references: [id])
+
+  @@index([toId, status])
+}
+
+enum PaymentRequestStatus {
+  OPEN
+  PAID
+  CANCELLED
+}
