@@ -4,12 +4,20 @@
 
 Mọi việc nằm ở tab **Issues**, chia theo milestone:
 
-| Milestone               | Nội dung                                                           |
-| ----------------------- | ------------------------------------------------------------------ |
-| M0 Việc gấp             | Đăng ký đội, câu hỏi cho BTC, kiểm tra AWS Sandbox (đã xong)       |
-| M1 Nền móng             | Khung dự án, database, logic tiền, hạ tầng, CI                     |
-| M2 Luồng chính          | Chạy trọn: chat → lên đơn → hóa đơn → chốt → công nợ               |
-| M3 Hoàn thiện & nộp bài | Kiểm thử, tài liệu, slide, video, nộp bài trước 03/12 và đóng băng |
+| Milestone               | Nội dung                                                            |
+| ----------------------- | ------------------------------------------------------------------- |
+| M0 Việc gấp             | Đăng ký đội, câu hỏi cho BTC, kiểm tra AWS Sandbox (đã xong)        |
+| M1 Nền móng             | Khung dự án, database, logic tiền, hạ tầng, CI                      |
+| M2 Luồng chính          | Task P0 và P1: chat → lên đơn → hóa đơn → chốt → công nợ → trả tiền |
+| M3 Hoàn thiện & nộp bài | Task P2, kiểm thử, tài liệu, slide, video, nộp trước 03/12          |
+
+Backlog chia thành 10 epic (#38 đến #47), mỗi epic là một module, các task là sub-issue của epic. Tên task có mã module (`GR-01`, `OR-03`…), nhãn `P0`/`P1`/`P2` cho độ ưu tiên (làm P0 trước).
+
+| Người | Phụ trách                                                                       |
+| ----- | ------------------------------------------------------------------------------- |
+| Phôn  | 01 User, 04 Menu, 05 AI Order, 06 AI Bill, 10 Dashboard                         |
+| Vũ    | 02 Group, 03 Chat & Plan, 07 Bill Splitting & Voucher, 08 Debt, 09 MoMo Payment |
+| Thảo  | Kiểm thử (E2E trên điện thoại thật) và video demo                               |
 
 Nhãn `owner:...` cho biết ai phụ trách. Nhận một issue thì tự gán tên mình vào để người khác không làm trùng.
 
@@ -27,7 +35,7 @@ Nhãn `owner:...` cho biết ai phụ trách. Nhận một issue thì tự gán 
 
 ## Cấu trúc code theo tính năng
 
-Mỗi tính năng (`groups`, `orders`, `invoices`, `debts`) có một thư mục ở cả API và app, cùng tên:
+Mỗi module có một thư mục ở cả API và app, cùng tên: `users`, `groups`, `plans`, `menus`, `orders`, `bills`, `splits`, `debts`, `payments`, `dashboard` (bảng đầy đủ ở [apps/api/src/features/README.md](apps/api/src/features/README.md)):
 
 - API: `apps/api/src/features/<tên>/` (service, schema Zod, test). Route trong `apps/api/app/api/**` chỉ đọc input, gọi service và trả JSON. Xem [apps/api/src/features/README.md](apps/api/src/features/README.md).
 - App: `mobile/shared/.../feature/<tên>/` (model, repository) và `mobile/composeApp/.../feature/<tên>/` (màn hình, ViewModel). Xem [mobile/README.md](mobile/README.md).

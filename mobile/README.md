@@ -23,7 +23,7 @@ composeApp/src/commonMain/kotlin/app/moomoo/app/
 | `shared`     | Logic dùng chung, không có UI. Phần riêng từng nền tảng chỉ nằm trong `androidMain` / `iosMain` (`expect`/`actual`)    |
 | `composeApp` | Màn hình Compose dùng chung (`commonMain`), ViewModel, điểm vào Android (`MainActivity`) và iOS (`MainViewController`) |
 
-Tên tính năng giống bên API (`apps/api/src/features`): `groups`, `orders`, `invoices`, `debts`.
+Tên tính năng giống bên API (`apps/api/src/features`): `users`, `groups`, `plans`, `menus`, `orders`, `bills`, `splits`, `debts`, `payments`, `dashboard` (một thư mục cho mỗi epic).
 
 ### Thêm một tính năng (ví dụ `orders`)
 

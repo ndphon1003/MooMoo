@@ -2,7 +2,7 @@
 
 Trợ lý AI đặt món theo nhóm và chia bill, bài dự thi MoMo Techday 2027.
 
-Cả nhóm nhắn món muốn ăn, AI gom thành một đơn. Khi có hóa đơn, chụp ảnh bill, AI đọc từng dòng, mỗi người xác nhận phần của mình, rồi app tính ra ai nợ ai bao nhiêu (đã tính giảm giá, phí ship) và nhắc trả tiền.
+Cả nhóm tạo plan và nhắn món muốn ăn, AI đọc chat và menu để gom thành một đơn. Khi có hóa đơn, chụp ảnh bill, AI ghép từng dòng với đơn và báo chỗ lệch, rồi app chia tiền (đã tính voucher, phí ship), bù trừ công nợ và để mọi người trả nhau qua MoMo.
 
 ## Kiến trúc
 
@@ -72,4 +72,4 @@ Code trên `main` không tự lên AWS. Chỉ khi phát hành một phiên bản
 
 ## Làm việc cùng nhau
 
-Quy ước nhánh, PR và các quy tắc chi phí ở [CONTRIBUTING.md](CONTRIBUTING.md). Việc cần làm nằm ở tab Issues, chia theo 4 milestone (M0 Việc gấp → M3 Hoàn thiện & nộp bài).
+Quy ước nhánh, PR và các quy tắc chi phí ở [CONTRIBUTING.md](CONTRIBUTING.md). Việc cần làm nằm ở tab Issues: 10 epic theo module (#38 đến #47), task có độ ưu tiên P0/P1/P2, chia vào milestone M2 Luồng chính và M3 Hoàn thiện & nộp bài.
