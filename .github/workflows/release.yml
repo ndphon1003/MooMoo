@@ -4,6 +4,7 @@ name: Release
 # pick a new tag like v0.1.0 on main, then "Publish release".
 # It re-runs every check on that commit and, only if they pass, moves the `release` branch to it.
 # Amplify deploys `release` on its own; no AWS credentials are stored in GitHub.
+# It also builds the Android APK (pointing at the repo variable MOOMOO_API_URL) and attaches it to the release.
 on:
   release:
     types: [published]
@@ -16,8 +17,14 @@ jobs:
   checks:
     uses: ./.github/workflows/ci.yml
 
+  mobile:
+    uses: ./.github/workflows/mobile.yml
+    with:
+      release: true
+      version_name: ${{ github.event.release.tag_name }}
+
   deploy:
-    needs: checks
+    needs: [checks, mobile]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -60,3 +67,11 @@ jobs:
             echo "### Deploying ${{ github.event.release.tag_name }} (\`$(git rev-parse --short HEAD)\`)"
             echo "Amplify is now building the \`release\` branch. Watch it in the Amplify console."
           } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk-release
+          path: apk
+      - name: Attach the Android APK to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" apk/*.apk --clobber

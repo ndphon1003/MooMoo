@@ -1,0 +1,67 @@
+name: Mobile
+
+on:
+  push:
+    branches: [main]
+    paths: ['mobile/**', '.github/workflows/mobile.yml']
+  pull_request:
+    paths: ['mobile/**', '.github/workflows/mobile.yml']
+  workflow_call:
+    inputs:
+      release:
+        description: Build the release APK and upload it as an artifact
+        type: boolean
+        default: false
+      version_name:
+        type: string
+        default: ''
+
+concurrency:
+  group: mobile-${{ github.ref }}-${{ inputs.release || false }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Shared tests
+        run: ./gradlew :shared:testDebugUnitTest --stacktrace
+      - name: Android lint
+        run: ./gradlew :composeApp:lintDebug
+      - name: Build debug APK
+        if: ${{ !inputs.release }}
+        run: ./gradlew :composeApp:assembleDebug
+      - name: Build release APK
+        if: ${{ inputs.release }}
+        env:
+          MOOMOO_API_URL: ${{ vars.MOOMOO_API_URL }}
+          MOOMOO_VERSION_NAME: ${{ inputs.version_name }}
+          MOOMOO_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          if [ -z "$MOOMOO_API_URL" ]; then
+            echo "::error::Set the repo variable MOOMOO_API_URL to the WebUrl printed by cdk deploy."
+            exit 1
+          fi
+          ./gradlew :composeApp:assembleRelease
+          cp composeApp/build/outputs/apk/release/composeApp-release.apk "MooMoo-${MOOMOO_VERSION_NAME}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.release && 'apk-release' || 'apk-debug' }}
+          path: |
+            mobile/composeApp/build/outputs/apk/debug/*.apk
+            mobile/MooMoo-*.apk
+          if-no-files-found: error
+          retention-days: 14
