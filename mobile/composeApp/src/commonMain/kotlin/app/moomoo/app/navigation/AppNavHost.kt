@@ -1,12 +1,26 @@
 package app.moomoo.app.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import app.moomoo.app.AppContainer
+import app.moomoo.app.feature.bills.BillsTab
+import app.moomoo.app.feature.dashboard.HomeScreen
+import app.moomoo.app.feature.debts.DebtsScreen
+import app.moomoo.app.feature.groups.GroupInfoScreen
+import app.moomoo.app.feature.groups.GroupScreen
+import app.moomoo.app.feature.orders.PlanChatTab
+import app.moomoo.app.feature.payments.TransferDoneScreen
+import app.moomoo.app.feature.plans.GroupChatScreen
+import app.moomoo.app.feature.plans.PlanScreen
 import app.moomoo.app.feature.status.DevToolsScreen
+import app.moomoo.app.feature.users.LoginScreen
 
 /**
  * The app's navigation graph: one `composable<Route.X>` per full screen.
@@ -17,9 +31,80 @@ fun AppNavHost(
     container: AppContainer,
     nav: NavHostController = rememberNavController(),
 ) {
-    NavHost(nav, startDestination = Route.DevTools) {
+    val session by container.sessions.current.collectAsStateWithLifecycle()
+    // Decided once: changing startDestination later would rebuild the graph. Sign-in/out navigate instead.
+    val start: Route = remember { if (container.sessions.current.value == null) Route.Login else Route.Home }
+
+    NavHost(nav, startDestination = start) {
+        composable<Route.Login> {
+            LoginScreen(
+                auth = container.auth,
+                onSignedIn = { nav.navigate(Route.Home) { popUpTo<Route.Login> { inclusive = true } } },
+                onDevTools = { nav.navigate(Route.DevTools) },
+            )
+        }
+        composable<Route.Home> {
+            HomeScreen(
+                memberName = session?.displayName.orEmpty(),
+                onOpenGroup = { nav.navigate(Route.Group(it)) },
+                onDevTools = { nav.navigate(Route.DevTools) },
+                onSignOut = {
+                    container.auth.signOut()
+                    nav.navigate(Route.Login) { popUpTo(nav.graph.id) { inclusive = true } }
+                },
+            )
+        }
+        composable<Route.Group> { entry ->
+            val groupId = entry.toRoute<Route.Group>().groupId
+            GroupScreen(
+                groupId = groupId,
+                onBack = { nav.popBackStack() },
+                onOpenChat = { nav.navigate(Route.GroupChat(groupId)) },
+                onOpenInfo = { nav.navigate(Route.GroupInfo(groupId)) },
+                onOpenDebts = { nav.navigate(Route.Debts(groupId)) },
+                onOpenPlan = { nav.navigate(Route.Plan(DemoIds.PLAN)) },
+                onTransferDone = { nav.navigate(Route.TransferDone(DemoIds.PAYMENT)) },
+            )
+        }
+        composable<Route.GroupChat> { entry ->
+            val groupId = entry.toRoute<Route.GroupChat>().groupId
+            GroupChatScreen(
+                groupId = groupId,
+                onBack = { nav.popBackStack() },
+                onOpenPlan = { nav.navigate(Route.Plan(DemoIds.PLAN)) },
+                onOpenDebts = { nav.navigate(Route.Debts(groupId)) },
+            )
+        }
+        composable<Route.GroupInfo> { entry ->
+            GroupInfoScreen(groupId = entry.toRoute<Route.GroupInfo>().groupId, onBack = { nav.popBackStack() })
+        }
+        composable<Route.Plan> { entry ->
+            val route = entry.toRoute<Route.Plan>()
+            PlanScreen(
+                planId = route.planId,
+                initialTab = route.tab,
+                onBack = { nav.popBackStack() },
+                chatTab = { openBills -> PlanChatTab(planId = route.planId, onOpenBills = openBills) },
+                billsTab = {
+                    BillsTab(planId = route.planId, onOpenDebts = { nav.navigate(Route.Debts(DemoIds.GROUP)) })
+                },
+            )
+        }
+        composable<Route.Debts> { entry ->
+            DebtsScreen(
+                groupId = entry.toRoute<Route.Debts>().groupId,
+                onBack = { nav.popBackStack() },
+                onTransferDone = { nav.navigate(Route.TransferDone(DemoIds.PAYMENT)) },
+            )
+        }
+        composable<Route.TransferDone> { entry ->
+            TransferDoneScreen(
+                paymentId = entry.toRoute<Route.TransferDone>().paymentId,
+                onDone = { nav.popBackStack<Route.Home>(inclusive = false) },
+            )
+        }
         composable<Route.DevTools> {
-            DevToolsScreen(container.serverStatus, container.apiBaseUrl, onBack = null)
+            DevToolsScreen(container.serverStatus, container.apiBaseUrl, onBack = { nav.popBackStack() })
         }
     }
 }

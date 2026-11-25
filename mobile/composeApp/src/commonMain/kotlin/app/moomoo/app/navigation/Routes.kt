@@ -4,11 +4,37 @@ import kotlinx.serialization.Serializable
 
 /**
  * Every full screen the app can navigate to (type-safe Navigation Compose).
- * Bottom sheets are not routes: a screen opens them itself.
+ * Bottom sheets are not routes: a screen opens them itself (see PocScreen.isSheet).
  * IDs are the API's ids (strings) so a route can be opened from a deep link or a notification later.
- * Add a screen: a `@Serializable` entry here + one `composable<Route.X>` in AppNavHost.
  */
 sealed interface Route {
-    /** For developers: the API status check. */
+    /** US-01: pick a demo account. */
+    @Serializable data object Login : Route
+
+    /** 01 Trang chủ. */
+    @Serializable data object Home : Route
+
+    /** 02 Trang nhóm. */
+    @Serializable data class Group(val groupId: String) : Route
+
+    /** 03 Chat nhóm. */
+    @Serializable data class GroupChat(val groupId: String) : Route
+
+    /** 04 Thông tin nhóm. */
+    @Serializable data class GroupInfo(val groupId: String) : Route
+
+    /** 05–18 Plan with its two tabs, Chat and Hóa đơn. */
+    @Serializable data class Plan(val planId: String, val tab: PlanTab = PlanTab.Chat) : Route
+
+    /** 20 Công nợ of one group. */
+    @Serializable data class Debts(val groupId: String) : Route
+
+    /** 22 Chuyển tiền thành công. */
+    @Serializable data class TransferDone(val paymentId: String) : Route
+
+    /** For developers: the API status check and the list of all POC screens. */
     @Serializable data object DevTools : Route
 }
+
+@Serializable
+enum class PlanTab { Chat, Bills }
