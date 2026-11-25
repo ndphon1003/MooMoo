@@ -46,6 +46,10 @@ jobs:
         run: |
           pnpm exec prisma migrate deploy
           pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+          # Replay every migration on an empty shadow database, as `prisma migrate dev` does.
+          psql "$DIRECT_URL" -qc 'CREATE DATABASE shadow'
+          pnpm exec prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma \
+            --shadow-database-url postgresql://moomoo:moomoo@localhost:5432/shadow --exit-code
           psql "$DIRECT_URL" -v ON_ERROR_STOP=1 -q -f prisma/tests/debt-views.sql
       - name: Lint
         run: pnpm lint
