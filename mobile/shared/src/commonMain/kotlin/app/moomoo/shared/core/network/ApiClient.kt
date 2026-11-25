@@ -3,34 +3,55 @@ package app.moomoo.shared.core.network
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.plugins.HttpResponseValidator
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.ResponseException
+import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
+import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 
 /**
  * The one HTTP client for the MooMoo API (apps/api). One instance per app, created in AppContainer.
- * It knows nothing about features: each feature's repository calls [get] / [post] with its own paths and models.
+ * It knows nothing about features: each feature's repository calls [get] / [post] / [patch] / [delete]
+ * with its own paths and models.
+ *
+ * - Every request carries `Authorization: Bearer <token>` while [authToken] returns one (see SessionStore).
+ * - A non-2xx answer becomes [ApiException] with the API's `{ error: { code, message } }`
+ *   (apps/api/src/lib/http.ts), so screens can show the server's message.
  */
 class ApiClient(
     baseUrl: String,
     engine: HttpClientEngine = platformHttpEngine(),
+    private val authToken: () -> String? = { null },
 ) {
     @PublishedApi
     internal val http =
         HttpClient(engine) {
             expectSuccess = true
-            install(ContentNegotiation) {
-                json(Json { ignoreUnknownKeys = true })
-            }
-            install(HttpTimeout) {
-                requestTimeoutMillis = 15_000
+            install(ContentNegotiation) { json(ApiJson) }
+            install(HttpTimeout) { requestTimeoutMillis = 15_000 }
+            install(
+                createClientPlugin("MooMooAuth") {
+                    onRequest { request, _ ->
+                        authToken()?.let { request.headers[HttpHeaders.Authorization] = "Bearer $it" }
+                    }
+                },
+            )
+            HttpResponseValidator {
+                handleResponseExceptionWithRequest { cause, _ ->
+                    if (cause is ResponseException) throw cause.toApiException()
+                }
             }
             defaultRequest { url(baseUrl.trimEnd('/') + "/") }
         }
@@ -48,6 +69,33 @@ class ApiClient(
                 contentType(ContentType.Application.Json)
                 setBody(body)
             }.body()
+
+    /** PATCH [body] as JSON to [path] and decode the response as [T]. */
+    suspend inline fun <reified B, reified T> patch(
+        path: String,
+        body: B,
+    ): T =
+        http
+            .patch(path) {
+                contentType(ContentType.Application.Json)
+                setBody(body)
+            }.body()
+
+    /** DELETE [path] and decode the response as [T]. */
+    suspend inline fun <reified T> delete(path: String): T = http.delete(path).body()
+}
+
+/** JSON settings shared by the client and tests: extra fields from the server are ignored. */
+val ApiJson = Json { ignoreUnknownKeys = true }
+
+private suspend fun ResponseException.toApiException(): ApiException {
+    val status = response.status.value
+    val error = runCatching { ApiJson.decodeFromString<ErrorBody>(response.bodyAsText()).error }.getOrNull()
+    return ApiException(
+        status = status,
+        code = error?.code ?: "http_$status",
+        message = error?.message ?: response.status.description,
+    )
 }
 
 /** The built-in Android engine on Android, NSURLSession on iOS. */

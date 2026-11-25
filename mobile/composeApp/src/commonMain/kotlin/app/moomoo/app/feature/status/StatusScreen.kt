@@ -17,7 +17,7 @@ import app.moomoo.shared.core.money.formatVnd
 import app.moomoo.shared.feature.status.ServerStatus
 import app.moomoo.shared.feature.status.ServerStatusRepository
 
-/** First screen: shows whether the API, database and AI are reachable. */
+/** Shows whether the API, database and AI are reachable. Part of the dev tools screen. */
 @Composable
 fun StatusScreen(
     repository: ServerStatusRepository,
@@ -26,10 +26,9 @@ fun StatusScreen(
     val vm = viewModel { StatusViewModel(repository) }
     val status by vm.status.collectAsStateWithLifecycle()
 
-    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("MooMoo", style = MaterialTheme.typography.headlineLarge)
-        Text("Trợ lý AI đặt món theo nhóm và chia bill")
-        Text("Ví dụ: ${278_000L.formatVnd()}", style = MaterialTheme.typography.bodySmall)
+    Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Trạng thái máy chủ", style = MaterialTheme.typography.titleMedium)
+        Text("Ví dụ định dạng tiền: ${278_000L.formatVnd()}", style = MaterialTheme.typography.bodySmall)
         when (val s = status) {
             ServerStatus.Checking -> CircularProgressIndicator()
             is ServerStatus.Online ->
