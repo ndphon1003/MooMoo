@@ -1,4 +1,6 @@
 # Local development services. Start with `pnpm local:up`, stop with `pnpm local:down`.
+# The password below is a throwaway for this local container and CI only, not a secret.
+# The online database is Supabase; its connection strings never go in this repo.
 services:
   db:
     image: postgres:16-alpine

@@ -17,6 +17,7 @@ new MooMooStack(app, 'MooMoo', {
   },
   githubRepo: ctx('githubRepo'),
   githubTokenSecretName: ctx('githubTokenSecretName'),
+  databaseSecretName: ctx('databaseSecretName'),
   branch: ctx('branch'),
   alertEmail,
   monthlyBudgetUsd: Number(ctx('monthlyBudgetUsd')),

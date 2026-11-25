@@ -18,6 +18,21 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Throwaway Postgres for this job only (same image and local-only password as docker-compose.yml).
+    services:
+      db:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: moomoo
+          POSTGRES_PASSWORD: moomoo
+          POSTGRES_DB: moomoo
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U moomoo -d moomoo"
+          --health-interval 2s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://moomoo:moomoo@localhost:5432/moomoo
+      DIRECT_URL: postgresql://moomoo:moomoo@localhost:5432/moomoo
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -26,6 +41,12 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Database migrations apply and match the schema
+        working-directory: apps/api
+        run: |
+          pnpm exec prisma migrate deploy
+          pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+          psql "$DIRECT_URL" -v ON_ERROR_STOP=1 -q -f prisma/tests/debt-views.sql
       - name: Lint
         run: pnpm lint
       - name: Formatting

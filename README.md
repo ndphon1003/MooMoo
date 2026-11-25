@@ -10,13 +10,13 @@ Cả nhóm tạo plan và nhắn món muốn ăn, AI đọc chat và menu để 
 App di động (Kotlin Multiplatform, Android + iOS)
         │  HTTPS / JSON
         ▼
-API Next.js (apps/api) ──► Postgres
+API Next.js (apps/api) ──► Postgres trên Supabase (local: Docker)
         ├──► Ảnh bill: S3 (local: thư mục .uploads/)
         └──► AI: Bedrock Claude (local: mock)
 ```
 
 - Server là nơi duy nhất quyết định chia tiền. App chỉ hiển thị và gửi lựa chọn của người dùng.
-- Tiền luôn là số nguyên VND (`number` bên TypeScript, `Long` bên Kotlin), không dùng số thực.
+- Tiền luôn là số nguyên VND (cột `BIGINT`, `bigint` bên TypeScript, `Long` bên Kotlin), không dùng số thực.
 
 ## Cấu trúc repo
 
@@ -24,6 +24,7 @@ API Next.js (apps/api) ──► Postgres
 | -------------------- | ------------------------------------------------------------------------------------------ |
 | `mobile/`            | App Kotlin Multiplatform + Compose Multiplatform, xem [mobile/README.md](mobile/README.md) |
 | `apps/api/`          | API (Next.js) cho app: route trong `app/api`, logic theo tính năng trong `src/features`    |
+| `apps/api/prisma/`   | Schema database và migration, xem [apps/api/prisma/README.md](apps/api/prisma/README.md)   |
 | `infra/`             | Hạ tầng AWS (CDK), chỉ dùng khi phát hành, xem [infra/README.md](infra/README.md)          |
 | `.github/workflows/` | CI cho mỗi PR và workflow phát hành                                                        |
 | `docker-compose.yml` | Postgres chạy trên máy để code hằng ngày                                                   |
@@ -34,12 +35,13 @@ Cần: Node 22, Docker Desktop (hoặc Docker Engine), `corepack enable` để c
 
 ```bash
 pnpm local:setup                  # cài thư viện, tạo apps/api/.env.local, bật Postgres
+pnpm --filter api db:migrate      # tạo bảng trong Postgres local
 pnpm dev                          # API ở http://localhost:3000
 ```
 
 Kiểm tra: http://localhost:3000/api/health trả về `"database": true, "storage": "local", "ai": "mock"`.
 
-Schema database, migration và dữ liệu demo chưa có: chúng được làm trong các issue của backlog mới (epic #38 đến #47).
+Schema (28 bảng + 3 view công nợ) và migration ở [apps/api/prisma](apps/api/prisma/README.md). Dữ liệu demo chưa có.
 
 Sau đó chạy app Android trên emulator theo [mobile/README.md](mobile/README.md). Bản debug tự gọi API ở máy bạn.
 
@@ -51,7 +53,7 @@ Sau đó chạy app Android trên emulator theo [mobile/README.md](mobile/README
 
 Khi chạy local:
 
-- **Database**: Postgres 16 trong Docker, `postgresql://moomoo:moomoo@localhost:5432/moomoo`
+- **Database**: Postgres 16 trong Docker, `postgresql://moomoo:moomoo@localhost:5432/moomoo` (mật khẩu chỉ dùng trên máy, không phải bí mật). Bản online dùng Supabase.
 - **Ảnh** (`STORAGE_DRIVER=local`): lưu vào `apps/api/.uploads/`
 - **AI** (`AI_PROVIDER=mock`): trả lời mẫu, không gọi AWS. Muốn thử AI thật thì đổi thành `bedrock` trong `apps/api/.env.local` và đăng nhập AWS (`aws configure` hoặc chạy trong CloudShell); mỗi lần gọi tính tiền theo lượt.
 

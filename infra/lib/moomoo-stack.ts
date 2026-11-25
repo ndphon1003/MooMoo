@@ -2,9 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as amplify from 'aws-cdk-lib/aws-amplify';
 import * as budgets from 'aws-cdk-lib/aws-budgets';
-import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
-import * as rds from 'aws-cdk-lib/aws-rds';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 
 export interface MooMooStackProps extends cdk.StackProps {
@@ -12,80 +10,34 @@ export interface MooMooStackProps extends cdk.StackProps {
   githubRepo: string;
   /** Secrets Manager secret holding a GitHub token that Amplify uses to read the repo. */
   githubTokenSecretName: string;
+  /** Secrets Manager secret (JSON: DATABASE_URL, DIRECT_URL) with the Supabase connection strings. */
+  databaseSecretName: string;
   /** Branch that deploys to the public link. Day-to-day work on main does not deploy. */
   branch: string;
   /** Email that gets the spending alerts. */
   alertEmail: string;
-  /** Monthly spending limit in USD. At 100% the AI and uploads are cut off and the database is stopped. */
+  /** Monthly spending limit in USD. At 100% the AI and uploads are cut off. */
   monthlyBudgetUsd: number;
 }
 
 /**
  * Everything MooMoo needs on AWS:
  * - Amplify Hosting (Next.js SSR), deploying from GitHub on every push to the release branch
- * - Postgres on RDS for Prisma
+ * - the Supabase Postgres connection strings, read from Secrets Manager (the database itself is on Supabase)
  * - a private S3 bucket for menu and bill photos
  * - an IAM role the server code runs as, allowed to call Bedrock and use the bucket
  * - a monthly budget that emails alerts and, once the limit is reached, cuts off Bedrock and
- *   uploads and stops the database, so a bug or abuse can't run up a bill
+ *   uploads, so a bug or abuse can't run up a bill
  */
 export class MooMooStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: MooMooStackProps) {
     super(scope, id, props);
 
-    // ---------- Network: public subnets only, no NAT gateway (keeps cost near zero) ----------
-    const vpc = new ec2.Vpc(this, 'Vpc', {
-      maxAzs: 2,
-      natGateways: 0,
-      subnetConfiguration: [{ name: 'public', subnetType: ec2.SubnetType.PUBLIC, cidrMask: 24 }],
-    });
-
-    // ---------- Database ----------
-    // Amplify's SSR compute has no fixed IPs and can't join a VPC, so the database is reachable
-    // from the internet. It is protected by a long generated password and TLS-only connections.
-    const dbSg = new ec2.SecurityGroup(this, 'DbSg', { vpc, description: 'Postgres for MooMoo' });
-    dbSg.addIngressRule(
-      ec2.Peer.anyIpv4(),
-      ec2.Port.tcp(5432),
-      'Postgres over TLS (Amplify has no fixed IPs)',
-    );
-
-    const dbUser = 'moomoo_admin';
-    const dbName = 'moomoo';
-    const engine = rds.DatabaseInstanceEngine.postgres({ version: rds.PostgresEngineVersion.VER_16_9 });
-    const db = new rds.DatabaseInstance(this, 'Db', {
-      engine,
-      instanceType: ec2.InstanceType.of(ec2.InstanceClass.T4G, ec2.InstanceSize.MICRO),
-      vpc,
-      vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
-      publiclyAccessible: true,
-      securityGroups: [dbSg],
-      databaseName: dbName,
-      // URL-safe password so it can go straight into DATABASE_URL.
-      credentials: rds.Credentials.fromGeneratedSecret(dbUser, {
-        secretName: 'moomoo/db',
-        excludeCharacters: ' %+~`#$&*()|[]{}:;<>?!\'/@"\\=,^.',
-      }),
-      parameterGroup: new rds.ParameterGroup(this, 'DbParams', {
-        engine,
-        parameters: { 'rds.force_ssl': '1' },
-      }),
-      allocatedStorage: 20,
-      storageEncrypted: true,
-      backupRetention: cdk.Duration.days(1),
-      deletionProtection: false,
-      removalPolicy: cdk.RemovalPolicy.SNAPSHOT,
-    });
-
-    const databaseUrl = cdk.Fn.join('', [
-      `postgresql://${dbUser}:`,
-      db.secret!.secretValueFromJson('password').unsafeUnwrap(),
-      '@',
-      db.dbInstanceEndpointAddress,
-      ':',
-      db.dbInstanceEndpointPort,
-      `/${dbName}?sslmode=require`,
-    ]);
+    // ---------- Database: Supabase (outside AWS) ----------
+    // The connection strings live in one Secrets Manager secret that you create by hand
+    // (see infra/README.md), JSON with DATABASE_URL (pooled, port 6543) and DIRECT_URL (port 5432).
+    const supabase = (key: 'DATABASE_URL' | 'DIRECT_URL') =>
+      cdk.SecretValue.secretsManager(props.databaseSecretName, { jsonField: key }).unsafeUnwrap();
 
     // ---------- Photo storage ----------
     const uploads = new s3.Bucket(this, 'Uploads', {
@@ -138,7 +90,9 @@ export class MooMooStack extends cdk.Stack {
         { name: 'S3_BUCKET', value: uploads.bucketName },
         { name: 'STORAGE_DRIVER', value: 's3' },
         { name: 'AI_PROVIDER', value: 'bedrock' },
-        { name: 'DATABASE_URL', value: databaseUrl },
+        { name: 'DATABASE_URL', value: supabase('DATABASE_URL') },
+        // Only the build's `prisma migrate deploy` uses this; amplify.yml keeps it out of the runtime env.
+        { name: 'DIRECT_URL', value: supabase('DIRECT_URL') },
       ],
     });
 
@@ -204,25 +158,7 @@ export class MooMooStack extends cdk.Stack {
       },
       subscribers: [{ type: 'EMAIL', address: props.alertEmail }],
     });
-    // At 100%: stop the database, the one thing that costs money every hour.
-    const stopDb = new budgets.CfnBudgetsAction(this, 'BudgetStopDb', {
-      budgetName,
-      actionType: 'RUN_SSM_DOCUMENTS',
-      actionThreshold: atLimit,
-      notificationType: 'ACTUAL',
-      approvalModel: 'AUTOMATIC',
-      executionRoleArn: budgetActionsRole.roleArn,
-      definition: {
-        ssmActionDefinition: {
-          subtype: 'STOP_RDS_INSTANCES',
-          region: this.region,
-          instanceIds: [db.instanceIdentifier],
-        },
-      },
-      subscribers: [{ type: 'EMAIL', address: props.alertEmail }],
-    });
     blockAi.addDependency(budget);
-    stopDb.addDependency(budget);
 
     // ---------- Outputs ----------
     new cdk.CfnOutput(this, 'WebUrl', {
@@ -230,7 +166,5 @@ export class MooMooStack extends cdk.Stack {
     });
     new cdk.CfnOutput(this, 'AmplifyAppId', { value: app.attrAppId });
     new cdk.CfnOutput(this, 'UploadsBucket', { value: uploads.bucketName });
-    new cdk.CfnOutput(this, 'DbEndpoint', { value: db.dbInstanceEndpointAddress });
-    new cdk.CfnOutput(this, 'DbSecretArn', { value: db.secret!.secretArn });
   }
 }
