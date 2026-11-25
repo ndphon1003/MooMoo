@@ -36,4 +36,11 @@ ALTER TABLE "users" ADD CONSTRAINT "users_display_name_check" CHECK (length(btri
 -- Supabase exposes the public schema through its Data API (anon key). RLS with no
 -- policies blocks that; the API connects as the table owner, which RLS does not apply to.
 ALTER TABLE "users" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "_prisma_migrations" ENABLE ROW LEVEL SECURITY;
+-- Prisma's own history table. It is missing when `prisma migrate dev` replays migrations on
+-- its empty shadow database, so only touch it when it exists.
+DO $$
+BEGIN
+  IF to_regclass('public._prisma_migrations') IS NOT NULL THEN
+    ALTER TABLE "_prisma_migrations" ENABLE ROW LEVEL SECURITY;
+  END IF;
+END $$;
