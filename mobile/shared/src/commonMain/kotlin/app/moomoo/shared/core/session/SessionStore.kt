@@ -9,6 +9,7 @@ import kotlinx.serialization.Serializable
  * Who is using the app. [userId] is the API's user UUID (not a group member ID).
  * [token] is the API's access JWT and goes into every API call as a Bearer token.
  * [expiresAtMillis] is when the API said the token stops working (epoch ms), 0 if unknown.
+ * [isDemo]: signed in from the demo account picker, so the app may offer switching accounts.
  */
 @Serializable
 data class Session(
@@ -16,6 +17,7 @@ data class Session(
     val displayName: String,
     val token: String,
     val expiresAtMillis: Long = 0,
+    val isDemo: Boolean = false,
 ) {
     fun isExpired(nowMillis: Long): Boolean = expiresAtMillis in 1..nowMillis
 }

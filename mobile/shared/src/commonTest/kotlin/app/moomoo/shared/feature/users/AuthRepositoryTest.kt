@@ -14,7 +14,9 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class AuthRepositoryTest {
     private val json = headersOf(HttpHeaders.ContentType, "application/json")
@@ -68,6 +70,7 @@ class AuthRepositoryTest {
 
             assertEquals("""{"phoneNumber":"+10000000001","password":"demo-password-123"}""", bodies.single())
             assertEquals(phon.id, session.userId)
+            assertTrue(session.isDemo)
             assertEquals("jwt-123", sessions.token)
             assertNull(auths[0])
             assertEquals("Bearer jwt-123", auths[1])
@@ -102,5 +105,21 @@ class AuthRepositoryTest {
             auth.signIn(phon, "x")
             auth.signOut()
             assertNull(sessions.token)
+        }
+
+    @Test
+    fun phoneSignInIsNotADemoSession() =
+        runTest {
+            val sessions = SessionStore()
+            var body = ""
+            val engine =
+                MockEngine { request ->
+                    body = request.body.toByteArray().decodeToString()
+                    respond("""{"user":{"id":"u-a","displayName":"Test Auth A"},"accessToken":"t","expiresIn":3600}""", headers = json)
+                }
+            val session = repo(sessions, engine).signIn(" 0999990001 ", "MooMooTest!2026")
+            assertEquals("""{"phoneNumber":"0999990001","password":"MooMooTest!2026"}""", body)
+            assertFalse(session.isDemo)
+            assertEquals("t", sessions.token)
         }
 }

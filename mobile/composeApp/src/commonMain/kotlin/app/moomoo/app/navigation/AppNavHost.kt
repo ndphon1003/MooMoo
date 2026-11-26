@@ -64,9 +64,13 @@ fun AppNavHost(
                 memberName = session?.displayName.orEmpty(),
                 onOpenGroup = { nav.navigate(Route.Group(it)) },
                 onDevTools = { nav.navigate(Route.DevTools) },
+                canSwitchAccount = session?.isDemo == true,
                 onSwitchAccount = { switching = true },
+                // AppNavHost sends a signed-out app back to the login screen.
+                onSignOut = { container.auth.signOut() },
             )
-            if (switching) {
+            // Switching accounts without a password is for the synthetic demo accounts only.
+            if (switching && session?.isDemo == true) {
                 SwitchAccountSheet(
                     auth = container.auth,
                     demoPassword = container.demoPassword,

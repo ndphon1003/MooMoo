@@ -30,8 +30,9 @@ internal data class AuthResponse(
 }
 
 /**
- * Sign-in against the API (US-01). The app lists the seeded demo accounts, then signs in with the
- * ordinary password login; the JWT it gets back goes into [SessionStore], so every later call carries it.
+ * Sign-in against the API (US-01). In demo mode the app lists the seeded demo accounts and signs in as
+ * one with the shared demo password; otherwise the member types their phone number and password.
+ * Both use `POST /api/auth/login`; the JWT goes into [SessionStore], so every later call carries it.
  *
  * Errors come out as [app.moomoo.shared.core.network.ApiException]: `not_found` from [demoAccounts]
  * means the server is not in demo mode, `unauthorized` from [signIn] means a wrong demo password.
@@ -42,13 +43,26 @@ class AuthRepository(
 ) {
     suspend fun demoAccounts(): List<DemoAccount> = api.get("api/auth/demo-accounts")
 
+    /** Signs in as a demo account (demo mode only). The session is marked so the app can offer switching. */
     suspend fun signIn(
         account: DemoAccount,
         password: String,
+    ): Session = login(account.phoneNumber, password, isDemo = true)
+
+    /** Ordinary sign-in with the member's own phone number (`0…` or `+84…`) and password. */
+    suspend fun signIn(
+        phoneNumber: String,
+        password: String,
+    ): Session = login(phoneNumber.trim(), password, isDemo = false)
+
+    private suspend fun login(
+        phoneNumber: String,
+        password: String,
+        isDemo: Boolean,
     ): Session {
-        val auth: AuthResponse = api.post("api/auth/login", LoginRequest(account.phoneNumber, password))
+        val auth: AuthResponse = api.post("api/auth/login", LoginRequest(phoneNumber, password))
         val expiresAt = if (auth.expiresIn > 0) currentTimeMillis() + auth.expiresIn * 1000 else 0
-        val session = Session(auth.user.id, auth.user.displayName, auth.accessToken, expiresAt)
+        val session = Session(auth.user.id, auth.user.displayName, auth.accessToken, expiresAt, isDemo)
         sessions.signIn(session)
         return session
     }

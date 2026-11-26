@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -33,8 +34,9 @@ import app.moomoo.shared.feature.users.AuthRepository
 import app.moomoo.shared.feature.users.DemoAccount
 
 /**
- * US-01 (#23): choose a demo account. Accounts come from `GET /api/auth/demo-accounts` and the pick
- * signs in with `POST /api/auth/login`. No design yet in POC v4 (Thảo to design).
+ * US-01 (#23): sign in. When the API is in demo mode, choose a demo account (from
+ * `GET /api/auth/demo-accounts`); otherwise type a phone number and password. Both sign in with
+ * `POST /api/auth/login`. No design yet in POC v4 (Thảo to design).
  */
 @Composable
 fun LoginScreen(
@@ -44,13 +46,20 @@ fun LoginScreen(
     onDevTools: () -> Unit,
     vm: LoginViewModel = viewModel { LoginViewModel(auth, demoPassword) },
 ) {
+    val state by vm.state.collectAsStateWithLifecycle()
+
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text("MooMoo", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
-        Text("Trợ lý AI đặt món theo nhóm và chia bill. Chọn một tài khoản demo để bắt đầu.")
-        DemoAccountPicker(vm, currentUserId = null, onSignedIn = onSignedIn)
+        if (state.demoMode == false) {
+            Text("Trợ lý AI đặt món theo nhóm và chia bill. Đăng nhập bằng số điện thoại của bạn.")
+            PhoneSignInForm(vm, onSignedIn)
+        } else {
+            Text("Trợ lý AI đặt món theo nhóm và chia bill. Chọn một tài khoản demo để bắt đầu.")
+            DemoAccountPicker(vm, currentUserId = null, onSignedIn = onSignedIn)
+        }
         TextButton(onClick = onDevTools) { Text("Công cụ cho dev (trạng thái máy chủ, danh sách màn)") }
     }
 }
@@ -100,6 +109,47 @@ fun DemoAccountPicker(
             Text(message, color = MaterialTheme.colorScheme.error)
             if (state.accounts.isEmpty()) {
                 OutlinedButton(onClick = vm::loadAccounts) { Text("Thử lại") }
+            }
+        }
+    }
+}
+
+/** Ordinary sign-in when the API is not in demo mode: the member's own phone number and password. */
+@Composable
+private fun PhoneSignInForm(
+    vm: LoginViewModel,
+    onSignedIn: () -> Unit,
+) {
+    val state by vm.state.collectAsStateWithLifecycle()
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedTextField(
+            value = state.phoneNumber,
+            onValueChange = vm::onPhoneChange,
+            label = { Text("Số điện thoại") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = state.memberPassword,
+            onValueChange = vm::onMemberPasswordChange,
+            label = { Text("Mật khẩu") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Button(
+            onClick = { vm.signInWithPhone(onSignedIn) },
+            enabled = !state.signingIn,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (state.signingIn) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            } else {
+                Text("Đăng nhập")
             }
         }
     }
