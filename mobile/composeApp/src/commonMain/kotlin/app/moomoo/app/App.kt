@@ -11,8 +11,11 @@ import app.moomoo.app.ui.theme.MooMooTheme
 
 /** Entry point shared by Android and iOS: creates the dependencies, applies the theme, hands over to navigation. */
 @Composable
-fun App(apiBaseUrl: String) {
-    val container = remember(apiBaseUrl) { AppContainer(apiBaseUrl) }
+fun App(
+    apiBaseUrl: String,
+    demoPassword: String = "",
+) {
+    val container = remember(apiBaseUrl, demoPassword) { AppContainer(apiBaseUrl, demoPassword) }
 
     MooMooTheme {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {

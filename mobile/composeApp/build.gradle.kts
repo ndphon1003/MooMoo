@@ -1,5 +1,6 @@
 // The app: Compose Multiplatform screens shared by Android and iOS, plus the Android entry point.
 import org.jetbrains.kotlin.gradle.plugin.mpp.apple.XCFramework
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -45,6 +46,16 @@ kotlin {
 // debug builds default to the API running on your computer, as seen from the Android emulator.
 val apiUrl: String = System.getenv("MOOMOO_API_URL")?.takeIf { it.isNotBlank() } ?: "http://10.0.2.2:3000"
 
+// Password of the seeded demo accounts (DEMO_PASSWORD in apps/api/.env.local), so judges sign in with one tap.
+// Taken from MOOMOO_DEMO_PASSWORD or `moomoo.demoPassword` in mobile/local.properties (never committed).
+// Left blank, the login screen asks for it. It only opens the synthetic demo accounts; never put
+// JWT_SECRET or DEMO_RESET_TOKEN here.
+val demoPassword: String =
+    System.getenv("MOOMOO_DEMO_PASSWORD")?.takeIf { it.isNotBlank() }
+        ?: rootProject.file("local.properties").takeIf { it.exists() }?.let { file ->
+            Properties().apply { file.inputStream().use { load(it) } }.getProperty("moomoo.demoPassword")
+        }.orEmpty()
+
 android {
     namespace = "app.moomoo.app"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
@@ -56,6 +67,7 @@ android {
         versionCode = (System.getenv("MOOMOO_VERSION_CODE") ?: "1").toInt()
         versionName = System.getenv("MOOMOO_VERSION_NAME") ?: "0.1.0-dev"
         buildConfigField("String", "API_BASE_URL", "\"$apiUrl\"")
+        buildConfigField("String", "DEMO_PASSWORD", "\"${demoPassword.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     }
     buildFeatures {
         buildConfig = true

@@ -53,7 +53,8 @@ Cần Android Studio (bản mới, có Kotlin Multiplatform plugin) và JDK 17.
 1. Ở thư mục gốc repo: `pnpm local:setup && pnpm dev` để bật API ở `http://localhost:3000`.
 2. Mở thư mục `mobile/` bằng Android Studio, chọn cấu hình `composeApp`, chạy trên emulator.
    Bản debug gọi `http://10.0.2.2:3000`, tức là máy tính của bạn khi nhìn từ emulator.
-3. Màn đầu là chọn tài khoản demo. Bấm "Công cụ cho dev" để xem trạng thái máy chủ (database, AI); thấy "Máy chủ đang chạy" là đã nối được.
+3. Màn đầu là chọn tài khoản demo, lấy từ `GET /api/auth/demo-accounts` rồi đăng nhập bằng `POST /api/auth/login`. API phải chạy ở chế độ demo với database demo riêng và đã seed (`DEMO_MODE=true`, `pnpm db:seed:demo`, xem `apps/api/src/features/users/README.md`). Bấm "Công cụ cho dev" để xem trạng thái máy chủ (database, AI); thấy "Máy chủ đang chạy" là đã nối được.
+4. Mật khẩu demo (`DEMO_PASSWORD` của API): ghi `moomoo.demoPassword=...` vào `mobile/local.properties` (không commit) hoặc đặt biến `MOOMOO_DEMO_PASSWORD` trước khi build, để chạm một lần là vào. Không có thì màn đăng nhập hiện ô nhập mật khẩu.
 
 Muốn trỏ app tới API khác (ví dụ điện thoại thật cùng Wi-Fi, hoặc API trên AWS), đặt biến môi trường trước khi build: `MOOMOO_API_URL=http://192.168.1.10:3000 ./gradlew :composeApp:assembleDebug`.
 
