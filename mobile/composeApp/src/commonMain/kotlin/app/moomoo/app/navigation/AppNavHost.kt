@@ -153,11 +153,12 @@ fun AppNavHost(
             val groupId = entry.toRoute<Route.Group>().groupId
             GroupScreen(
                 groupId = groupId,
+                groups = container.groups,
                 onBack = { nav.popBackStack() },
                 onOpenChat = { nav.navigate(Route.GroupChat(groupId)) },
                 onOpenInfo = { nav.navigate(Route.GroupInfo(groupId)) },
                 onOpenDebts = { nav.navigate(Route.Debts(groupId)) },
-                onOpenPlan = { nav.navigate(Route.Plan(DemoIds.PLAN)) },
+                onOpenPlan = { planId -> nav.navigate(Route.Plan(planId)) },
                 onTransferDone = { nav.navigate(Route.TransferDone(DemoIds.PAYMENT)) },
             )
         }
