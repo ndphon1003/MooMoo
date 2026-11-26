@@ -125,11 +125,10 @@ async function inspectScope(tx: DemoTx) {
     },
     select: { id: true, phoneNumber: true },
   });
-  if (
-    users.some((user) => !demoAccounts.some((a) => a.id === user.id && a.phoneNumber === user.phoneNumber))
-  ) {
-    throw scopeError();
-  }
+  const unexpectedUser = users.some(
+    (user) => !demoAccounts.some((account) => account.id === user.id && account.phoneNumber === user.phoneNumber),
+  );
+  if (unexpectedUser) throw scopeError();
   const unsafeMembership = await tx.groupMember.findFirst({
     where: {
       OR: [
@@ -249,12 +248,8 @@ async function createFixture(tx: DemoTx, first: boolean) {
 
 export async function seedDemo(password: string | undefined) {
   requireDemoConfig();
-  if (
-    !password ||
-    password.length < 12 ||
-    password.length > 128 ||
-    password === process.env.DEMO_RESET_TOKEN
-  ) {
+  const resetToken = process.env.DEMO_RESET_TOKEN;
+  if (!password || password.length < 12 || password.length > 128 || password === resetToken) {
     throw new HttpError(503, 'demo_configuration', 'Demo login password is not configured');
   }
   const hashes = await Promise.all(demoAccounts.map(() => hashPassword(password)));
