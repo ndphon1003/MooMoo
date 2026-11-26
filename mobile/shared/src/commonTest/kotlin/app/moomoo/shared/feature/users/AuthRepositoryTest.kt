@@ -122,4 +122,40 @@ class AuthRepositoryTest {
             assertFalse(session.isDemo)
             assertEquals("t", sessions.token)
         }
+
+    @Test
+    fun registerCreatesTheAccountAndSignsIn() =
+        runTest {
+            val sessions = SessionStore()
+            var path = ""
+            var body = ""
+            val engine =
+                MockEngine { request ->
+                    path = request.url.encodedPath
+                    body = request.body.toByteArray().decodeToString()
+                    respond(
+                        """{"user":{"id":"u-b","displayName":"Test Auth B"},"accessToken":"t-b","expiresIn":3600}""",
+                        HttpStatusCode.Created,
+                        json,
+                    )
+                }
+            val session = repo(sessions, engine).register(" Test Auth B ", "0999990002", "MooMooTest!2026")
+            assertEquals("/api/auth/register", path)
+            assertEquals("""{"displayName":"Test Auth B","phoneNumber":"0999990002","password":"MooMooTest!2026"}""", body)
+            assertFalse(session.isDemo)
+            assertEquals("t-b", sessions.token)
+        }
+
+    @Test
+    fun aTakenPhoneNumberIsAConflict() =
+        runTest {
+            val sessions = SessionStore()
+            val engine =
+                MockEngine {
+                    respond("""{"error":{"code":"conflict","message":"Phone number or email is already in use"}}""", HttpStatusCode.Conflict, json)
+                }
+            val e = assertFailsWith<ApiException> { repo(sessions, engine).register("A", "0999990001", "MooMooTest!2026") }
+            assertEquals(409, e.status)
+            assertNull(sessions.current.value)
+        }
 }

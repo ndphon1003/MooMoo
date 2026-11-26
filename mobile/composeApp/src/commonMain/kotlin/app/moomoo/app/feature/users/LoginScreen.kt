@@ -114,7 +114,10 @@ fun DemoAccountPicker(
     }
 }
 
-/** Ordinary sign-in when the API is not in demo mode: the member's own phone number and password. */
+/**
+ * Ordinary sign-in when the API is not in demo mode: the member's own phone number and password.
+ * "Đăng ký" turns it into the sign-up form (display name added).
+ */
 @Composable
 private fun PhoneSignInForm(
     vm: LoginViewModel,
@@ -123,6 +126,15 @@ private fun PhoneSignInForm(
     val state by vm.state.collectAsStateWithLifecycle()
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (state.registering) {
+            OutlinedTextField(
+                value = state.displayName,
+                onValueChange = vm::onDisplayNameChange,
+                label = { Text("Tên hiển thị") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         OutlinedTextField(
             value = state.phoneNumber,
             onValueChange = vm::onPhoneChange,
@@ -135,6 +147,7 @@ private fun PhoneSignInForm(
             value = state.memberPassword,
             onValueChange = vm::onMemberPasswordChange,
             label = { Text("Mật khẩu") },
+            supportingText = if (state.registering) ({ Text("Từ 12 đến 128 ký tự") }) else null,
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -142,15 +155,18 @@ private fun PhoneSignInForm(
         )
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(
-            onClick = { vm.signInWithPhone(onSignedIn) },
+            onClick = { if (state.registering) vm.register(onSignedIn) else vm.signInWithPhone(onSignedIn) },
             enabled = !state.signingIn,
             modifier = Modifier.fillMaxWidth(),
         ) {
             if (state.signingIn) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             } else {
-                Text("Đăng nhập")
+                Text(if (state.registering) "Tạo tài khoản" else "Đăng nhập")
             }
+        }
+        TextButton(onClick = { vm.setRegistering(!state.registering) }, enabled = !state.signingIn) {
+            Text(if (state.registering) "Đã có tài khoản? Đăng nhập" else "Chưa có tài khoản? Đăng ký")
         }
     }
 }
