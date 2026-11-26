@@ -15,15 +15,19 @@ shared/src/commonMain/kotlin/app/moomoo/shared/
 composeApp/src/commonMain/kotlin/app/moomoo/app/
   App.kt             điểm vào chung: theme + navigation
   AppContainer.kt    tạo ApiClient, SessionStore và các repository một lần
-  navigation/        Route (type-safe), AppNavHost (đồ thị màn)
+  navigation/        Route (type-safe), AppNavHost (đồ thị màn), PocScreen (23 màn POC ở đâu, task nào)
   ui/theme/          MooMooTheme (màu MoMo lấy từ docs/screens, chữ, bo góc)
-  ui/components/     MooTopBar, MooCard, SectionHeader, LetterAvatar
+  ui/components/     MooTopBar, MooCard, SectionHeader, LetterAvatar, placeholder cho màn chưa làm
   feature/<tên>/     <Tên>Screen.kt + <Tên>ViewModel.kt
 ```
 
 ### Màn hình và navigation
 
 Mỗi màn đầy đủ là một `Route` trong `navigation/Routes.kt` và một `composable<Route.X>` trong `AppNavHost`. Màn chỉ nhận callback (`onBack`, `onOpenX`), không nhận `NavController`. Bottom sheet không phải route: màn tự mở.
+
+Màn nào chưa làm thì hiện placeholder (`PlaceholderBody`): số màn trong `docs/screens`, thư mục feature, các task, nút sang màn tiếp theo để bấm thử cả luồng. Khi nhận task, thay placeholder bằng UI thật và giữ nguyên các callback. Danh sách 23 màn xem trong app ở "Công cụ cho dev".
+
+Luồng hiện có: Đăng nhập demo (US-01) → 01 Trang chủ → 02 Trang nhóm → 03 Chat nhóm / 04 Thông tin nhóm / 20 Công nợ / Plan (tab Chat 05–12, tab Hóa đơn 13–18) → sheet 21 Chuyển tiền → 22 Chuyển tiền thành công.
 
 | Module       | Nội dung                                                                                                               |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------- |
@@ -49,7 +53,7 @@ Cần Android Studio (bản mới, có Kotlin Multiplatform plugin) và JDK 17.
 1. Ở thư mục gốc repo: `pnpm local:setup && pnpm dev` để bật API ở `http://localhost:3000`.
 2. Mở thư mục `mobile/` bằng Android Studio, chọn cấu hình `composeApp`, chạy trên emulator.
    Bản debug gọi `http://10.0.2.2:3000`, tức là máy tính của bạn khi nhìn từ emulator.
-3. Màn đầu là "Công cụ cho dev", hiện trạng thái máy chủ (database, AI). Thấy "Máy chủ đang chạy" là đã nối được.
+3. Màn đầu là chọn tài khoản demo. Bấm "Công cụ cho dev" để xem trạng thái máy chủ (database, AI); thấy "Máy chủ đang chạy" là đã nối được.
 
 Muốn trỏ app tới API khác (ví dụ điện thoại thật cùng Wi-Fi, hoặc API trên AWS), đặt biến môi trường trước khi build: `MOOMOO_API_URL=http://192.168.1.10:3000 ./gradlew :composeApp:assembleDebug`.
 
