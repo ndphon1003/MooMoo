@@ -27,7 +27,8 @@ import kotlinx.serialization.json.Json
  * with its own paths and models.
  *
  * - Every request carries `Authorization: Bearer <token>` while [authToken] returns one (see SessionStore).
- * - A 401 calls [onUnauthorized] (the app signs out: the token expired or was rejected).
+ * - A 401 calls [onUnauthorized] (the app signs out: the token expired or was rejected), except from
+ *   `api/auth/...`: there it means a wrong password, and the current member stays signed in.
  * - A non-2xx answer becomes [ApiException] with the API's `{ error: { code, message } }`
  *   (apps/api/src/lib/http.ts), so screens can show the server's message.
  */
@@ -52,10 +53,11 @@ class ApiClient(
                 },
             )
             HttpResponseValidator {
-                handleResponseExceptionWithRequest { cause, _ ->
+                handleResponseExceptionWithRequest { cause, request ->
                     if (cause is ResponseException) {
                         val error = cause.toApiException()
-                        if (error.isUnauthorized) onUnauthorized()
+                        val checksCredentials = request.url.encodedPath.contains("/api/auth/")
+                        if (error.isUnauthorized && !checksCredentials) onUnauthorized()
                         throw error
                     }
                 }
