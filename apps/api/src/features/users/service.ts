@@ -17,6 +17,23 @@ const profileSelect = {
   updatedAt: true,
 } satisfies Prisma.UserSelect;
 
+type Profile = Prisma.UserGetPayload<{ select: typeof profileSelect }>;
+
+// Explicit allowlist: never spread a database User into an API response.
+function publicProfile(user: Profile): Profile {
+  return {
+    id: user.id,
+    displayName: user.displayName,
+    phoneNumber: user.phoneNumber,
+    avatarKey: user.avatarKey,
+    email: user.email,
+    dateOfBirth: user.dateOfBirth,
+    bio: user.bio,
+    createdAt: user.createdAt,
+    updatedAt: user.updatedAt,
+  };
+}
+
 function uniqueConflict(error: unknown): never {
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
     throw conflict('Phone number or email is already in use');
@@ -35,7 +52,7 @@ export async function register(body: Record<string, unknown>) {
         data: { displayName: input.displayName, phoneNumber: input.phoneNumber, passwordHash },
         select: profileSelect,
       });
-      return { user, ...issueToken(user.id) };
+      return { user: publicProfile(user), ...issueToken(user.id) };
     });
   } catch (error) {
     uniqueConflict(error);
@@ -50,9 +67,7 @@ export async function login(body: Record<string, unknown>) {
   });
   const valid = await verifyPassword(input.password, user?.passwordHash ?? '');
   if (!user || !valid || (isDemoPhone(input.phoneNumber) && !demoEnabled())) throw unauthorized();
-  const { passwordHash: _passwordHash, ...profile } = user;
-  void _passwordHash;
-  return { user: profile, ...issueToken(user.id) };
+  return { user: publicProfile(user), ...issueToken(user.id) };
 }
 
 export async function listDemoAccounts() {
@@ -61,22 +76,25 @@ export async function listDemoAccounts() {
     where: { id: { in: demoAccounts.map((account) => account.id) } },
     select: { id: true, displayName: true, phoneNumber: true },
   });
-  return seeded.filter((user) =>
-    demoAccounts.some((account) => account.id === user.id && account.phoneNumber === user.phoneNumber),
-  );
+  return seeded
+    .filter((user) =>
+      demoAccounts.some((account) => account.id === user.id && account.phoneNumber === user.phoneNumber),
+    )
+    .map(({ id, displayName, phoneNumber }) => ({ id, displayName, phoneNumber }));
 }
 
 export async function getProfile(userId: string) {
   const user = await db.user.findUnique({ where: { id: userId }, select: profileSelect });
   if (!user || (isDemoPhone(user.phoneNumber) && !demoEnabled())) throw unauthorized();
-  return user;
+  return publicProfile(user);
 }
 
 export async function updateProfile(userId: string, body: Record<string, unknown>) {
   const data = profileInput(body);
   await getProfile(userId);
   try {
-    return await db.user.update({ where: { id: userId }, data, select: profileSelect });
+    const user = await db.user.update({ where: { id: userId }, data, select: profileSelect });
+    return publicProfile(user);
   } catch (error) {
     uniqueConflict(error);
   }
@@ -89,7 +107,14 @@ export async function getWallet(userId: string) {
     select: { id: true, phoneNumber: true, balance: true, mode: true, status: true },
   });
   if (!wallet) throw new HttpError(500, 'wallet_missing', 'Wallet is not provisioned');
-  return { ...wallet, balance: wallet.balance.toString(), currency: 'VND' };
+  return {
+    id: wallet.id,
+    phoneNumber: wallet.phoneNumber,
+    balance: wallet.balance.toString(),
+    mode: wallet.mode,
+    status: wallet.status,
+    currency: 'VND',
+  };
 }
 
 // Resolve membership for a specific group rather than trusting a group member ID from a client.

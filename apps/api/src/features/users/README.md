@@ -39,3 +39,11 @@ A destructive demo-reset API and S3 avatar upload are deliberately not included:
 resetting financial records requires a separately agreed isolation and retention policy.
 Initial avatars are supported now. Use `requireUserId(req)` and
 `requireGroupMember(userId, groupId)` in future group-scoped routes.
+
+## Credential response policy
+
+Prisma globally omits `User.passwordHash` by default. Login alone explicitly selects
+it for password verification. Every public user/wallet DTO uses an explicit field
+allowlist, and the shared JSON route wrapper fails closed if a password or password
+hash field appears at any depth. Neither password nor password hash is a JWT claim.
+Never put credentials in free-form response messages or logs.

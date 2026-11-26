@@ -16,6 +16,24 @@ describe('route()', () => {
     expect(await res.json()).toEqual({ error: { code: 'group_not_found', message: 'Group not found' } });
   });
 
+  it('fails closed when nested credentials are returned', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const key of ['password', 'passwordHash', 'password_hash']) {
+        const result = { users: [{ id: 'u1', [key]: 'must-not-leak' }] };
+        const plain = await route(() => result)();
+        const wrapped = await route(() => Response.json(result, { status: 201 }))();
+        for (const response of [plain, wrapped]) {
+          expect(response.status).toBe(500);
+          expect(await response.text()).not.toContain('must-not-leak');
+        }
+      }
+      expect(log).not.toHaveBeenCalledWith(expect.stringContaining('must-not-leak'));
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('hides unexpected errors behind a generic 500', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const res = await route(() => {
