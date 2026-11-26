@@ -166,3 +166,7 @@ pnpm infra:destroy
 ```
 
 Bucket ảnh được giữ lại (vài cent mỗi tháng), xóa tay trong console nếu không cần. Project Supabase không bị xóa theo; tạm dừng hoặc xóa nó trong Supabase dashboard.
+
+## JWT authentication
+
+Set `JWT_SECRET` (a randomly generated secret of at least 32 bytes) in the Amplify app environment before releasing authentication. The build copies it to the server-only runtime environment, not a `NEXT_PUBLIC_` variable. Do not log or commit its value. Set `DEMO_MODE=true` only for an isolated demo database; the seed password is supplied locally and is not copied into the runtime environment. Add rate limiting at the hosting edge before exposing registration/login to public traffic.
