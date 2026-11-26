@@ -43,23 +43,32 @@ describe('users service', () => {
   });
 
   it('logs in without returning password hashes', async () => {
-    mockDb.user.findUnique.mockResolvedValue({ ...user, passwordHash: await hashPassword('long-test-password') });
+    mockDb.user.findUnique.mockResolvedValue({
+      ...user,
+      passwordHash: await hashPassword('long-test-password'),
+    });
     const result = await login({ phoneNumber: user.phoneNumber, password: 'long-test-password' });
     expect(result.user).not.toHaveProperty('passwordHash');
-    await expect(login({ phoneNumber: user.phoneNumber, password: 'bad' })).rejects.toMatchObject({ status: 401 });
+    await expect(login({ phoneNumber: user.phoneNumber, password: 'bad' })).rejects.toMatchObject({
+      status: 401,
+    });
   });
 
   it('updates only allowed profile fields', async () => {
     mockDb.user.update.mockResolvedValue({ ...user, displayName: 'New' });
     await expect(updateProfile(user.id, { balance: 100 })).rejects.toMatchObject({ status: 400 });
     await updateProfile(user.id, { displayName: ' New ' });
-    expect(mockDb.user.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: user.id }, data: { displayName: 'New' } }));
+    expect(mockDb.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: user.id }, data: { displayName: 'New' } }),
+    );
   });
 
   it('returns only the authenticated user wallet and serializes bigint exactly', async () => {
     mockDb.wallet.findUnique.mockResolvedValue({ id: 'wallet', balance: 9007199254740993n, mode: 'SIMULATED' });
     expect(await getWallet(user.id)).toMatchObject({ balance: '9007199254740993', currency: 'VND' });
-    expect(mockDb.wallet.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: user.id } }));
+    expect(mockDb.wallet.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { userId: user.id } }),
+    );
   });
 
   it('rejects inactive group membership', async () => {

@@ -13,7 +13,9 @@ describe('JWT and password hashing', () => {
   it('accepts signed bearer tokens and rejects tampering', () => {
     const { accessToken } = issueToken(userId);
     expect(verifyToken(accessToken)).toBe(userId);
-    expect(requireUserId(new Request('http://localhost', { headers: { authorization: `Bearer ${accessToken}` } }))).toBe(userId);
+    expect(
+      requireUserId(new Request('http://localhost', { headers: { authorization: `Bearer ${accessToken}` } })),
+    ).toBe(userId);
     const [header, payload, signature] = accessToken.split('.');
     expect(() => verifyToken(`${header}.${payload}A.${signature}`)).toThrow();
     expect(() => requireUserId(new Request('http://localhost'))).toThrow();

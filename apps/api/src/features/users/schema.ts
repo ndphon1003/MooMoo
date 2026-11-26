@@ -64,7 +64,10 @@ export function profileInput(body: Record<string, unknown>) {
   if ('displayName' in body) data.displayName = text(body.displayName, 'displayName', 100);
   if ('avatarKey' in body) {
     // The client can select an initial avatar. Arbitrary storage keys are not accepted.
-    if (body.avatarKey !== null && (typeof body.avatarKey !== 'string' || !/^initial:[A-Z]$/.test(body.avatarKey))) {
+    if (
+      body.avatarKey !== null &&
+      (typeof body.avatarKey !== 'string' || !/^initial:[A-Z]$/.test(body.avatarKey))
+    ) {
       throw badRequest('Use an initial avatar or null');
     }
     data.avatarKey = body.avatarKey;

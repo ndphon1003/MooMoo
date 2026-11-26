@@ -4,14 +4,14 @@ All endpoints return JSON using the shared `route()` error format. Use
 `Authorization: Bearer <accessToken>` for authenticated endpoints. Access JWTs expire
 after one hour; login again to renew. They contain a user UUID, never a group member ID.
 
-| Method | Path | Body / response |
-| --- | --- | --- |
-| POST | /api/auth/register | displayName, phoneNumber, password (12–128 characters); returns user and token |
-| POST | /api/auth/login | phoneNumber, password; returns user and token |
-| GET | /api/auth/demo-accounts | Seeded account choices, enabled only in demo mode |
-| GET | /api/users/me | Own profile |
-| PATCH | /api/users/me | displayName, avatarKey (initial:A or null), bio, email, dateOfBirth (YYYY-MM-DD) |
-| GET | /api/users/me/wallet | Own simulated wallet, balance as a decimal string in VND |
+| Method | Path                    | Body / response                                                                  |
+| ------ | ----------------------- | -------------------------------------------------------------------------------- |
+| POST   | /api/auth/register      | displayName, phoneNumber, password (12–128 characters); returns user and token   |
+| POST   | /api/auth/login         | phoneNumber, password; returns user and token                                    |
+| GET    | /api/auth/demo-accounts | Seeded account choices, enabled only in demo mode                                |
+| GET    | /api/users/me           | Own profile                                                                      |
+| PATCH  | /api/users/me           | displayName, avatarKey (initial:A or null), bio, email, dateOfBirth (YYYY-MM-DD) |
+| GET    | /api/users/me/wallet    | Own simulated wallet, balance as a decimal string in VND                         |
 
 The auth response contains `user`, `accessToken`, `tokenType` and `expiresIn` (seconds).
 Passwords use salted scrypt. Configure a random server-only `JWT_SECRET` of at least

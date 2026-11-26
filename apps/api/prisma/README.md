@@ -2,11 +2,11 @@
 
 Postgres trên **Supabase** (bản online) và Postgres 16 trong Docker (local, CI). Schema theo tab "schema" (Database Schema V1) trong tài liệu grooming: 29 bảng + 3 view công nợ.
 
-| File                                        | Nội dung                                                                                       |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `schema.prisma`                             | Model Prisma cho 29 bảng (tên bảng/cột snake_case trong DB, camelCase trong TypeScript)        |
+| File                                       | Nội dung                                                                                       |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `schema.prisma`                            | Model Prisma cho 29 bảng (tên bảng/cột snake_case trong DB, camelCase trong TypeScript)        |
 | `migrations/…_001_users` → `…_009_wallets` | 9 migration theo đúng thứ tự đề xuất trong tài liệu                                            |
-| `tests/debt-views.sql`                      | Kiểm tra 3 view công nợ trên dữ liệu mẫu (chạy trong transaction rồi rollback), CI chạy mỗi PR |
+| `tests/debt-views.sql`                     | Kiểm tra 3 view công nợ trên dữ liệu mẫu (chạy trong transaction rồi rollback), CI chạy mỗi PR |
 
 ## Lệnh
 
