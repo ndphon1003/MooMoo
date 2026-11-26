@@ -30,8 +30,9 @@ describe('users service', () => {
 
   it('registers a user without creating a second wallet', async () => {
     mockDb.user.create.mockResolvedValue(user);
-    const result = await register({ ...user, password: 'long-test-password', id: undefined }).catch(() => null);
-    expect(result).toBeNull(); // Unknown fields are rejected.
+    await expect(register({ ...user, password: 'long-test-password' })).rejects.toMatchObject({
+      status: 400,
+    });
     const created = await register({
       displayName: user.displayName,
       phoneNumber: user.phoneNumber,
@@ -64,7 +65,11 @@ describe('users service', () => {
   });
 
   it('returns only the authenticated user wallet and serializes bigint exactly', async () => {
-    mockDb.wallet.findUnique.mockResolvedValue({ id: 'wallet', balance: 9007199254740993n, mode: 'SIMULATED' });
+    mockDb.wallet.findUnique.mockResolvedValue({
+      id: 'wallet',
+      balance: 9007199254740993n,
+      mode: 'SIMULATED',
+    });
     expect(await getWallet(user.id)).toMatchObject({ balance: '9007199254740993', currency: 'VND' });
     expect(mockDb.wallet.findUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { userId: user.id } }),
