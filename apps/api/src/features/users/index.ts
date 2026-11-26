@@ -1,5 +1,5 @@
 export { requireUserId } from './auth';
-export { readBody } from './schema';
+export { readBody, normalizePhone } from './schema';
 export {
   register,
   login,
@@ -12,3 +12,4 @@ export {
   resolveRecipientWallet,
 } from './service';
 export { resetDemo, seedDemo } from './demo-fixture';
+export { demoEnabled, isDemoPhone } from './demo';
