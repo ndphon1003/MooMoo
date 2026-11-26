@@ -65,4 +65,24 @@ class ApiClientTest {
             assertEquals("http_502", e.code)
             assertTrue(e.message.isNotBlank())
         }
+
+    @Test
+    fun a401TellsTheAppToSignOut() =
+        runTest {
+            var signedOut = 0
+            val engine = MockEngine { respond("""{"error":{"code":"unauthorized","message":"x"}}""", HttpStatusCode.Unauthorized, json) }
+            val api = ApiClient("http://test", engine, authToken = { "old" }, onUnauthorized = { signedOut++ })
+            assertFailsWith<ApiException> { api.get<Pong>("api/users/me") }
+            assertEquals(1, signedOut)
+        }
+
+    @Test
+    fun otherErrorsDoNotSignOut() =
+        runTest {
+            var signedOut = 0
+            val engine = MockEngine { respond("", HttpStatusCode.InternalServerError) }
+            val api = ApiClient("http://test", engine, onUnauthorized = { signedOut++ })
+            assertFailsWith<ApiException> { api.get<Pong>("api/users/me") }
+            assertEquals(0, signedOut)
+        }
 }

@@ -1,9 +1,11 @@
 package app.moomoo.app.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -34,6 +36,14 @@ fun AppNavHost(
     val session by container.sessions.current.collectAsStateWithLifecycle()
     // Decided once: changing startDestination later would rebuild the graph. Sign-in/out navigate instead.
     val start: Route = remember { if (container.sessions.current.value == null) Route.Login else Route.Home }
+
+    // Signed out from anywhere (button, or a 401 because the token expired): back to the login screen.
+    LaunchedEffect(session == null) {
+        val here = nav.currentBackStackEntry?.destination
+        if (session == null && here != null && !here.hasRoute<Route.Login>()) {
+            nav.navigate(Route.Login) { popUpTo(nav.graph.id) { inclusive = true } }
+        }
+    }
 
     NavHost(nav, startDestination = start) {
         composable<Route.Login> {
