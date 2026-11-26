@@ -41,10 +41,27 @@ model User {
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  wallet        Wallet?
   groupsCreated Group[]
   memberships   GroupMember[]
 
   @@map("users")
+}
+
+/// Simulated wallet provisioned by a database trigger whenever a user is created.
+model Wallet {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String   @unique @map("user_id") @db.Uuid
+  phoneNumber String   @unique @map("phone_number") @db.VarChar(20)
+  balance     BigInt   @default(0)
+  mode        String   @default("SIMULATED")
+  status      String   @default("ACTIVE")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@map("wallets")
 }
 
 // ============================================================================
@@ -68,9 +85,22 @@ model Group {
   paymentRequests     PaymentRequest[]
   paymentTransactions PaymentTransaction[]
   paymentReminders    PaymentReminder[]
+  demoFixtureRun      DemoFixtureRun?
 
   @@index([createdById])
   @@map("groups")
+}
+
+/// Registry of trusted demo groups. A nullable unique slot allows only one active generation.
+model DemoFixtureRun {
+  groupId    String    @id @map("group_id") @db.Uuid
+  activeSlot Int?      @unique @map("active_slot")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz(6)
+
+  group Group @relation(fields: [groupId], references: [id], onDelete: Restrict)
+
+  @@map("demo_fixture_runs")
 }
 
 /// A user's membership in a group. Everything inside a group points at the member, not the user.
