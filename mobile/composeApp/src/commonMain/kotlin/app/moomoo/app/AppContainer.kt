@@ -11,6 +11,8 @@ import app.moomoo.shared.feature.users.AuthRepository
  */
 class AppContainer(
     val apiBaseUrl: String,
+    /** Password of the seeded demo accounts, from the build (blank: the login screen asks for it). */
+    val demoPassword: String = "",
 ) {
     val sessions = SessionStore()
 
@@ -18,5 +20,5 @@ class AppContainer(
     private val api = ApiClient(apiBaseUrl, authToken = { sessions.token })
 
     val serverStatus = ServerStatusRepository(api)
-    val auth = AuthRepository(sessions)
+    val auth = AuthRepository(api, sessions)
 }

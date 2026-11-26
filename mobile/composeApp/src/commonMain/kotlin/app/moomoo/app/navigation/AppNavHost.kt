@@ -39,6 +39,7 @@ fun AppNavHost(
         composable<Route.Login> {
             LoginScreen(
                 auth = container.auth,
+                demoPassword = container.demoPassword,
                 onSignedIn = { nav.navigate(Route.Home) { popUpTo<Route.Login> { inclusive = true } } },
                 onDevTools = { nav.navigate(Route.DevTools) },
             )

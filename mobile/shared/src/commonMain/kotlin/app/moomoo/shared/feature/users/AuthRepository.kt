@@ -1,32 +1,56 @@
 package app.moomoo.shared.feature.users
 
+import app.moomoo.shared.core.network.ApiClient
 import app.moomoo.shared.core.session.Session
 import app.moomoo.shared.core.session.SessionStore
+import kotlinx.serialization.Serializable
 
-/** A seeded demo account the judges can pick (US-01, #23). */
+/** A seeded demo account the judges can pick (US-01, #23). From `GET /api/auth/demo-accounts`. */
+@Serializable
 data class DemoAccount(
-    val memberId: String,
+    val id: String,
     val displayName: String,
+    val phoneNumber: String,
 )
 
-/**
- * Sign-in for the demo. Until the API has its login route (US-01 Backend), signing in only
- * stores a local session so the rest of the app can be built.
- *
- * TODO(US-01): load accounts from the API, POST the choice, keep the token the server returns.
- */
-class AuthRepository(private val sessions: SessionStore) {
-    fun demoAccounts(): List<DemoAccount> =
-        listOf(
-            DemoAccount("demo-phon", "Phôn"),
-            DemoAccount("demo-vu", "Vũ"),
-            DemoAccount("demo-thao", "Thảo"),
-            DemoAccount("demo-judge", "Giám khảo"),
-        )
+@Serializable
+internal data class LoginRequest(val phoneNumber: String, val password: String)
 
-    fun signIn(account: DemoAccount) {
-        sessions.signIn(Session(account.memberId, account.displayName, token = "local-${account.memberId}"))
+/** `POST /api/auth/login` answer (apps/api/src/features/users/service.ts). Extra profile fields are ignored. */
+@Serializable
+internal data class AuthResponse(
+    val user: User,
+    val accessToken: String,
+    val tokenType: String = "Bearer",
+    val expiresIn: Long = 0,
+) {
+    @Serializable
+    data class User(val id: String, val displayName: String)
+}
+
+/**
+ * Sign-in against the API (US-01). The app lists the seeded demo accounts, then signs in with the
+ * ordinary password login; the JWT it gets back goes into [SessionStore], so every later call carries it.
+ *
+ * Errors come out as [app.moomoo.shared.core.network.ApiException]: `not_found` from [demoAccounts]
+ * means the server is not in demo mode, `unauthorized` from [signIn] means a wrong demo password.
+ */
+class AuthRepository(
+    private val api: ApiClient,
+    private val sessions: SessionStore,
+) {
+    suspend fun demoAccounts(): List<DemoAccount> = api.get("api/auth/demo-accounts")
+
+    suspend fun signIn(
+        account: DemoAccount,
+        password: String,
+    ): Session {
+        val auth: AuthResponse = api.post("api/auth/login", LoginRequest(account.phoneNumber, password))
+        val session = Session(auth.user.id, auth.user.displayName, auth.accessToken)
+        sessions.signIn(session)
+        return session
     }
 
+    /** The API keeps no session: signing out only forgets the token here. */
     fun signOut() = sessions.signOut()
 }
