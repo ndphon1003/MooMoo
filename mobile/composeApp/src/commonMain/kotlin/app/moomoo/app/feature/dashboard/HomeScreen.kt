@@ -19,11 +19,18 @@ fun HomeScreen(
     memberName: String,
     onOpenGroup: (groupId: String) -> Unit,
     onDevTools: () -> Unit,
+    /** Demo sessions get "Đổi tài khoản" (opens the switch sheet); real members only "Đăng xuất". */
+    canSwitchAccount: Boolean,
     onSwitchAccount: () -> Unit,
+    onSignOut: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
         MooTopBar("Chia bill nhóm", subtitle = "Xin chào, $memberName") {
-            TextButton(onClick = onSwitchAccount) { Text("Đổi tài khoản", color = Color.White) }
+            if (canSwitchAccount) {
+                TextButton(onClick = onSwitchAccount) { Text("Đổi tài khoản", color = Color.White) }
+            } else {
+                TextButton(onClick = onSignOut) { Text("Đăng xuất", color = Color.White) }
+            }
         }
         PlaceholderBody(
             screens = listOf(PocScreen.Home),

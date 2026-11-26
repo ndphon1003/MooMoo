@@ -14,14 +14,24 @@ import kotlinx.coroutines.launch
 
 data class LoginUiState(
     val loading: Boolean = true,
+    /**
+     * true: the API is in demo mode, show the demo account picker. false: the API has no demo accounts
+     * (`/api/auth/demo-accounts` answered 404), show the phone + password form. null: not known yet.
+     */
+    val demoMode: Boolean? = null,
     val accounts: List<DemoAccount> = emptyList(),
-    /** Shown when the build has no demo password (see composeApp/build.gradle.kts). */
+    /** Demo mode: shown when the build has no demo password (see composeApp/build.gradle.kts). */
     val askPassword: Boolean = false,
     val password: String = "",
+    /** Phone + password form (not demo mode). */
+    val phoneNumber: String = "",
+    val memberPassword: String = "",
     /** The account being signed in, so its row shows progress and the others are disabled. */
     val signingInId: String? = null,
     val error: String? = null,
-)
+) {
+    val signingIn: Boolean get() = signingInId != null
+}
 
 class LoginViewModel(
     private val auth: AuthRepository,
@@ -40,8 +50,14 @@ class LoginViewModel(
             val result = runCatchingApi { auth.demoAccounts() }
             _state.update {
                 result.fold(
-                    onSuccess = { accounts -> it.copy(loading = false, accounts = accounts) },
-                    onFailure = { e -> it.copy(loading = false, error = loadError(e)) },
+                    onSuccess = { accounts -> it.copy(loading = false, demoMode = true, accounts = accounts) },
+                    onFailure = { e ->
+                        if (e is ApiException && e.code == "not_found") {
+                            it.copy(loading = false, demoMode = false)
+                        } else {
+                            it.copy(loading = false, error = connectionError(e))
+                        }
+                    },
                 )
             }
         }
@@ -49,20 +65,57 @@ class LoginViewModel(
 
     fun onPasswordChange(value: String) = _state.update { it.copy(password = value, error = null) }
 
+    fun onPhoneChange(value: String) = _state.update { it.copy(phoneNumber = value, error = null) }
+
+    fun onMemberPasswordChange(value: String) = _state.update { it.copy(memberPassword = value, error = null) }
+
+    /** Demo mode: sign in as [account] with the shared demo password. */
     fun signIn(
         account: DemoAccount,
         onSignedIn: () -> Unit,
     ) {
         val password = _state.value.password
-        if (_state.value.signingInId != null) return
         if (password.isEmpty()) {
             _state.update { it.copy(error = "Nhập mật khẩu demo trước.") }
             return
         }
-        _state.update { it.copy(signingInId = account.id, error = null) }
+        run(account.id, onSignedIn, wrongPassword = "Sai mật khẩu demo, hoặc tài khoản demo chưa được tạo (pnpm db:seed:demo).") {
+            auth.signIn(account, password)
+        }
+    }
+
+    /** Not demo mode: sign in with the member's own phone number and password. */
+    fun signInWithPhone(onSignedIn: () -> Unit) {
+        val s = _state.value
+        if (s.phoneNumber.isBlank() || s.memberPassword.isEmpty()) {
+            _state.update { it.copy(error = "Nhập số điện thoại và mật khẩu.") }
+            return
+        }
+        run(PHONE_FORM, onSignedIn, wrongPassword = "Sai số điện thoại hoặc mật khẩu.") {
+            auth.signIn(s.phoneNumber, s.memberPassword)
+        }
+    }
+
+    private fun run(
+        id: String,
+        onSignedIn: () -> Unit,
+        wrongPassword: String,
+        block: suspend () -> Unit,
+    ) {
+        if (_state.value.signingIn) return
+        _state.update { it.copy(signingInId = id, error = null) }
         viewModelScope.launch {
-            val result = runCatchingApi { auth.signIn(account, password) }
-            _state.update { it.copy(signingInId = null, error = result.exceptionOrNull()?.let(::signInError)) }
+            val result = runCatchingApi { block() }
+            val error =
+                result.exceptionOrNull()?.let { e ->
+                    when {
+                        e is ApiException && e.isUnauthorized -> wrongPassword
+                        e is ApiException && e.status == 400 -> "Số điện thoại không hợp lệ."
+                        e is ApiException -> "Không đăng nhập được: ${e.message}"
+                        else -> connectionError(e)
+                    }
+                }
+            _state.update { it.copy(signingInId = null, error = error, memberPassword = if (error == null) "" else it.memberPassword) }
             if (result.isSuccess) onSignedIn()
         }
     }
@@ -76,17 +129,15 @@ class LoginViewModel(
             Result.failure(e)
         }
 
-    private fun loadError(e: Throwable): String =
-        when {
-            e is ApiException && e.code == "not_found" -> "Máy chủ chưa bật chế độ demo (DEMO_MODE=true)."
-            e is ApiException -> "Máy chủ báo lỗi: ${e.message}"
-            else -> "Không kết nối được máy chủ. Kiểm tra API đang chạy rồi thử lại."
+    private fun connectionError(e: Throwable): String =
+        if (e is ApiException) {
+            "Máy chủ báo lỗi: ${e.message}"
+        } else {
+            "Không kết nối được máy chủ. Kiểm tra API đang chạy rồi thử lại."
         }
 
-    private fun signInError(e: Throwable): String =
-        when {
-            e is ApiException && e.isUnauthorized -> "Sai mật khẩu demo, hoặc tài khoản demo chưa được tạo (pnpm db:seed:demo)."
-            e is ApiException -> "Không đăng nhập được: ${e.message}"
-            else -> "Không kết nối được máy chủ. Kiểm tra API đang chạy rồi thử lại."
-        }
+    companion object {
+        /** [LoginUiState.signingInId] while the phone + password form is being sent. */
+        const val PHONE_FORM = "phone-form"
+    }
 }
