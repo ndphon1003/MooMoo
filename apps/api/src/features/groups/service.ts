@@ -121,3 +121,46 @@ export async function listGroups(userId: string) {
     memberCount: group._count.members,
   }));
 }
+
+/**
+ * People the caller already shares an active group with, for the "create group" picker.
+ * No friends table: knowing someone means being in a group together. Most shared groups first.
+ * Phone numbers are returned because createGroup takes members by phone.
+ */
+export async function listKnownPeople(userId: string) {
+  await getProfile(userId);
+  const rows = await db.groupMember.findMany({
+    where: {
+      status: 'ACTIVE',
+      userId: { not: userId },
+      group: {
+        members: { some: { userId, status: 'ACTIVE' } },
+        OR: [{ demoFixtureRun: null }, { demoFixtureRun: { archivedAt: null } }],
+      },
+    },
+    select: {
+      groupId: true,
+      user: { select: { id: true, displayName: true, avatarKey: true, phoneNumber: true } },
+    },
+  });
+  const demoMode = demoEnabled();
+  const people = new Map<string, { user: (typeof rows)[number]['user']; groups: Set<string> }>();
+  for (const { groupId, user } of rows) {
+    if (!demoMode && isDemoPhone(user.phoneNumber)) continue;
+    const entry = people.get(user.id) ?? { user, groups: new Set<string>() };
+    entry.groups.add(groupId);
+    people.set(user.id, entry);
+  }
+  return [...people.values()]
+    .sort(
+      (a, b) => b.groups.size - a.groups.size || a.user.displayName.localeCompare(b.user.displayName, 'vi'),
+    )
+    .slice(0, 50)
+    .map(({ user, groups }) => ({
+      userId: user.id,
+      displayName: user.displayName,
+      avatarKey: user.avatarKey,
+      phoneNumber: user.phoneNumber,
+      sharedGroups: groups.size,
+    }));
+}

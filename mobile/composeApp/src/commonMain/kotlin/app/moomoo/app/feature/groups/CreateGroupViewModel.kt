@@ -14,13 +14,20 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** Someone the creator is adding. [name] is known for picked demo accounts; typed numbers show the number. */
-data class Invitee(val phoneNumber: String, val name: String? = null, val avatarKey: String? = null, val userId: String? = null)
+data class Invitee(
+    val phoneNumber: String,
+    val name: String? = null,
+    val avatarKey: String? = null,
+    val userId: String? = null,
+    /** Groups already shared with the creator (0 for a demo account never grouped with them). */
+    val sharedGroups: Int = 0,
+)
 
 data class CreateGroupUiState(
     val name: String = "",
     val phoneInput: String = "",
     val members: List<Invitee> = emptyList(),
-    /** Demo accounts to add with one tap (demo build only; empty for real members). */
+    /** People to add with one tap: those the member shares a group with, then (demo build) demo accounts. */
     val suggestions: List<Invitee> = emptyList(),
     val creating: Boolean = false,
     val error: String? = null,
@@ -51,20 +58,29 @@ class CreateGroupViewModel(
     val state: StateFlow<CreateGroupUiState> = _state.asStateFlow()
 
     init {
-        if (demo) loadSuggestions()
+        loadSuggestions(demo)
     }
 
-    private fun loadSuggestions() {
+    private fun loadSuggestions(demo: Boolean) {
         viewModelScope.launch {
-            val accounts = runCatchingApi { auth.demoAccounts() }.getOrNull().orEmpty()
-            _state.update { s ->
-                s.copy(
-                    suggestions =
-                        accounts
-                            .filter { it.id != myUserId }
-                            .map { Invitee(it.phoneNumber, it.displayName, it.avatarKey, it.id) },
-                )
-            }
+            // Suggestions are a shortcut: if they fail to load, typing a number still works.
+            val known =
+                runCatchingApi { groups.knownPeople() }.getOrNull().orEmpty().map {
+                    Invitee(it.phoneNumber, it.displayName, it.avatarKey, it.userId, it.sharedGroups)
+                }
+            val demoAccounts =
+                if (demo) {
+                    runCatchingApi { auth.demoAccounts() }.getOrNull().orEmpty().map {
+                        Invitee(it.phoneNumber, it.displayName, it.avatarKey, it.id)
+                    }
+                } else {
+                    emptyList()
+                }
+            val suggestions =
+                (known + demoAccounts)
+                    .filter { it.userId != myUserId }
+                    .distinctBy { it.phoneNumber }
+            _state.update { it.copy(suggestions = suggestions) }
         }
     }
 
