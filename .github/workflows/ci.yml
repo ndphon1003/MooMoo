@@ -51,6 +51,7 @@ jobs:
           pnpm exec prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma \
             --shadow-database-url postgresql://moomoo:moomoo@localhost:5432/shadow --exit-code
           psql "$DIRECT_URL" -v ON_ERROR_STOP=1 -q -f prisma/tests/debt-views.sql
+          psql "$DIRECT_URL" -v ON_ERROR_STOP=1 -q -f prisma/tests/wallets.sql
       - name: Lint
         run: pnpm lint
       - name: Formatting
