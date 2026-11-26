@@ -1,1 +1,1 @@
-export { createGroup, listGroups } from './service';
+export { createGroup, listGroups, listKnownPeople } from './service';

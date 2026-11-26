@@ -12,3 +12,6 @@ Phone numbers accept `0912345678` or `+84912345678` and are deduplicated; the cr
 number is ignored. If any number has no account, nothing is created and the API returns
 404 `member_not_found` listing the unknown numbers. Demo accounts count as unknown outside
 demo mode. The list leaves out archived demo groups. Invite links are GR-03.
+
+`/api/groups/people` feeds the member picker when creating a group. There is no friends table:
+knowing someone means being in an active group together. Sorted by shared groups, capped at 50.

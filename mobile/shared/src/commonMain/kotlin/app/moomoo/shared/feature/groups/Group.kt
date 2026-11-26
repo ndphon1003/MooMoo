@@ -39,6 +39,19 @@ data class CreatedGroup(
     val summary: GroupSummary get() = GroupSummary(id, name, avatarKey, createdAt, role, memberCount)
 }
 
+/** Someone the member already shares a group with, from `GET /api/groups/people` (no friends list yet). */
+@Serializable
+data class KnownPerson(
+    val userId: String,
+    val displayName: String,
+    val avatarKey: String? = null,
+    val phoneNumber: String,
+    val sharedGroups: Int,
+)
+
+@Serializable
+internal data class PeopleList(val people: List<KnownPerson>)
+
 @Serializable
 internal data class GroupList(val groups: List<GroupSummary>)
 

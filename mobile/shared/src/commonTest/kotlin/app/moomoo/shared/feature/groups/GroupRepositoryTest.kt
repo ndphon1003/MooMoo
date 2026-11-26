@@ -100,4 +100,21 @@ class GroupRepositoryTest {
             repo.clear()
             assertNull(repo.groups.value)
         }
+
+    @Test
+    fun knownPeopleComeFromSharedGroups() =
+        runTest {
+            val engine =
+                MockEngine { request ->
+                    assertEquals("/api/groups/people", request.url.encodedPath)
+                    respond(
+                        """{"people":[{"userId":"u-thao","displayName":"Thảo","avatarKey":null,
+                        "phoneNumber":"+84922222222","sharedGroups":2}]}""",
+                        headers = json,
+                    )
+                }
+            val people = repo(engine).knownPeople()
+            assertEquals(listOf("Thảo"), people.map { it.displayName })
+            assertEquals(2, people.single().sharedGroups)
+        }
 }

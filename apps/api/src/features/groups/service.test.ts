@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGroupInput } from './schema';
-import { createGroup, listGroups } from './service';
+import { createGroup, listGroups, listKnownPeople } from './service';
 
 const { mockDb } = vi.hoisted(() => ({
   mockDb: {
@@ -148,5 +148,35 @@ describe('groups service', () => {
       { demoFixtureRun: { archivedAt: null } },
     ]);
     expect(query.orderBy).toEqual({ group: { createdAt: 'desc' } });
+  });
+
+  it('suggests people from shared active groups, most shared first', async () => {
+    mockDb.groupMember.findMany.mockResolvedValue([
+      { groupId: 'g1', user: { ...friend, avatarKey: null } },
+      { groupId: 'g1', user: { ...demo, avatarKey: null } },
+      { groupId: 'g2', user: { ...demo, avatarKey: null } },
+    ]);
+    // Demo accounts are hidden outside demo mode.
+    expect((await listKnownPeople(creator.id)).map((p) => p.userId)).toEqual([friend.id]);
+    vi.stubEnv('DEMO_MODE', 'true');
+    expect(await listKnownPeople(creator.id)).toEqual([
+      {
+        userId: demo.id,
+        displayName: 'Demo',
+        avatarKey: null,
+        phoneNumber: demo.phoneNumber,
+        sharedGroups: 2,
+      },
+      {
+        userId: friend.id,
+        displayName: 'Thảo',
+        avatarKey: null,
+        phoneNumber: friend.phoneNumber,
+        sharedGroups: 1,
+      },
+    ]);
+    const where = mockDb.groupMember.findMany.mock.calls[0][0].where;
+    expect(where).toMatchObject({ status: 'ACTIVE', userId: { not: creator.id } });
+    expect(where.group.members).toEqual({ some: { userId: creator.id, status: 'ACTIVE' } });
   });
 });

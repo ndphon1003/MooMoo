@@ -22,6 +22,9 @@ class GroupRepository(
     /** `GET /api/groups`: newest first. */
     suspend fun refresh(): List<GroupSummary> = api.get<GroupList>("api/groups").groups.also { _groups.value = it }
 
+    /** `GET /api/groups/people`: people from the member's groups, most shared groups first. */
+    suspend fun knownPeople(): List<KnownPerson> = api.get<PeopleList>("api/groups/people").people
+
     /** Forget the list, e.g. when another member signs in on this phone. */
     fun clear() {
         _groups.value = null

@@ -111,7 +111,7 @@ fun CreateGroupSheet(
 
             if (state.pickable.isNotEmpty()) {
                 Text(
-                    "Tài khoản demo",
+                    "Người quen · từng ở chung nhóm với bạn",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -119,7 +119,7 @@ fun CreateGroupSheet(
                     state.pickable.forEach { s ->
                         MemberChip(
                             s.name.orEmpty(),
-                            label = "+ ${s.name}",
+                            label = "+ ${s.name}" + if (s.sharedGroups > 1) " · ${s.sharedGroups} nhóm" else "",
                             avatarKey = s.avatarKey,
                             seed = s.userId ?: s.phoneNumber,
                             onClick = { vm.add(s) },
