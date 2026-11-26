@@ -74,13 +74,13 @@ export async function listDemoAccounts() {
   if (!demoEnabled()) throw notFound('Demo mode is disabled');
   const seeded = await db.user.findMany({
     where: { id: { in: demoAccounts.map((account) => account.id) } },
-    select: { id: true, displayName: true, phoneNumber: true },
+    select: { id: true, displayName: true, phoneNumber: true, avatarKey: true },
   });
   return seeded
     .filter((user) =>
       demoAccounts.some((account) => account.id === user.id && account.phoneNumber === user.phoneNumber),
     )
-    .map(({ id, displayName, phoneNumber }) => ({ id, displayName, phoneNumber }));
+    .map(({ id, displayName, phoneNumber, avatarKey }) => ({ id, displayName, phoneNumber, avatarKey }));
 }
 
 // Accept the caller's transaction client when resolving group-scoped identities.

@@ -14,6 +14,9 @@ sealed interface Route {
     /** 01 Trang chủ. */
     @Serializable data object Home : Route
 
+    /** US-02: the member's profile and wallet; change name and avatar. */
+    @Serializable data object Profile : Route
+
     /** 02 Trang nhóm. */
     @Serializable data class Group(val groupId: String) : Route
 
