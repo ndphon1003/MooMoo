@@ -9,7 +9,7 @@ Hai module Gradle; bên trong chia theo tính năng (package), không tách thê
 ```
 shared/src/commonMain/kotlin/app/moomoo/shared/
   core/network/      ApiClient (Ktor, một instance cho cả app): gắn token đăng nhập, lỗi API thành ApiException
-  core/session/      SessionStore: tài khoản đang đăng nhập (token)
+  core/session/      SessionStore: tài khoản đang đăng nhập (token), lưu qua SessionStorage (Android Keystore, iOS Keychain); gặp 401 thì tự đăng xuất
   core/money/        Vnd, formatVnd()
   feature/<tên>/     model (@Serializable) + repository trả về Flow, ví dụ feature/status
 composeApp/src/commonMain/kotlin/app/moomoo/app/

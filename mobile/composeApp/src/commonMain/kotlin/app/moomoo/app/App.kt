@@ -8,14 +8,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import app.moomoo.app.navigation.AppNavHost
 import app.moomoo.app.ui.theme.MooMooTheme
+import app.moomoo.shared.core.session.InMemorySessionStorage
+import app.moomoo.shared.core.session.SessionStorage
 
 /** Entry point shared by Android and iOS: creates the dependencies, applies the theme, hands over to navigation. */
 @Composable
 fun App(
     apiBaseUrl: String,
     demoPassword: String = "",
+    sessionStorage: SessionStorage = InMemorySessionStorage(),
 ) {
-    val container = remember(apiBaseUrl, demoPassword) { AppContainer(apiBaseUrl, demoPassword) }
+    val container = remember(apiBaseUrl, demoPassword) { AppContainer(apiBaseUrl, demoPassword, sessionStorage) }
 
     MooMooTheme {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {

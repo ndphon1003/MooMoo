@@ -3,6 +3,7 @@ package app.moomoo.shared.feature.users
 import app.moomoo.shared.core.network.ApiClient
 import app.moomoo.shared.core.session.Session
 import app.moomoo.shared.core.session.SessionStore
+import app.moomoo.shared.core.session.currentTimeMillis
 import kotlinx.serialization.Serializable
 
 /** A seeded demo account the judges can pick (US-01, #23). From `GET /api/auth/demo-accounts`. */
@@ -46,7 +47,8 @@ class AuthRepository(
         password: String,
     ): Session {
         val auth: AuthResponse = api.post("api/auth/login", LoginRequest(account.phoneNumber, password))
-        val session = Session(auth.user.id, auth.user.displayName, auth.accessToken)
+        val expiresAt = if (auth.expiresIn > 0) currentTimeMillis() + auth.expiresIn * 1000 else 0
+        val session = Session(auth.user.id, auth.user.displayName, auth.accessToken, expiresAt)
         sessions.signIn(session)
         return session
     }
