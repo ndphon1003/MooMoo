@@ -2,10 +2,11 @@
 
 Authenticated with `Authorization: Bearer <accessToken>` like the users endpoints.
 
-| Method | Path        | Body / response                                                                        |
-| ------ | ----------- | -------------------------------------------------------------------------------------- |
-| POST   | /api/groups | name (1–100), description?, memberPhoneNumbers? (≤ 49); 201 with the group and members |
-| GET    | /api/groups | `{ groups }`: the caller's active groups, newest first, with role and memberCount      |
+| Method | Path            | Body / response                                                                        |
+| ------ | --------------- | -------------------------------------------------------------------------------------- |
+| POST   | /api/groups     | name (1–100), description?, memberPhoneNumbers? (≤ 49); 201 with the group and members |
+| GET    | /api/groups     | `{ groups }`: the caller's active groups, most recent activity first (GR-02)           |
+| GET    | /api/groups/:id | one group for 02 Trang nhóm: members, balance, plans, recent activity (GR-02)          |
 
 The creator is always the first member, with role `OWNER`; everyone else joins as `MEMBER`.
 Phone numbers accept `0912345678` or `+84912345678` and are deduplicated; the creator's own
@@ -15,3 +16,21 @@ demo mode. The list leaves out archived demo groups. Invite links are GR-03.
 
 `/api/groups/people` feeds the member picker when creating a group. There is no friends table:
 knowing someone means being in an active group together. Sorted by shared groups, capped at 50.
+
+## GR-02: group list and group page
+
+Each `GET /api/groups` row has `role`, `memberCount`, `members` (first three, for the stacked
+avatars), the caller's `receivable` / `payable` in that group (strings of whole đồng, netted
+pairwise from `v_user_balances`, confirmed bills only), `settled` (the group has confirmed bills
+and nothing is owed: "Đã xong"), `unreadCount` (group messages after the caller's `last_read_at`,
+not their own), `lastMessage` `{ type, content, senderName, createdAt }` and `lastActivityAt`.
+Rows are sorted by `lastActivityAt` (latest message, else creation). `POST /api/groups` returns
+the same fields so the app can put the new group straight into the list.
+
+`GET /api/groups/:id` returns the same balance fields plus `myMemberId`, every active member,
+`plans` and `activity`. 404 `group_not_found` for a bad id, an archived demo group or a group the
+caller is not in. Plans hide cancelled ones and carry `stage` / `progress` (0–5) for the bar:
+`NO_MENU` → `ORDERING` (menu ready) → `ORDERED` (order confirmed) → `BILLING` (bill added) →
+`COLLECTING` (bill confirmed, debts open) → `DONE`. `activity` is derived, newest first, max 15:
+`GROUP_CREATED`, `PLAN_CREATED`, `BILL_CONFIRMED` (amount = bill total), `PAYMENT` (actor paid
+counterpart) and `REMINDER` (actor reminded counterpart).

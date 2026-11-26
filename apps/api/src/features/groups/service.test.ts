@@ -8,6 +8,7 @@ const { mockDb } = vi.hoisted(() => ({
     group: { create: vi.fn() },
     groupMember: { createMany: vi.fn(), findMany: vi.fn() },
     $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
   },
 }));
 vi.mock('@/lib/db', () => ({ db: mockDb }));
@@ -127,27 +128,92 @@ describe('groups service', () => {
     await expect(createGroup(creator.id, { name: 'A' })).rejects.toMatchObject({ status: 401 });
   });
 
-  it('lists only active, non-archived groups, newest first', async () => {
+  it('lists active groups with my balance and last message, most recent activity first', async () => {
+    const older = {
+      ...group,
+      id: 'group-old',
+      name: 'Team đồ án',
+      createdAt: new Date('2026-11-01T00:00:00Z'),
+    };
+    const newer = { ...group, id: 'group-new', name: 'Trà sữa', createdAt: new Date('2026-11-20T00:00:00Z') };
     mockDb.groupMember.findMany.mockResolvedValue([
-      { role: 'OWNER', group: { ...group, _count: { members: 3 } } },
-    ]);
-    expect(await listGroups(creator.id)).toEqual([
       {
-        id: group.id,
-        name: group.name,
-        avatarKey: null,
-        createdAt: group.createdAt,
+        id: 'm-new',
         role: 'OWNER',
-        memberCount: 3,
+        group: { ...newer, _count: { members: 1 }, members: [memberRow(creator, 'OWNER', 'm-new')] },
+      },
+      {
+        id: 'm-old',
+        role: 'MEMBER',
+        group: { ...older, _count: { members: 3 }, members: [memberRow(friend, 'OWNER', 'm-f')] },
       },
     ]);
+    const lastMessageAt = new Date('2026-11-25T11:25:00Z');
+    mockDb.$queryRaw.mockImplementation(async (query: { sql: string }) => {
+      if (query.sql.includes('v_user_balances')) {
+        return [{ group_id: 'group-old', receivable_amount: 0n, payable_amount: 45000n }];
+      }
+      if (query.sql.includes('COUNT(m.id)')) return [{ group_id: 'group-old', unread: 2 }];
+      if (query.sql.includes('FROM bills')) return [{ group_id: 'group-old' }];
+      return [
+        {
+          group_id: 'group-old',
+          type: 'USER',
+          content: 'Ok mình chuyển',
+          created_at: lastMessageAt,
+          sender_name: 'Thảo',
+        },
+      ];
+    });
+
+    const groups = await listGroups(creator.id);
+    // The old group has a newer message, so it moves above the group created later.
+    expect(groups.map((g) => g.id)).toEqual(['group-old', 'group-new']);
+    expect(groups[0]).toMatchObject({
+      role: 'MEMBER',
+      memberCount: 3,
+      members: [{ memberId: 'm-f', displayName: 'Thảo', role: 'OWNER' }],
+      receivable: '0',
+      payable: '45000',
+      settled: false,
+      unreadCount: 2,
+      lastMessage: { type: 'USER', content: 'Ok mình chuyển', senderName: 'Thảo', createdAt: lastMessageAt },
+      lastActivityAt: lastMessageAt,
+    });
+    expect(groups[1]).toMatchObject({
+      receivable: '0',
+      payable: '0',
+      settled: false,
+      unreadCount: 0,
+      lastMessage: null,
+      lastActivityAt: newer.createdAt,
+    });
+
     const query = mockDb.groupMember.findMany.mock.calls[0][0];
     expect(query.where).toMatchObject({ userId: creator.id, status: 'ACTIVE' });
     expect(query.where.group.OR).toEqual([
       { demoFixtureRun: null },
       { demoFixtureRun: { archivedAt: null } },
     ]);
-    expect(query.orderBy).toEqual({ group: { createdAt: 'desc' } });
+    // Balances are read for my memberships only.
+    const balanceQuery = mockDb.$queryRaw.mock.calls.find(([q]) => q.sql.includes('v_user_balances'))![0];
+    expect(balanceQuery.values).toEqual([['m-new', 'm-old']]);
+  });
+
+  it('marks a group settled when it has confirmed bills and nothing is owed', async () => {
+    mockDb.groupMember.findMany.mockResolvedValue([
+      { id: 'm1', role: 'OWNER', group: { ...group, _count: { members: 2 }, members: [] } },
+    ]);
+    mockDb.$queryRaw.mockImplementation(async (query: { sql: string }) =>
+      query.sql.includes('FROM bills') ? [{ group_id: group.id }] : [],
+    );
+    expect(await listGroups(creator.id)).toMatchObject([{ settled: true, receivable: '0', payable: '0' }]);
+  });
+
+  it('skips the stats queries when the user has no groups', async () => {
+    mockDb.groupMember.findMany.mockResolvedValue([]);
+    expect(await listGroups(creator.id)).toEqual([]);
+    expect(mockDb.$queryRaw).not.toHaveBeenCalled();
   });
 
   it('suggests people from shared active groups, most shared first', async () => {

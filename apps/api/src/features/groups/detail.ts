@@ -1,0 +1,275 @@
+import { Prisma } from '@prisma/client';
+import { db } from '@/lib/db';
+import { notFound } from '@/lib/http';
+import { getProfile } from '@/features/users';
+import { memberSelect, publicMember } from './service';
+import { balanceFields, groupStats, visibleGroup } from './stats';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** How many rows "Hoạt động gần đây" shows. */
+export const ACTIVITY_LIMIT = 15;
+
+/**
+ * Where a plan is, as the five-step bar on 02 Trang nhóm draws it (progress = filled steps):
+ * NO_MENU 0 → ORDERING 1 (menu ready) → ORDERED 2 (order confirmed) → BILLING 3 (bill added)
+ * → COLLECTING 4 (bill confirmed, debts open) → DONE 5 (nothing left to pay, or plan completed).
+ */
+export type PlanStage = 'NO_MENU' | 'ORDERING' | 'ORDERED' | 'BILLING' | 'COLLECTING' | 'DONE';
+const PROGRESS: Record<PlanStage, number> = {
+  NO_MENU: 0,
+  ORDERING: 1,
+  ORDERED: 2,
+  BILLING: 3,
+  COLLECTING: 4,
+  DONE: 5,
+};
+
+export function planStage(plan: {
+  status: string;
+  hasMenu: boolean;
+  hasConfirmedOrder: boolean;
+  billStatuses: string[];
+  outstanding: bigint;
+}): PlanStage {
+  if (plan.status === 'COMPLETED') return 'DONE';
+  if (plan.billStatuses.includes('CONFIRMED')) return plan.outstanding > 0n ? 'COLLECTING' : 'DONE';
+  if (plan.billStatuses.length) return 'BILLING';
+  if (plan.hasConfirmedOrder) return 'ORDERED';
+  return plan.hasMenu ? 'ORDERING' : 'NO_MENU';
+}
+
+const personSelect = memberSelect;
+type Person = Prisma.GroupMemberGetPayload<{ select: typeof personSelect }>;
+const person = (member: Person) => ({
+  memberId: member.id,
+  userId: member.userId,
+  displayName: member.user.displayName,
+  avatarKey: member.user.avatarKey,
+});
+
+/**
+ * GR-02: everything 02 Trang nhóm draws for one group: members, the caller's balance, unread chat
+ * and latest message, the group's plans with their stage, and recent activity. 404 when the group
+ * does not exist, is an archived demo group, or the caller is not an active member.
+ */
+export async function getGroup(userId: string, groupId: string) {
+  await getProfile(userId);
+  if (!UUID.test(groupId)) throw notFound('Group not found', 'group_not_found');
+  const me = await db.groupMember.findFirst({
+    where: { userId, groupId, status: 'ACTIVE', group: visibleGroup },
+    select: {
+      id: true,
+      role: true,
+      group: {
+        select: {
+          id: true,
+          name: true,
+          description: true,
+          avatarKey: true,
+          createdAt: true,
+          createdById: true,
+          members: { where: { status: 'ACTIVE' }, select: memberSelect, orderBy: { joinedAt: 'asc' } },
+        },
+      },
+    },
+  });
+  if (!me) throw notFound('Group not found', 'group_not_found');
+  const { group } = me;
+
+  const [stats, plans, activity] = await Promise.all([
+    groupStats([{ memberId: me.id, groupId }]),
+    groupPlans(groupId),
+    recentActivity(groupId, group),
+  ]);
+  const members = group.members.map(publicMember);
+  return {
+    id: group.id,
+    name: group.name,
+    description: group.description,
+    avatarKey: group.avatarKey,
+    createdAt: group.createdAt,
+    role: me.role,
+    myMemberId: me.id,
+    memberCount: members.length,
+    members,
+    ...balanceFields(stats.get(groupId)!),
+    plans,
+    activity,
+  };
+}
+
+/** Active and completed plans, most recent activity first. Cancelled plans are hidden. */
+async function groupPlans(groupId: string) {
+  const plans = await db.plan.findMany({
+    where: { groupId, status: { not: 'CANCELLED' } },
+    select: {
+      id: true,
+      title: true,
+      status: true,
+      createdAt: true,
+      _count: { select: { messages: true } },
+      messages: { select: { createdAt: true }, orderBy: { createdAt: 'desc' }, take: 1 },
+      menus: { where: { processingStatus: 'READY' }, select: { id: true }, take: 1 },
+      orders: { where: { status: 'CONFIRMED' }, select: { id: true }, take: 1 },
+      bills: { where: { status: { not: 'SUPERSEDED' } }, select: { status: true } },
+    },
+  });
+  if (!plans.length) return [];
+  const outstanding = await db.$queryRaw<{ plan_id: string; amount: bigint }[]>(Prisma.sql`
+    SELECT plan_id, SUM(outstanding_amount)::bigint AS amount
+    FROM v_outstanding_debts
+    WHERE plan_id = ANY(${plans.map((p) => p.id)}::uuid[])
+    GROUP BY plan_id`);
+
+  return plans
+    .map((plan) => {
+      const stage = planStage({
+        status: plan.status,
+        hasMenu: plan.menus.length > 0,
+        hasConfirmedOrder: plan.orders.length > 0,
+        billStatuses: plan.bills.map((b) => b.status),
+        outstanding: BigInt(outstanding.find((row) => row.plan_id === plan.id)?.amount ?? 0),
+      });
+      const lastMessageAt = plan.messages[0]?.createdAt ?? null;
+      return {
+        id: plan.id,
+        title: plan.title,
+        status: plan.status,
+        stage,
+        progress: PROGRESS[stage],
+        messageCount: plan._count.messages,
+        createdAt: plan.createdAt,
+        lastMessageAt,
+        lastActivityAt: lastMessageAt && lastMessageAt > plan.createdAt ? lastMessageAt : plan.createdAt,
+      };
+    })
+    .sort((a, b) => b.lastActivityAt.getTime() - a.lastActivityAt.getTime());
+}
+
+type ActivityPerson = ReturnType<typeof person>;
+export type Activity = {
+  id: string;
+  /** GROUP_CREATED | PLAN_CREATED | BILL_CONFIRMED | PAYMENT | REMINDER */
+  type: string;
+  at: Date;
+  actor: ActivityPerson | null;
+  /** Who got the money (PAYMENT) or the reminder (REMINDER). */
+  counterpart: ActivityPerson | null;
+  /** đồng, as a string: the payment, or the confirmed bill's total. */
+  amount: string | null;
+  planTitle: string | null;
+};
+
+/**
+ * "Hoạt động gần đây": derived from the tables, newest first. No activity table: each source
+ * contributes its latest rows and the merge keeps the newest [ACTIVITY_LIMIT].
+ */
+async function recentActivity(
+  groupId: string,
+  group: { id: string; createdAt: Date; createdById: string; members: Person[] },
+): Promise<Activity[]> {
+  const take = ACTIVITY_LIMIT;
+  const [creator, plans, bills, payments, reminders] = await Promise.all([
+    group.members.find((m) => m.userId === group.createdById) ??
+      db.groupMember.findFirst({ where: { groupId, userId: group.createdById }, select: personSelect }),
+    db.plan.findMany({
+      where: { groupId, status: { not: 'CANCELLED' } },
+      select: { id: true, title: true, createdAt: true, createdBy: { select: personSelect } },
+      orderBy: { createdAt: 'desc' },
+      take,
+    }),
+    db.bill.findMany({
+      where: { plan: { groupId }, status: 'CONFIRMED', confirmedAt: { not: null } },
+      select: {
+        id: true,
+        totalAmount: true,
+        confirmedAt: true,
+        confirmedBy: { select: personSelect },
+        plan: { select: { title: true } },
+      },
+      orderBy: { confirmedAt: 'desc' },
+      take,
+    }),
+    db.paymentTransaction.findMany({
+      where: { groupId, status: 'SUCCESS' },
+      select: {
+        id: true,
+        amount: true,
+        paidAt: true,
+        createdAt: true,
+        payer: { select: personSelect },
+        receiver: { select: personSelect },
+        paymentRequest: { select: { plan: { select: { title: true } } } },
+        // A transfer made without a request still names its plan through the split it paid.
+        settlements: {
+          select: { billSplit: { select: { bill: { select: { plan: { select: { title: true } } } } } } },
+          take: 1,
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      take,
+    }),
+    db.paymentReminder.findMany({
+      where: { groupId },
+      select: {
+        id: true,
+        createdAt: true,
+        sender: { select: personSelect },
+        recipient: { select: personSelect },
+        paymentRequest: { select: { plan: { select: { title: true } } } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take,
+    }),
+  ]);
+
+  const items: Activity[] = [
+    {
+      id: `group:${group.id}`,
+      type: 'GROUP_CREATED',
+      at: group.createdAt,
+      actor: creator ? person(creator) : null,
+      counterpart: null,
+      amount: null,
+      planTitle: null,
+    },
+    ...plans.map((p) => ({
+      id: `plan:${p.id}`,
+      type: 'PLAN_CREATED',
+      at: p.createdAt,
+      actor: person(p.createdBy),
+      counterpart: null,
+      amount: null,
+      planTitle: p.title,
+    })),
+    ...bills.map((b) => ({
+      id: `bill:${b.id}`,
+      type: 'BILL_CONFIRMED',
+      at: b.confirmedAt!,
+      actor: b.confirmedBy ? person(b.confirmedBy) : null,
+      counterpart: null,
+      amount: b.totalAmount.toString(),
+      planTitle: b.plan.title,
+    })),
+    ...payments.map((t) => ({
+      id: `payment:${t.id}`,
+      type: 'PAYMENT',
+      at: t.paidAt ?? t.createdAt,
+      actor: person(t.payer),
+      counterpart: person(t.receiver),
+      amount: t.amount.toString(),
+      planTitle: t.paymentRequest?.plan?.title ?? t.settlements[0]?.billSplit.bill.plan.title ?? null,
+    })),
+    ...reminders.map((r) => ({
+      id: `reminder:${r.id}`,
+      type: 'REMINDER',
+      at: r.createdAt,
+      actor: person(r.sender),
+      counterpart: person(r.recipient),
+      amount: null,
+      planTitle: r.paymentRequest?.plan?.title ?? null,
+    })),
+  ];
+  return items.sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, ACTIVITY_LIMIT);
+}
