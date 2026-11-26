@@ -83,8 +83,12 @@ export async function listDemoAccounts() {
     .map(({ id, displayName, phoneNumber }) => ({ id, displayName, phoneNumber }));
 }
 
-export async function getProfile(userId: string) {
-  const user = await db.user.findUnique({ where: { id: userId }, select: profileSelect });
+// Accept the caller's transaction client when resolving group-scoped identities.
+type UserReadDb = Pick<typeof db, 'user' | 'groupMember' | 'demoFixtureRun'>;
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function getProfile(userId: string, client: Pick<UserReadDb, 'user'> = db) {
+  const user = await client.user.findUnique({ where: { id: userId }, select: profileSelect });
   if (!user || (isDemoPhone(user.phoneNumber) && !demoEnabled())) throw unauthorized();
   return publicProfile(user);
 }
@@ -112,18 +116,94 @@ export async function getWallet(userId: string) {
     phoneNumber: wallet.phoneNumber,
     balance: wallet.balance.toString(),
     mode: wallet.mode,
+    walletMode: 'simulated' as const,
     status: wallet.status,
     currency: 'VND',
   };
 }
 
 // Resolve membership for a specific group rather than trusting a group member ID from a client.
-export async function requireGroupMember(userId: string, groupId: string) {
-  await getProfile(userId);
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(groupId)) {
+export async function requireGroupMember(userId: string, groupId: string, client: UserReadDb = db) {
+  await getProfile(userId, client);
+  if (!uuid.test(groupId)) {
     throw notFound('Group not found');
   }
-  const member = await db.groupMember.findUnique({ where: { groupId_userId: { groupId, userId } } });
+  const member = await client.groupMember.findUnique({ where: { groupId_userId: { groupId, userId } } });
   if (!member || member.status !== 'ACTIVE') throw new HttpError(403, 'forbidden', 'Not an active member');
+  const fixture = await client.demoFixtureRun.findUnique({
+    where: { groupId },
+    select: { archivedAt: true },
+  });
+  if (fixture?.archivedAt) throw new HttpError(403, 'forbidden', 'Demo group is archived');
   return member;
+}
+
+// Shared live identity for chat/order/bill rendering and recipient mapping.
+async function memberIdentity(
+  actorUserId: string,
+  groupId: string,
+  memberId: string,
+  client: UserReadDb,
+  activeOnly: boolean,
+) {
+  await requireGroupMember(actorUserId, groupId, client);
+  if (!uuid.test(memberId)) throw notFound('Member not found');
+  const member = await client.groupMember.findFirst({
+    where: { id: memberId, groupId, ...(activeOnly ? { status: 'ACTIVE' } : {}) },
+    select: {
+      id: true,
+      user: {
+        select: {
+          id: true,
+          displayName: true,
+          avatarKey: true,
+          phoneNumber: true,
+          wallet: { select: { id: true, phoneNumber: true, mode: true, status: true } },
+        },
+      },
+    },
+  });
+  if (!member || (isDemoPhone(member.user.phoneNumber) && !demoEnabled())) {
+    throw notFound('Member not found');
+  }
+  return member;
+}
+
+export async function getMemberProfile(
+  actorUserId: string,
+  groupId: string,
+  memberId: string,
+  client: UserReadDb = db,
+) {
+  const { id, user } = await memberIdentity(actorUserId, groupId, memberId, client, false);
+  return { memberId: id, userId: user.id, displayName: user.displayName, avatarKey: user.avatarKey };
+}
+
+// Payments must call this inside their transaction and separately authorize the payer/receiver action.
+export async function resolveRecipientWallet(
+  actorUserId: string,
+  groupId: string,
+  recipientMemberId: string,
+  client: UserReadDb = db,
+) {
+  const { id, user } = await memberIdentity(actorUserId, groupId, recipientMemberId, client, true);
+  const wallet = user.wallet;
+  if (
+    !wallet ||
+    wallet.mode !== 'SIMULATED' ||
+    wallet.status !== 'ACTIVE' ||
+    wallet.phoneNumber !== user.phoneNumber
+  ) {
+    throw conflict('Recipient wallet is unavailable', 'wallet_unavailable');
+  }
+  return {
+    memberId: id,
+    userId: user.id,
+    displayName: user.displayName,
+    avatarKey: user.avatarKey,
+    walletId: wallet.id,
+    phoneNumber: wallet.phoneNumber,
+    mode: 'SIMULATED' as const,
+    walletMode: 'simulated' as const,
+  };
 }

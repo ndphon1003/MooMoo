@@ -1,5 +1,9 @@
 // Shared helpers for route handlers in app/api. Features throw HttpError; route() turns it into JSON.
 
+import { logFailure } from './log';
+
+class CredentialResponseError extends Error {}
+
 export class HttpError extends Error {
   constructor(
     readonly status: number,
@@ -21,7 +25,7 @@ function rejectCredentials(value: unknown): void {
   for (const [key, child] of Object.entries(value)) {
     const normalized = key.replace(/[^a-z0-9]/gi, '').toLowerCase();
     if (normalized === 'password' || normalized === 'passwordhash') {
-      throw new Error('Credential field in JSON response');
+      throw new CredentialResponseError();
     }
     rejectCredentials(child);
   }
@@ -45,10 +49,14 @@ export function route<A extends unknown[]>(handler: Handler<A>) {
       return response;
     } catch (e) {
       if (e instanceof HttpError) {
+        if (e.status >= 500) logFailure('http.route', e, 'http_failure');
         return Response.json({ error: { code: e.code, message: e.message } }, { status: e.status });
       }
-      // Avoid logging raw database errors or request-derived credentials.
-      console.error('Unexpected route error');
+      logFailure(
+        'http.route',
+        e,
+        e instanceof CredentialResponseError ? 'credential_response' : 'http_failure',
+      );
       return Response.json({ error: { code: 'internal', message: 'Something went wrong' } }, { status: 500 });
     }
   };

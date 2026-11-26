@@ -8,4 +8,7 @@ export {
   updateProfile,
   getWallet,
   requireGroupMember,
+  getMemberProfile,
+  resolveRecipientWallet,
 } from './service';
+export { resetDemo, seedDemo } from './demo-fixture';

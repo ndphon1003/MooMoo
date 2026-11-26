@@ -1,12 +1,15 @@
 # Database
 
-Postgres trên **Supabase** (bản online) và Postgres 16 trong Docker (local, CI). Schema theo tab "schema" (Database Schema V1) trong tài liệu grooming: 29 bảng + 3 view công nợ.
+Postgres trên **Supabase** (bản online) và Postgres 16 trong Docker (local, CI). Schema theo tab "schema" (Database Schema V1) trong tài liệu grooming: 30 bảng + 3 view công nợ.
 
-| File                                       | Nội dung                                                                                       |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| `schema.prisma`                            | Model Prisma cho 29 bảng (tên bảng/cột snake_case trong DB, camelCase trong TypeScript)        |
-| `migrations/…_001_users` → `…_009_wallets` | 9 migration theo đúng thứ tự đề xuất trong tài liệu                                            |
-| `tests/debt-views.sql`                     | Kiểm tra 3 view công nợ trên dữ liệu mẫu (chạy trong transaction rồi rollback), CI chạy mỗi PR |
+| File                                                 | Nội dung                                                                                       |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `schema.prisma`                                      | Model Prisma cho 30 bảng (tên bảng/cột snake_case trong DB, camelCase trong TypeScript)        |
+| `migrations/…_001_users` → `…_010_demo_fixture_runs` | 10 migration theo đúng thứ tự đề xuất trong tài liệu                                           |
+| `tests/debt-views.sql`                               | Kiểm tra 3 view công nợ trên dữ liệu mẫu (chạy trong transaction rồi rollback), CI chạy mỗi PR |
+
+Migration 010 thêm `demo_fixture_runs` để theo dõi phiên demo hiện hành và phiên đã lưu trữ.
+Các migration 001–009 được giữ nguyên. Xem [User Management integration tests](tests/USER-MANAGEMENT.md).
 
 ## Lệnh
 

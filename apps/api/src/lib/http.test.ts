@@ -28,7 +28,12 @@ describe('route()', () => {
           expect(await response.text()).not.toContain('must-not-leak');
         }
       }
-      expect(log).not.toHaveBeenCalledWith(expect.stringContaining('must-not-leak'));
+      expect(JSON.stringify(log.mock.calls)).not.toContain('must-not-leak');
+      expect(log).toHaveBeenCalledWith('[moomoo]', {
+        event: 'http.route',
+        category: 'unexpected',
+        reason: 'credential_response',
+      });
     } finally {
       log.mockRestore();
     }
@@ -41,7 +46,9 @@ describe('route()', () => {
     })();
     expect(res.status).toBe(500);
     expect(JSON.stringify(await res.json())).not.toContain('secret');
-    expect(log.mock.calls).toEqual([['Unexpected route error']]);
+    expect(log.mock.calls).toEqual([
+      ['[moomoo]', { event: 'http.route', category: 'unexpected', reason: 'http_failure' }],
+    ]);
     log.mockRestore();
   });
 });

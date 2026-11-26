@@ -60,6 +60,14 @@ jobs:
         run: pnpm typecheck
       - name: Tests
         run: pnpm test
+      - name: User Management integration (isolated demo database)
+        run: |
+          psql "$DIRECT_URL" -v ON_ERROR_STOP=1 -qc 'CREATE DATABASE moomoo_demo_ci'
+          export DATABASE_URL=postgresql://moomoo:moomoo@localhost:5432/moomoo_demo_ci
+          export DIRECT_URL="$DATABASE_URL"
+          export DEMO_DATABASE_NAME=moomoo_demo_ci DEMO_MODE=true RUN_USER_DB_TESTS=true
+          pnpm --filter api exec prisma migrate deploy
+          pnpm exec vitest run apps/api/prisma/tests/users.integration.test.ts
       - name: Build API
         run: pnpm --filter api build
       - name: Synthesize AWS stack
