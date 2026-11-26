@@ -11,14 +11,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import app.moomoo.app.navigation.DemoIds
+import app.moomoo.app.feature.groups.GroupsSection
 import app.moomoo.app.navigation.PocScreen
 import app.moomoo.app.ui.components.MemberAvatar
 import app.moomoo.app.ui.components.MooTopBar
 import app.moomoo.app.ui.components.PlaceholderBody
 import app.moomoo.app.ui.components.PlaceholderLink
+import app.moomoo.shared.feature.groups.GroupSummary
 
-/** 01 Trang chủ (DS-01, DS-02): totals to receive/pay, to-do list, the member's groups. */
+/** 01 Trang chủ (DS-01, DS-02): totals to receive/pay, to-do list, the member's groups (GR-01: + Tạo nhóm). */
 @Composable
 fun HomeScreen(
     memberName: String,
@@ -26,6 +27,10 @@ fun HomeScreen(
     memberId: String,
     memberAvatarKey: String?,
     onOpenProfile: () -> Unit,
+    /** The member's groups (null while loading) and why they could not load. */
+    groups: List<GroupSummary>?,
+    groupsError: String?,
+    onCreateGroup: () -> Unit,
     onOpenGroup: (groupId: String) -> Unit,
     onDevTools: () -> Unit,
     /** Demo sessions get "Đổi tài khoản" (opens the switch sheet); real members only "Đăng xuất". */
@@ -50,11 +55,9 @@ fun HomeScreen(
         }
         PlaceholderBody(
             screens = listOf(PocScreen.Home),
-            links =
-                listOf(
-                    PlaceholderLink("Nhóm: Hội ăn trưa") { onOpenGroup(DemoIds.GROUP) },
-                    PlaceholderLink("Công cụ cho dev") { onDevTools() },
-                ),
-        )
+            links = listOf(PlaceholderLink("Công cụ cho dev") { onDevTools() }),
+        ) {
+            GroupsSection(groups, groupsError, onCreate = onCreateGroup, onOpen = onOpenGroup)
+        }
     }
 }

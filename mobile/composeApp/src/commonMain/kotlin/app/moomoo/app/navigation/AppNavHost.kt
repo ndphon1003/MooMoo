@@ -19,6 +19,7 @@ import app.moomoo.app.AppContainer
 import app.moomoo.app.feature.bills.BillsTab
 import app.moomoo.app.feature.dashboard.HomeScreen
 import app.moomoo.app.feature.debts.DebtsScreen
+import app.moomoo.app.feature.groups.CreateGroupSheet
 import app.moomoo.app.feature.groups.GroupInfoScreen
 import app.moomoo.app.feature.groups.GroupScreen
 import app.moomoo.app.feature.orders.PlanChatTab
@@ -29,6 +30,7 @@ import app.moomoo.app.feature.status.DevToolsScreen
 import app.moomoo.app.feature.users.LoginScreen
 import app.moomoo.app.feature.users.ProfileScreen
 import app.moomoo.app.feature.users.SwitchAccountSheet
+import kotlin.math.abs
 
 /**
  * The app's navigation graph: one `composable<Route.X>` per full screen.
@@ -63,6 +65,10 @@ fun AppNavHost(
         }
         composable<Route.Home> {
             var switching by rememberSaveable { mutableStateOf(false) }
+            // > 0: the create-group sheet is open; each open gets a new number, so it starts with an empty form.
+            var creatingGroup by rememberSaveable { mutableStateOf(0) }
+            var groupsError by remember { mutableStateOf<String?>(null) }
+            val groups by container.groups.groups.collectAsStateWithLifecycle()
             // Load the member's chosen avatar for the top bar; it is refreshed again after switching account.
             LaunchedEffect(session?.userId) {
                 if (session != null) {
@@ -75,11 +81,28 @@ fun AppNavHost(
                     }
                 }
             }
+            // The member's groups; another member's list must never show after switching account.
+            LaunchedEffect(session?.userId) {
+                container.groups.clear()
+                groupsError = null
+                if (session != null) {
+                    try {
+                        container.groups.refresh()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        groupsError = "Không tải được danh sách nhóm. Kiểm tra kết nối rồi mở lại."
+                    }
+                }
+            }
             HomeScreen(
                 memberName = session?.displayName.orEmpty(),
                 memberId = session?.userId.orEmpty(),
                 memberAvatarKey = profile?.takeIf { it.id == session?.userId }?.avatarKey,
                 onOpenProfile = { nav.navigate(Route.Profile) },
+                groups = groups,
+                groupsError = groupsError,
+                onCreateGroup = { creatingGroup = abs(creatingGroup) + 1 },
                 onOpenGroup = { nav.navigate(Route.Group(it)) },
                 onDevTools = { nav.navigate(Route.DevTools) },
                 canSwitchAccount = session?.isDemo == true,
@@ -87,6 +110,20 @@ fun AppNavHost(
                 // AppNavHost sends a signed-out app back to the login screen.
                 onSignOut = { container.auth.signOut() },
             )
+            if (creatingGroup > 0 && session != null) {
+                CreateGroupSheet(
+                    groups = container.groups,
+                    auth = container.auth,
+                    myUserId = session?.userId,
+                    myPhone = profile?.takeIf { it.id == session?.userId }?.phoneNumber,
+                    myName = session?.displayName.orEmpty(),
+                    demo = session?.isDemo == true,
+                    formId = creatingGroup,
+                    // The repository already put the new group at the top of the list.
+                    onCreated = { creatingGroup = -creatingGroup },
+                    onDismiss = { creatingGroup = -creatingGroup },
+                )
+            }
             // Switching accounts without a password is for the synthetic demo accounts only.
             if (switching && session?.isDemo == true) {
                 SwitchAccountSheet(
