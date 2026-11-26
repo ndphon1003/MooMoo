@@ -131,8 +131,9 @@ async function main() {
 }
 
 main()
-  .catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : 'Demo seed failed');
+  .finally(() => db.$disconnect())
+  .catch(() => {
+    // Prisma errors can include query arguments such as password hashes.
+    console.error('Demo seed failed; check the demo configuration and database connection.');
     process.exitCode = 1;
-  })
-  .finally(() => db.$disconnect());
+  });

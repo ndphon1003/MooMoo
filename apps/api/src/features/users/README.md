@@ -47,3 +47,7 @@ it for password verification. Every public user/wallet DTO uses an explicit fiel
 allowlist, and the shared JSON route wrapper fails closed if a password or password
 hash field appears at any depth. Neither password nor password hash is a JWT claim.
 Never put credentials in free-form response messages or logs.
+
+Server and seed failure logs use static messages rather than raw exceptions,
+request bodies, database arguments or credentials. Do not enable Prisma query
+logging or verbose debug tracing in deployed environments.

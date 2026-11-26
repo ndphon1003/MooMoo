@@ -41,6 +41,7 @@ describe('route()', () => {
     })();
     expect(res.status).toBe(500);
     expect(JSON.stringify(await res.json())).not.toContain('secret');
+    expect(log.mock.calls).toEqual([['Unexpected route error']]);
     log.mockRestore();
   });
 });
