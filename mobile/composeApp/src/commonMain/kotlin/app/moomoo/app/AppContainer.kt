@@ -6,6 +6,7 @@ import app.moomoo.shared.core.session.SessionStorage
 import app.moomoo.shared.core.session.SessionStore
 import app.moomoo.shared.feature.status.ServerStatusRepository
 import app.moomoo.shared.feature.users.AuthRepository
+import app.moomoo.shared.feature.users.ProfileRepository
 
 /**
  * Creates the app's long-lived objects once and hands them to screens.
@@ -26,4 +27,5 @@ class AppContainer(
 
     val serverStatus = ServerStatusRepository(api)
     val auth = AuthRepository(api, sessions)
+    val profiles = ProfileRepository(api, sessions)
 }

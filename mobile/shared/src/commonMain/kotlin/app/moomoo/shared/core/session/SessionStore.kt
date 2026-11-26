@@ -41,6 +41,12 @@ class SessionStore(
         _current.value = session
     }
 
+    /** The member renamed themselves (US-02): keep the same token, show the new name everywhere. */
+    fun rename(displayName: String) {
+        val session = _current.value ?: return
+        signIn(session.copy(displayName = displayName))
+    }
+
     fun signOut() {
         storage.clear()
         _current.value = null

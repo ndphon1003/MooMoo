@@ -12,6 +12,8 @@ data class DemoAccount(
     val id: String,
     val displayName: String,
     val phoneNumber: String,
+    /** The avatar letter the member chose (US-02), so the picker shows the same avatar as everywhere else. */
+    val avatarKey: String? = null,
 )
 
 @Serializable

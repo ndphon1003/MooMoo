@@ -28,7 +28,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import app.moomoo.app.ui.components.LetterAvatar
+import app.moomoo.app.ui.components.MemberAvatar
 import app.moomoo.app.ui.components.MooCard
 import app.moomoo.shared.feature.users.AuthRepository
 import app.moomoo.shared.feature.users.DemoAccount
@@ -181,7 +181,7 @@ private fun AccountRow(
 ) {
     OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            LetterAvatar(account.displayName, size = 28)
+            MemberAvatar(account.displayName, avatarKey = account.avatarKey, seed = account.id, size = 28)
             Spacer(Modifier.width(12.dp))
             Text(account.displayName, Modifier.weight(1f))
             when {

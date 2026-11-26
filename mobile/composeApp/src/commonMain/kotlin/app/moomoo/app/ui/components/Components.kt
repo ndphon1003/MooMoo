@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.moomoo.shared.feature.users.Avatar
 
 /**
  * Top bar of the POC screens. [branded] = magenta header (01, 02, 20); otherwise white (03, 05, 13).
@@ -111,14 +112,36 @@ fun SectionHeader(
     }
 }
 
-/** Letter avatar (P, V, T…) until US-02 adds real avatars. */
+/** Avatar colors from the POC screens (P magenta, V blue, T teal, L orange, M purple). */
+private val AvatarColors =
+    listOf(
+        Color(0xFFA50064),
+        Color(0xFF2F80ED),
+        Color(0xFF13A3A0),
+        Color(0xFFF2994A),
+        Color(0xFF8E44AD),
+    )
+
+/**
+ * A member's avatar (US-02): their chosen letter, or the first letter of their name, on a colored
+ * circle. Use it wherever a person appears (home, chat, orders, bills) so a rename shows the same
+ * everywhere. [seed] (the user id) keeps a member's color stable when they rename.
+ */
 @Composable
-fun LetterAvatar(
+fun MemberAvatar(
     name: String,
-    color: Color = MaterialTheme.colorScheme.primary,
+    avatarKey: String? = null,
+    seed: String = name,
     size: Int = 36,
+    modifier: Modifier = Modifier,
 ) {
-    Box(Modifier.size(size.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
-        Text(name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold)
+    val color = AvatarColors[Avatar.colorIndex(seed, AvatarColors.size)]
+    Box(modifier.size(size.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+        Text(
+            Avatar.of(name, avatarKey).letter,
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
+            fontSize = (size * 0.42f).sp,
+        )
     }
 }

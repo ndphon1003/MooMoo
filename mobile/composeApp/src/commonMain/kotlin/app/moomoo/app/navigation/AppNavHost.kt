@@ -1,6 +1,7 @@
 package app.moomoo.app.navigation
 
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.CancellationException
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +27,7 @@ import app.moomoo.app.feature.plans.GroupChatScreen
 import app.moomoo.app.feature.plans.PlanScreen
 import app.moomoo.app.feature.status.DevToolsScreen
 import app.moomoo.app.feature.users.LoginScreen
+import app.moomoo.app.feature.users.ProfileScreen
 import app.moomoo.app.feature.users.SwitchAccountSheet
 
 /**
@@ -38,6 +40,7 @@ fun AppNavHost(
     nav: NavHostController = rememberNavController(),
 ) {
     val session by container.sessions.current.collectAsStateWithLifecycle()
+    val profile by container.profiles.profile.collectAsStateWithLifecycle()
     // Decided once: changing startDestination later would rebuild the graph. Sign-in/out navigate instead.
     val start: Route = remember { if (container.sessions.current.value == null) Route.Login else Route.Home }
 
@@ -60,8 +63,23 @@ fun AppNavHost(
         }
         composable<Route.Home> {
             var switching by rememberSaveable { mutableStateOf(false) }
+            // Load the member's chosen avatar for the top bar; it is refreshed again after switching account.
+            LaunchedEffect(session?.userId) {
+                if (session != null) {
+                    try {
+                        container.profiles.refresh()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Offline or the API is down: the avatar falls back to the first letter of the name.
+                    }
+                }
+            }
             HomeScreen(
                 memberName = session?.displayName.orEmpty(),
+                memberId = session?.userId.orEmpty(),
+                memberAvatarKey = profile?.takeIf { it.id == session?.userId }?.avatarKey,
+                onOpenProfile = { nav.navigate(Route.Profile) },
                 onOpenGroup = { nav.navigate(Route.Group(it)) },
                 onDevTools = { nav.navigate(Route.DevTools) },
                 canSwitchAccount = session?.isDemo == true,
@@ -85,6 +103,14 @@ fun AppNavHost(
                     onDismiss = { switching = false },
                 )
             }
+        }
+        composable<Route.Profile> {
+            ProfileScreen(
+                profiles = container.profiles,
+                onBack = { nav.popBackStack() },
+                // AppNavHost sends a signed-out app back to the login screen.
+                onSignOut = { container.auth.signOut() },
+            )
         }
         composable<Route.Group> { entry ->
             val groupId = entry.toRoute<Route.Group>().groupId
