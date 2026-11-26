@@ -104,8 +104,8 @@ async function registerLegacyFixture(tx: DemoTx) {
     order.menuId !== menu.id ||
     bill.planId !== plan.id ||
     bill.orderId !== order.id ||
-    ![plan.createdByMemberId, plan.buyerMemberId, menu.uploadedByMemberId, bill.paidByMemberId].every(
-      (id) => members.some((member) => member.id === id),
+    ![plan.createdByMemberId, plan.buyerMemberId, menu.uploadedByMemberId, bill.paidByMemberId].every((id) =>
+      members.some((member) => member.id === id),
     )
   ) {
     throw scopeError();
