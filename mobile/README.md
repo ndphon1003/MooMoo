@@ -8,15 +8,22 @@ Hai module Gradle; bên trong chia theo tính năng (package), không tách thê
 
 ```
 shared/src/commonMain/kotlin/app/moomoo/shared/
-  core/network/      ApiClient (Ktor, một instance cho cả app), engine riêng từng nền tảng (expect/actual)
+  core/network/      ApiClient (Ktor, một instance cho cả app): gắn token đăng nhập, lỗi API thành ApiException
+  core/session/      SessionStore: tài khoản đang đăng nhập (token)
   core/money/        Vnd, formatVnd()
   feature/<tên>/     model (@Serializable) + repository trả về Flow, ví dụ feature/status
 composeApp/src/commonMain/kotlin/app/moomoo/app/
-  App.kt             điểm vào chung: theme + chọn màn hình
-  AppContainer.kt    tạo ApiClient và các repository một lần
-  ui/theme/          MooMooTheme (màu, chữ)
+  App.kt             điểm vào chung: theme + navigation
+  AppContainer.kt    tạo ApiClient, SessionStore và các repository một lần
+  navigation/        Route (type-safe), AppNavHost (đồ thị màn)
+  ui/theme/          MooMooTheme (màu MoMo lấy từ docs/screens, chữ, bo góc)
+  ui/components/     MooTopBar, MooCard, SectionHeader, LetterAvatar
   feature/<tên>/     <Tên>Screen.kt + <Tên>ViewModel.kt
 ```
+
+### Màn hình và navigation
+
+Mỗi màn đầy đủ là một `Route` trong `navigation/Routes.kt` và một `composable<Route.X>` trong `AppNavHost`. Màn chỉ nhận callback (`onBack`, `onOpenX`), không nhận `NavController`. Bottom sheet không phải route: màn tự mở.
 
 | Module       | Nội dung                                                                                                               |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------- |
@@ -42,7 +49,7 @@ Cần Android Studio (bản mới, có Kotlin Multiplatform plugin) và JDK 17.
 1. Ở thư mục gốc repo: `pnpm local:setup && pnpm dev` để bật API ở `http://localhost:3000`.
 2. Mở thư mục `mobile/` bằng Android Studio, chọn cấu hình `composeApp`, chạy trên emulator.
    Bản debug gọi `http://10.0.2.2:3000`, tức là máy tính của bạn khi nhìn từ emulator.
-3. Màn hình đầu tiên hiện trạng thái máy chủ (database, AI). Thấy "Máy chủ đang chạy" là đã nối được.
+3. Màn đầu là "Công cụ cho dev", hiện trạng thái máy chủ (database, AI). Thấy "Máy chủ đang chạy" là đã nối được.
 
 Muốn trỏ app tới API khác (ví dụ điện thoại thật cùng Wi-Fi, hoặc API trên AWS), đặt biến môi trường trước khi build: `MOOMOO_API_URL=http://192.168.1.10:3000 ./gradlew :composeApp:assembleDebug`.
 

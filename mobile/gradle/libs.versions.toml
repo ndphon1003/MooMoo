@@ -7,6 +7,8 @@ ktor = "3.6.1"
 coroutines = "1.10.2"
 serialization = "1.12.0"
 lifecycle = "2.10.0"
+# Navigation 2.9.x is the line built for Compose Multiplatform 1.10.
+navigation = "2.9.2"
 activity-compose = "1.11.0"
 turbine = "1.2.1"
 android-compileSdk = "36"
@@ -25,6 +27,7 @@ ktor-client-darwin = { module = "io.ktor:ktor-client-darwin", version.ref = "kto
 ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
 androidx-lifecycle-viewmodel-compose = { module = "org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
 androidx-lifecycle-runtime-compose = { module = "org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
+androidx-navigation-compose = { module = "org.jetbrains.androidx.navigation:navigation-compose", version.ref = "navigation" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }
 turbine = { module = "app.cash.turbine:turbine", version.ref = "turbine" }
 
