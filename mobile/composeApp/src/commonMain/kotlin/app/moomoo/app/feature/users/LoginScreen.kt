@@ -44,14 +44,30 @@ fun LoginScreen(
     onDevTools: () -> Unit,
     vm: LoginViewModel = viewModel { LoginViewModel(auth, demoPassword) },
 ) {
-    val state by vm.state.collectAsStateWithLifecycle()
-
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text("MooMoo", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
         Text("Trợ lý AI đặt món theo nhóm và chia bill. Chọn một tài khoản demo để bắt đầu.")
+        DemoAccountPicker(vm, currentUserId = null, onSignedIn = onSignedIn)
+        TextButton(onClick = onDevTools) { Text("Công cụ cho dev (trạng thái máy chủ, danh sách màn)") }
+    }
+}
+
+/**
+ * The demo accounts, a password field when the build has no demo password, and errors.
+ * Used by [LoginScreen] and [SwitchAccountSheet]. [currentUserId]'s row is marked and not tappable.
+ */
+@Composable
+fun DemoAccountPicker(
+    vm: LoginViewModel,
+    currentUserId: String?,
+    onSignedIn: () -> Unit,
+) {
+    val state by vm.state.collectAsStateWithLifecycle()
+
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (state.askPassword) {
             OutlinedTextField(
                 value = state.password,
@@ -70,10 +86,12 @@ fun LoginScreen(
                     Text("Chưa có tài khoản demo nào. Chạy pnpm db:seed:demo trên máy chủ.")
                 else ->
                     state.accounts.forEach { account ->
+                        val isCurrent = account.id == currentUserId
                         AccountRow(
                             account = account,
+                            isCurrent = isCurrent,
                             signingIn = state.signingInId == account.id,
-                            enabled = state.signingInId == null,
+                            enabled = state.signingInId == null && !isCurrent,
                         ) { vm.signIn(account, onSignedIn) }
                     }
             }
@@ -84,13 +102,13 @@ fun LoginScreen(
                 OutlinedButton(onClick = vm::loadAccounts) { Text("Thử lại") }
             }
         }
-        TextButton(onClick = onDevTools) { Text("Công cụ cho dev (trạng thái máy chủ, danh sách màn)") }
     }
 }
 
 @Composable
 private fun AccountRow(
     account: DemoAccount,
+    isCurrent: Boolean,
     signingIn: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
@@ -100,7 +118,10 @@ private fun AccountRow(
             LetterAvatar(account.displayName, size = 28)
             Spacer(Modifier.width(12.dp))
             Text(account.displayName, Modifier.weight(1f))
-            if (signingIn) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            when {
+                signingIn -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                isCurrent -> Text("Đang dùng", style = MaterialTheme.typography.labelMedium)
+            }
         }
     }
 }

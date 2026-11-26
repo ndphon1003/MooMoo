@@ -19,11 +19,11 @@ fun HomeScreen(
     memberName: String,
     onOpenGroup: (groupId: String) -> Unit,
     onDevTools: () -> Unit,
-    onSignOut: () -> Unit,
+    onSwitchAccount: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
         MooTopBar("Chia bill nhóm", subtitle = "Xin chào, $memberName") {
-            TextButton(onClick = onSignOut) { Text("Đổi tài khoản", color = Color.White) }
+            TextButton(onClick = onSwitchAccount) { Text("Đổi tài khoản", color = Color.White) }
         }
         PlaceholderBody(
             screens = listOf(PocScreen.Home),

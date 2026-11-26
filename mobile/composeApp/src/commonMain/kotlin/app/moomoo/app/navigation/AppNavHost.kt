@@ -3,6 +3,9 @@ package app.moomoo.app.navigation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -23,6 +26,7 @@ import app.moomoo.app.feature.plans.GroupChatScreen
 import app.moomoo.app.feature.plans.PlanScreen
 import app.moomoo.app.feature.status.DevToolsScreen
 import app.moomoo.app.feature.users.LoginScreen
+import app.moomoo.app.feature.users.SwitchAccountSheet
 
 /**
  * The app's navigation graph: one `composable<Route.X>` per full screen.
@@ -55,15 +59,28 @@ fun AppNavHost(
             )
         }
         composable<Route.Home> {
+            var switching by rememberSaveable { mutableStateOf(false) }
             HomeScreen(
                 memberName = session?.displayName.orEmpty(),
                 onOpenGroup = { nav.navigate(Route.Group(it)) },
                 onDevTools = { nav.navigate(Route.DevTools) },
-                onSignOut = {
-                    container.auth.signOut()
-                    nav.navigate(Route.Login) { popUpTo(nav.graph.id) { inclusive = true } }
-                },
+                onSwitchAccount = { switching = true },
             )
+            if (switching) {
+                SwitchAccountSheet(
+                    auth = container.auth,
+                    demoPassword = container.demoPassword,
+                    currentUserId = session?.userId,
+                    // The session changes in place; Home re-renders with the new name.
+                    onSwitched = { switching = false },
+                    // AppNavHost sends a signed-out app back to the login screen.
+                    onSignOut = {
+                        switching = false
+                        container.auth.signOut()
+                    },
+                    onDismiss = { switching = false },
+                )
+            }
         }
         composable<Route.Group> { entry ->
             val groupId = entry.toRoute<Route.Group>().groupId

@@ -85,4 +85,14 @@ class ApiClientTest {
             assertFailsWith<ApiException> { api.get<Pong>("api/users/me") }
             assertEquals(0, signedOut)
         }
+
+    @Test
+    fun aWrongPasswordDoesNotSignOut() =
+        runTest {
+            var signedOut = 0
+            val engine = MockEngine { respond("""{"error":{"code":"unauthorized","message":"x"}}""", HttpStatusCode.Unauthorized, json) }
+            val api = ApiClient("http://test", engine, onUnauthorized = { signedOut++ }) { "current" }
+            assertFailsWith<ApiException> { api.post<Map<String, String>, Pong>("api/auth/login", mapOf("password" to "wrong")) }
+            assertEquals(0, signedOut)
+        }
 }
