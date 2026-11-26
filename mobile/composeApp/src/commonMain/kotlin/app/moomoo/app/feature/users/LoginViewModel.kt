@@ -23,7 +23,9 @@ data class LoginUiState(
     /** Demo mode: shown when the build has no demo password (see composeApp/build.gradle.kts). */
     val askPassword: Boolean = false,
     val password: String = "",
-    /** Phone + password form (not demo mode). */
+    /** Phone + password form (not demo mode). [registering] switches it to the sign-up form. */
+    val registering: Boolean = false,
+    val displayName: String = "",
     val phoneNumber: String = "",
     val memberPassword: String = "",
     /** The account being signed in, so its row shows progress and the others are disabled. */
@@ -69,6 +71,30 @@ class LoginViewModel(
 
     fun onMemberPasswordChange(value: String) = _state.update { it.copy(memberPassword = value, error = null) }
 
+    fun onDisplayNameChange(value: String) = _state.update { it.copy(displayName = value, error = null) }
+
+    /** Switch between the sign-in and sign-up forms, keeping the phone number typed so far. */
+    fun setRegistering(value: Boolean) = _state.update { it.copy(registering = value, memberPassword = "", error = null) }
+
+    /** Not demo mode: create an account (the API gives it a wallet) and sign in as it. */
+    fun register(onSignedIn: () -> Unit) {
+        val s = _state.value
+        val error =
+            when {
+                s.displayName.isBlank() -> "Nhập tên hiển thị."
+                s.phoneNumber.isBlank() -> "Nhập số điện thoại."
+                s.memberPassword.length !in 12..128 -> "Mật khẩu cần từ 12 đến 128 ký tự."
+                else -> null
+            }
+        if (error != null) {
+            _state.update { it.copy(error = error) }
+            return
+        }
+        run(PHONE_FORM, onSignedIn, wrongPassword = "Không đăng ký được.") {
+            auth.register(s.displayName, s.phoneNumber, s.memberPassword)
+        }
+    }
+
     /** Demo mode: sign in as [account] with the shared demo password. */
     fun signIn(
         account: DemoAccount,
@@ -110,6 +136,7 @@ class LoginViewModel(
                 result.exceptionOrNull()?.let { e ->
                     when {
                         e is ApiException && e.isUnauthorized -> wrongPassword
+                        e is ApiException && e.status == 409 -> "Số điện thoại này đã được đăng ký. Hãy đăng nhập."
                         e is ApiException && e.status == 400 -> "Số điện thoại không hợp lệ."
                         e is ApiException -> "Không đăng nhập được: ${e.message}"
                         else -> connectionError(e)
