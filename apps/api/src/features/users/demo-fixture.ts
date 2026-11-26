@@ -126,7 +126,7 @@ async function inspectScope(tx: DemoTx) {
     select: { id: true, phoneNumber: true },
   });
   const unexpectedUser = users.some(
-    (user) => !demoAccounts.some((account) => account.id === user.id && account.phoneNumber === user.phoneNumber),
+    (user) => !demoAccounts.some((a) => a.id === user.id && a.phoneNumber === user.phoneNumber),
   );
   if (unexpectedUser) throw scopeError();
   const unsafeMembership = await tx.groupMember.findFirst({
