@@ -92,7 +92,9 @@ credential chain (Amplify compute role in production). Never configure AWS crede
 Nova 2 Lite is invoked using Converse with forced tool calling and Zod validation (not native
 Bedrock structured output). The versioned system prompt in `prompt.ts` defines image traversal,
 Vietnamese naming, printed price units, combo handling, size surcharges, topping scope, exact
-JSON fields/types and a final self-check. Its illustrative tool payload is validated by unit tests.
+JSON fields/types and a final self-check. Combo banners and sets with visible names and prices
+must be included as separate items, with printed components in descriptions and size surcharges
+calculated from combo prices. Its illustrative tool payload is validated by unit tests.
 The prompt reduces avoidable format errors but does not guarantee complete or correct extraction. Failed/incomplete or unreadable output returns an error; no mock
 fallback in AWS mode. The AI prefers Vietnamese labels printed on the menu, otherwise translates
 only unambiguous generic names. It preserves the original printed label in description when translated,

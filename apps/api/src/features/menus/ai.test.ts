@@ -39,6 +39,11 @@ describe('menu AI adapter', () => {
     expect(
       example.items[0].options.slice(0, 3).map((o: { additionalPrice: number }) => o.additionalPrice),
     ).toEqual([0, 10000, 16000]);
+    const combo = aiOutputSchema.parse(example).items.find((item) => item.name === 'Combo Tiết kiệm');
+    expect(combo?.description).toBe('Cà phê & bánh');
+    expect(combo?.options.map((option) => combo.basePrice + option.additionalPrice)).toEqual([
+      49000, 59000, 65000,
+    ]);
   });
 
   it('provides deterministic mock output with size and topping', async () => {
