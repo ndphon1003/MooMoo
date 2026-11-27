@@ -12,7 +12,10 @@ Plan response includes id, groupId, createdByMemberId, buyerMemberId, title, sta
 createdAt, updatedAt and lastActivityAt. The stored status is ACTIVE, COMPLETED or CANCELLED.
 Stage is computed from current menu, order and bill records (NO_MENU, ORDERING, ORDER_CONFIRMED,
 BILL_ADDED, BILL_CONFIRMED). Last activity includes the plan, menu, images, order, bill and
-payment requests. It does not include chat activity in this scope.
+payment requests. It does not include chat activity in this scope. An active DRAFT bill takes
+precedence over confirmed bills; BILL_CONFIRMED means every non-superseded bill is confirmed.
+Menu item changes touch the parent menu timestamp. Plan listing batches child timestamp aggregates
+by planId (five aggregate queries total for a nonempty list), preserving the read transaction.
 
 Use the id returned from POST as planId in the Menu Management routes. No migration needed.
 Chat cards and optional opening messages are intentionally deferred to Chat Management, as are

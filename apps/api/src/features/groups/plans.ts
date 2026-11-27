@@ -33,42 +33,47 @@ const planSelect = {
     take: 1,
   },
   bills: {
-    where: { status: { not: 'SUPERSEDED' } },
-    orderBy: [{ version: 'desc' }, { createdAt: 'desc' }],
+    where: { status: { in: ['DRAFT', 'CONFIRMED'] } },
     select: { status: true },
-    take: 1,
   },
 } satisfies Prisma.PlanSelect;
 
 type PlanRow = Prisma.PlanGetPayload<{ select: typeof planSelect }>;
 type Tx = Prisma.TransactionClient;
 
-export function planStage(input: { hasMenu: boolean; orderStatus?: string; billStatus?: string }) {
-  if (input.billStatus === 'CONFIRMED') return 'BILL_CONFIRMED';
-  if (input.billStatus === 'DRAFT') return 'BILL_ADDED';
+export function planStage(input: { hasMenu: boolean; orderStatus?: string; billStatuses?: string[] }) {
+  const bills = input.billStatuses ?? [];
+  if (bills.includes('DRAFT')) return 'BILL_ADDED';
+  if (bills.length && bills.every((status) => status === 'CONFIRMED')) return 'BILL_CONFIRMED';
   if (input.orderStatus === 'CONFIRMED') return 'ORDER_CONFIRMED';
   if (input.hasMenu || input.orderStatus === 'DRAFT') return 'ORDERING';
   return 'NO_MENU';
 }
 
-async function publicPlan(row: PlanRow, tx: Tx) {
-  const planId = row.id;
-  const [menu, image, order, bill, payment] = await Promise.all([
-    tx.menu.aggregate({ where: { planId }, _max: { updatedAt: true } }),
-    tx.planMenuImage.aggregate({ where: { planId }, _max: { createdAt: true } }),
-    tx.order.aggregate({ where: { planId }, _max: { updatedAt: true } }),
-    tx.bill.aggregate({ where: { planId }, _max: { updatedAt: true } }),
-    tx.paymentRequest.aggregate({ where: { planId }, _max: { updatedAt: true } }),
+// One aggregate per child table, regardless of how many plans are listed.
+async function activityByPlan(tx: Tx, planIds: string[]) {
+  const activity = new Map<string, number>();
+  if (!planIds.length) return activity;
+  const where = { planId: { in: planIds } };
+  const [menus, images, orders, bills, payments] = await Promise.all([
+    tx.menu.groupBy({ by: ['planId'], where, _max: { updatedAt: true } }),
+    tx.planMenuImage.groupBy({ by: ['planId'], where, _max: { createdAt: true } }),
+    tx.order.groupBy({ by: ['planId'], where, _max: { updatedAt: true } }),
+    tx.bill.groupBy({ by: ['planId'], where, _max: { updatedAt: true } }),
+    tx.paymentRequest.groupBy({ by: ['planId'], where, _max: { updatedAt: true } }),
   ]);
-  const dates = [
-    row.updatedAt,
-    menu._max.updatedAt,
-    image._max.createdAt,
-    order._max.updatedAt,
-    bill._max.updatedAt,
-    payment._max.updatedAt,
-  ];
-  const lastActivityAt = new Date(Math.max(...dates.map((date) => date?.getTime() ?? 0)));
+  const record = (id: string | null, date: Date | null) => {
+    if (id && date) activity.set(id, Math.max(activity.get(id) ?? 0, date.getTime()));
+  };
+  for (const group of [menus, orders, bills, payments]) {
+    for (const row of group) record(row.planId, row._max.updatedAt);
+  }
+  for (const row of images) record(row.planId, row._max.createdAt);
+  return activity;
+}
+
+function publicPlan(row: PlanRow, latestChildActivity = 0) {
+  const lastActivityAt = new Date(Math.max(row.updatedAt.getTime(), latestChildActivity));
   return {
     id: row.id,
     groupId: row.groupId,
@@ -79,7 +84,7 @@ async function publicPlan(row: PlanRow, tx: Tx) {
     stage: planStage({
       hasMenu: row.menus.length > 0,
       orderStatus: row.orders[0]?.status,
-      billStatus: row.bills[0]?.status,
+      billStatuses: row.bills.map((bill) => bill.status),
     }),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -102,7 +107,7 @@ export async function createPlan(userId: string, groupId: string, body: Record<s
           },
           select: planSelect,
         });
-        return publicPlan(row, tx);
+        return publicPlan(row);
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
@@ -123,7 +128,11 @@ export async function listPlans(userId: string, groupId: string) {
         select: planSelect,
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       });
-      const plans = await Promise.all(rows.map((row) => publicPlan(row, tx)));
+      const activity = await activityByPlan(
+        tx,
+        rows.map((row) => row.id),
+      );
+      const plans = rows.map((row) => publicPlan(row, activity.get(row.id)));
       return plans.sort((a, b) => b.lastActivityAt.getTime() - a.lastActivityAt.getTime());
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
@@ -137,7 +146,8 @@ export async function getPlan(userId: string, planId: string) {
       const row = await tx.plan.findUnique({ where: { id: planId }, select: planSelect });
       if (!row) throw notFound('Plan not found');
       await requireGroupMember(userId, row.groupId, tx);
-      return publicPlan(row, tx);
+      const activity = await activityByPlan(tx, [row.id]);
+      return publicPlan(row, activity.get(row.id));
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );

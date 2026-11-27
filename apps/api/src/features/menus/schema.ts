@@ -77,11 +77,16 @@ export function parseInput<T>(schema: z.ZodType<T>, value: unknown): T {
   return result.data;
 }
 
+export function optionKey(option: { optionType: string; name: string }) {
+  const name = option.name.normalize('NFC').replace(/\s+/gu, ' ').trim().toLocaleLowerCase('vi');
+  return option.optionType + ':' + name;
+}
+
 export function validateItem(item: MenuItemInput): MenuItemInput {
   if (item.options.some((o) => o.isAvailable && item.basePrice + o.additionalPrice < 0)) {
     throw badRequest('An option makes the item price negative');
   }
-  const names = item.options.map((o) => o.optionType + ':' + o.name.toLocaleLowerCase('vi'));
+  const names = item.options.filter((o) => o.isAvailable).map(optionKey);
   if (new Set(names).size !== names.length) throw badRequest('Duplicate menu option');
   return item;
 }

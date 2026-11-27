@@ -8,6 +8,7 @@ import { readMenu } from './ai';
 import {
   extractSchema,
   itemSchema,
+  optionKey,
   parseInput,
   parseText,
   patchSchema,
@@ -307,12 +308,12 @@ export async function addItem(userId: string, planId: string, menuId: string, bo
     if ((await tx.menuItem.count({ where: { menuId, isAvailable: true } })) >= 100) {
       throw conflict('Maximum 100 available menu items');
     }
-    return publicItem(
-      await tx.menuItem.create({
-        data: { menuId, ...itemData(input) },
-        include: { options: true },
-      }),
-    );
+    const item = await tx.menuItem.create({
+      data: { menuId, ...itemData(input) },
+      include: { options: true },
+    });
+    await tx.menu.update({ where: { id: menuId }, data: { updatedAt: new Date() } });
+    return publicItem(item);
   });
 }
 
@@ -361,11 +362,17 @@ export async function updateItem(
     if (patch.options) {
       // Retain option IDs referenced by historical order snapshots. Omitted options become unavailable.
       await tx.menuItemOption.updateMany({ where: { menuItemId: itemId }, data: { isAvailable: false } });
-      for (const option of data.options.create) {
-        const previous = item.options.find(
-          (o) => o.optionType === option.optionType && o.name === option.name,
+      const usedIds = new Set<string>();
+      // Active options claim their old IDs before disabled historical duplicates.
+      const incoming = [...data.options.create].sort((a, b) => Number(b.isAvailable) - Number(a.isAvailable));
+      for (const option of incoming) {
+        const matches = item.options.filter((o) => !usedIds.has(o.id) && optionKey(o) === optionKey(option));
+        matches.sort(
+          (a, b) => Number(b.isAvailable) - Number(a.isAvailable) || a.id.localeCompare(b.id),
         );
+        const previous = matches[0];
         if (previous) {
+          usedIds.add(previous.id);
           await tx.menuItemOption.update({ where: { id: previous.id }, data: option });
         } else {
           await tx.menuItemOption.create({ data: { menuItemId: itemId, ...option } });
@@ -394,6 +401,7 @@ export async function updateItem(
         });
       }
     }
+    await tx.menu.update({ where: { id: menuId }, data: { updatedAt: new Date() } });
     return publicItem(updated);
   });
 }

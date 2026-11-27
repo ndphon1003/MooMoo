@@ -75,7 +75,9 @@ returned without inventing data; valid rows are saved. Maximum 100 valid items a
 
 PATCH accepts name, description, basePrice, isAvailable, options. Options are a full replacement
 of the active set if included, otherwise unchanged. Existing option IDs are retained for matching
-type/name, and removed options are disabled. A base price change reprices existing DRAFT lines by
+type/normalized name (case-insensitive), preferring active IDs over historical disabled duplicates.
+Only active options must be unique. Removed options are disabled. Item mutations also update the
+parent menu timestamp so plan activity reflects edits. A base price change reprices existing DRAFT lines by
 the difference, preserving selected-option surcharges; confirmed/superseded orders are unchanged.
 Replacing options while a draft has selected options returns 409 until those selections can be
 rebuilt; disabling a referenced item or replacing options marks the draft order PENDING for

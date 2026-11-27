@@ -240,6 +240,107 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
     expect((await db.order.findUniqueOrThrow({ where: { id: draft.id } })).processingStatus).toBe('PENDING');
   });
 
+  it('keeps option IDs across case changes and ignores disabled duplicate history', async () => {
+    const menu = (await createTextMenu(actor, planId, { rawText: 'Trà sữa - 35000' })).menu!;
+    const item = await addItem(actor, planId, menu.id, {
+      name: 'Trà',
+      basePrice: 29000,
+      options: [{ optionType: 'TOPPING', name: 'Trân châu', additionalPrice: 5000 }],
+    });
+    const optionId = item.options[0].id;
+    await db.menuItemOption.create({
+      data: {
+        menuItemId: item.id,
+        optionType: 'TOPPING',
+        name: 'Trân Châu',
+        additionalPrice: 5000n,
+        isAvailable: false,
+      },
+    });
+    const changed = await updateItem(actor, planId, menu.id, item.id, {
+      options: [{ optionType: 'TOPPING', name: 'Trân Châu', additionalPrice: 6000 }],
+    });
+    expect(changed.options.filter((option) => option.isAvailable)).toMatchObject([
+      { id: optionId, name: 'Trân Châu', additionalPrice: '6000' },
+    ]);
+    expect(changed.options).toHaveLength(2);
+    expect((await updateItem(actor, planId, menu.id, item.id, { basePrice: 30000 })).basePrice).toBe('30000');
+    await expect(
+      updateItem(actor, planId, menu.id, item.id, {
+        options: [
+          { optionType: 'TOPPING', name: 'Trân Châu', additionalPrice: 5000 },
+          { optionType: 'TOPPING', name: 'trân châu', additionalPrice: 5000 },
+        ],
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('updates plan activity for add, edit and soft-delete and sorts multiple plans', async () => {
+    const other = await db.plan.create({
+      data: { groupId, title: 'Other plan', createdByMemberId: memberId, buyerMemberId: memberId },
+    });
+    const menu = (await createTextMenu(actor, other.id, { rawText: 'A - 1000' })).menu!;
+    const token = issueToken(actor).accessToken;
+    const request = () =>
+      new Request('http://localhost/plans', { headers: { authorization: 'Bearer ' + token } });
+    const old = new Date('2020-01-01T00:00:00Z');
+    const reset = async () => {
+      await db.plan.update({ where: { id: other.id }, data: { updatedAt: old } });
+      await db.menu.update({ where: { id: menu.id }, data: { updatedAt: old } });
+    };
+    const verify = async () => {
+      const result = await getPlan(request(), { params: Promise.resolve({ planId: other.id }) });
+      const detail = await result.json();
+      expect(new Date(detail.lastActivityAt).getTime()).toBeGreaterThan(old.getTime());
+      expect(detail.lastActivityAt).toBe(
+        (await db.menu.findUniqueOrThrow({ where: { id: menu.id } })).updatedAt.toISOString(),
+      );
+      const response = await listPlans(request(), { params: Promise.resolve({ groupId }) });
+      expect((await response.json()).plans[0].id).toBe(other.id);
+    };
+    await reset();
+    const item = await addItem(actor, other.id, menu.id, { name: 'B', basePrice: 1000 });
+    await verify();
+    await reset();
+    await updateItem(actor, other.id, menu.id, item.id, { basePrice: 2000 });
+    await verify();
+    await reset();
+    await deleteItem(actor, other.id, menu.id, item.id);
+    await verify();
+  });
+
+  it('uses all non-superseded bills across independent revision chains', async () => {
+    const menu = (await createTextMenu(actor, planId, { rawText: 'A - 1000' })).menu!;
+    const order = await db.order.create({ data: { planId, menuId: menu.id, version: 3 } });
+    const common = { planId, orderId: order.id, paidByMemberId: memberId, sourceType: 'MANUAL' };
+    const previous = await db.bill.create({ data: { ...common, status: 'SUPERSEDED' } });
+    await db.bill.create({
+      data: {
+        ...common,
+        previousBillId: previous.id,
+        version: 2,
+        status: 'CONFIRMED',
+        confirmedByMemberId: memberId,
+        confirmedAt: new Date(),
+      },
+    });
+    const draft = await db.bill.create({ data: common });
+    const token = issueToken(actor).accessToken;
+    const request = () =>
+      new Request('http://localhost/plans', { headers: { authorization: 'Bearer ' + token } });
+    const context = { params: Promise.resolve({ planId }) };
+    expect(await (await getPlan(request(), context)).json()).toMatchObject({ stage: 'BILL_ADDED' });
+    const listed = await listPlans(request(), { params: Promise.resolve({ groupId }) });
+    expect((await listed.json()).plans).toContainEqual(
+      expect.objectContaining({ id: planId, stage: 'BILL_ADDED' }),
+    );
+    await db.bill.update({
+      where: { id: draft.id },
+      data: { status: 'CONFIRMED', confirmedByMemberId: memberId, confirmedAt: new Date() },
+    });
+    expect(await (await getPlan(request(), context)).json()).toMatchObject({ stage: 'BILL_CONFIRMED' });
+  });
+
   it('accepts multipart image upload with JWT, verifies bytes and allows extraction', async () => {
     const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
     const context = { params: Promise.resolve({ planId }) };

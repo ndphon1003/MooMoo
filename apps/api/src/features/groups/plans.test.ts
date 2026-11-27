@@ -17,13 +17,19 @@ describe('plan inputs and stages', () => {
     }
   });
 
+  it('does not mark the plan confirmed while any current bill is a draft', () => {
+    expect(planStage({ hasMenu: true, billStatuses: ['CONFIRMED', 'DRAFT'] })).toBe('BILL_ADDED');
+    expect(planStage({ hasMenu: true, billStatuses: ['DRAFT', 'CONFIRMED'] })).toBe('BILL_ADDED');
+    expect(planStage({ hasMenu: true, billStatuses: ['CONFIRMED', 'CONFIRMED'] })).toBe('BILL_CONFIRMED');
+  });
+
   it('derives the five stages without storing a duplicate status', () => {
     expect(planStage({ hasMenu: false })).toBe('NO_MENU');
     expect(planStage({ hasMenu: true })).toBe('ORDERING');
     expect(planStage({ hasMenu: true, orderStatus: 'DRAFT' })).toBe('ORDERING');
     expect(planStage({ hasMenu: true, orderStatus: 'CONFIRMED' })).toBe('ORDER_CONFIRMED');
-    expect(planStage({ hasMenu: true, orderStatus: 'CONFIRMED', billStatus: 'DRAFT' })).toBe('BILL_ADDED');
-    expect(planStage({ hasMenu: true, orderStatus: 'CONFIRMED', billStatus: 'CONFIRMED' })).toBe(
+    expect(planStage({ hasMenu: true, orderStatus: 'CONFIRMED', billStatuses: ['DRAFT'] })).toBe('BILL_ADDED');
+    expect(planStage({ hasMenu: true, orderStatus: 'CONFIRMED', billStatuses: ['CONFIRMED'] })).toBe(
       'BILL_CONFIRMED',
     );
   });
