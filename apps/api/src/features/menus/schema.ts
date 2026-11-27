@@ -8,8 +8,13 @@ export const mimeTypes = ['image/jpeg', 'image/png', 'image/webp'] as const;
 export type ImageMime = (typeof mimeTypes)[number];
 
 const money = z.number().int().min(0).max(1_000_000_000);
-const name = z.string().trim().min(1).max(200);
-const description = z.string().trim().max(1000).nullable();
+// NFC unifies equivalent Vietnamese diacritics; never strip accents or change brand spelling.
+const normalizedText = z
+  .string()
+  .normalize('NFC')
+  .overwrite((value) => value.replace(/\s+/gu, ' ').trim());
+const name = normalizedText.min(1).max(200);
+const description = normalizedText.max(1000).nullable();
 const option = z.strictObject({
   optionType: z.enum(['SIZE', 'TOPPING', 'CUSTOMIZATION']),
   name,

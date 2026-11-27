@@ -17,6 +17,24 @@ describe('menu text and validation', () => {
     expect(result.errors.map((e) => e.line)).toEqual([3, 4]);
   });
 
+  it('normalizes Vietnamese Unicode and whitespace without removing accents or changing names', () => {
+    const result = parseText('  Cà phê   sữa - 25k'.normalize('NFD'));
+    expect(result.items[0]).toMatchObject({ name: 'Cà phê sữa', basePrice: 25000 });
+    expect(
+      itemSchema.parse({
+        name: '  Blende Coffee BalLey  ',
+        description: '  Cà phê   rượu sữa  '.normalize('NFD'),
+        basePrice: 30000,
+        options: [{ optionType: 'TOPPING', name: '  Trân   châu  '.normalize('NFD'), additionalPrice: 5000 }],
+      }),
+    ).toMatchObject({
+      name: 'Blende Coffee BalLey',
+      description: 'Cà phê rượu sữa',
+      options: [{ name: 'Trân châu' }],
+    });
+    expect(patchSchema.parse({ name: 'Trà   đào'.normalize('NFD') })).toEqual({ name: 'Trà đào' });
+  });
+
   it('does not inject defaults into partial updates', () => {
     expect(patchSchema.parse({ basePrice: 10 })).toEqual({ basePrice: 10 });
     expect(patchSchema.safeParse({ price: 10 }).success).toBe(false);

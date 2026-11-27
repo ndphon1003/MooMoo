@@ -1,7 +1,29 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readMenu } from './ai';
 
-afterEach(() => vi.unstubAllEnvs());
+const { send, destroy } = vi.hoisted(() => ({ send: vi.fn(), destroy: vi.fn() }));
+vi.mock('@aws-sdk/client-bedrock-runtime', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-bedrock-runtime')>();
+  return {
+    ...actual,
+    BedrockRuntimeClient: class {
+      send = send;
+      destroy = destroy;
+    },
+  };
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.resetAllMocks();
+});
+
+function toolResponse(input: unknown) {
+  return {
+    stopReason: 'tool_use',
+    output: { message: { content: [{ toolUse: { name: 'read_menu', input } }] } },
+  };
+}
 
 describe('menu AI adapter', () => {
   it('provides deterministic mock output with size and topping', async () => {
@@ -15,6 +37,72 @@ describe('menu AI adapter', () => {
         { optionType: 'TOPPING', additionalPrice: 5000 },
       ],
     });
+  });
+
+  it('uses Nova 2 Lite, forced tool output and Vietnamese normalization', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    vi.stubEnv('BEDROCK_MODEL_ID', undefined);
+    const bytes = Buffer.from([0xff, 0xd8, 0xff]);
+    send.mockResolvedValue(
+      toolResponse({
+        merchantName: '  Đất   Sài Gòn  '.normalize('NFD'),
+        items: [
+          {
+            name: '  Cà phê   đá pha máy  '.normalize('NFD'),
+            description: 'Tên gốc: Sg Café',
+            basePrice: 15000,
+            options: [],
+          },
+        ],
+      }),
+    );
+    const result = await readMenu([{ mime: 'image/jpeg', bytes }]);
+    expect(result).toMatchObject({
+      provider: 'bedrock',
+      merchantName: 'Đất Sài Gòn',
+      items: [{ name: 'Cà phê đá pha máy', description: 'Tên gốc: Sg Café', basePrice: 15000, options: [] }],
+    });
+    const command = send.mock.calls[0][0];
+    expect(command.input).toMatchObject({
+      modelId: 'global.amazon.nova-2-lite-v1:0',
+      inferenceConfig: { maxTokens: 5000, temperature: 0.1 },
+      messages: [
+        {
+          role: 'user',
+          content: [{ image: { format: 'jpeg', source: { bytes } } }, { text: expect.any(String) }],
+        },
+      ],
+      toolConfig: { toolChoice: { tool: { name: 'read_menu' } } },
+    });
+    expect(command.input.system[0].text).toContain('tiếng Việt');
+    expect(destroy).toHaveBeenCalledOnce();
+  });
+
+  it('honors model override and rejects invalid or truncated extraction', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    vi.stubEnv('BEDROCK_MODEL_ID', 'custom-model');
+    send.mockResolvedValueOnce(toolResponse({ merchantName: null, items: [] }));
+    await expect(readMenu([])).rejects.toMatchObject({ code: 'menu_unreadable' });
+    expect(send.mock.calls[0][0].input.modelId).toBe('custom-model');
+    send.mockResolvedValueOnce({ ...toolResponse({}), stopReason: 'max_tokens' });
+    await expect(readMenu([])).rejects.toMatchObject({ code: 'menu_unreadable' });
+    send.mockResolvedValueOnce(
+      toolResponse({
+        merchantName: null,
+        items: [{ name: 'Cà phê', description: null, basePrice: '15000', options: [] }],
+      }),
+    );
+    await expect(readMenu([])).rejects.toMatchObject({ code: 'menu_unreadable' });
+  });
+
+  it('never exposes upstream AWS error details', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    send.mockRejectedValueOnce(new Error('synthetic-sensitive-aws-detail'));
+    await expect(readMenu([])).rejects.toMatchObject({
+      code: 'ai_unavailable',
+      message: 'Menu AI is unavailable; try again or enter text',
+    });
+    expect(destroy).toHaveBeenCalledOnce();
   });
 
   it('never silently falls back to mock for an unknown provider', async () => {

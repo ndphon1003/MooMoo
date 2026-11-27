@@ -69,14 +69,20 @@ regeneration. Order module integration is still required. DELETE never hard-dele
 Local: `STORAGE_DRIVER=local` (files under apps/api/.uploads when running Next.js), `AI_PROVIDER=mock`.
 The mock returns synthetic items, **not** OCR results. AWS: `STORAGE_DRIVER=s3`, private `S3_BUCKET`,
 `AI_PROVIDER=bedrock`, `APP_REGION=ap-southeast-1`, and optionally
-`BEDROCK_MODEL_ID=global.anthropic.claude-sonnet-4-6`. AWS SDK uses the server's default
+`BEDROCK_MODEL_ID=global.amazon.nova-2-lite-v1:0`. AWS SDK uses the server's default
 credential chain (Amplify compute role in production). Never configure AWS credentials on mobile.
 
-Sonnet is invoked using Converse with tool input schema and Zod validation. Failed/incomplete or
-unreadable output returns an error; no mock fallback in AWS mode. Calls have a 25-second deadline
+Nova 2 Lite is invoked using Converse with forced tool calling and Zod validation (not native
+Bedrock structured output). Failed/incomplete or unreadable output returns an error; no mock
+fallback in AWS mode. The AI prefers Vietnamese labels printed on the menu, otherwise translates
+only unambiguous generic names. It preserves the original printed label in description when translated,
+keeps brands and ambiguous names unchanged, and never invents ingredients or prices. Names,
+descriptions and options are normalized to Unicode NFC and single spaces across AI and manual
+entry/edit; accents and original capitalization are preserved. Calls have a 25-second deadline
 and no automatic retry, limiting cost. The plan cap is not a public edge rate limit.
 The three real fixture menus and expected outputs in #11 are still needed to assess the ≥90%
-extraction acceptance criterion. Real S3 PUT and image inference must be tested in the Sandbox.
+extraction acceptance criterion. Real S3 PUT and the new forced-tool extraction path must be tested in the Sandbox. Text inference
+and one image in Playground have worked with Nova 2 Lite, but this is not a backend acceptance test.
 Abandoned upload intents count toward the plan limit; cleanup is a follow-up. No live AWS/DB
 changes are made by the code review itself.
 
