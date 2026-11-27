@@ -7,17 +7,17 @@ PUT local image bytes. No database migrations are added.
 All nine HTTP methods validate JWT signatures and expiry before accessing the service. Responses
 are private/no-store, including failures. Never paste credentials into shared menu text or images.
 
-| Method | Path                           | Request / response                                                                                                                               |
-| ------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| GET    | /menus                         | `{ menus, images }`, newest menus first; includes unavailable items and failed extraction attempts                                               |
-| POST   | /menu-images                   | JSON upload intent (presigned PUT) or multipart file field `image` (direct upload); see below                                                     |
-| PUT    | /menu-images/{imageId}         | Local only: raw image bytes (not multipart). JWT required; use returned URL and headers                                                          |
-| GET    | /menu-images/{imageId}         | Protected image bytes; 404 until uploaded                                                                                                        |
-| POST   | /menus/extract                 | `{ imageIds: string[], merchantName? }`; 201 `{ menu, imageIds, provider }`                                                                      |
-| POST   | /menus/text                    | `{ rawText, merchantName? }`; `{ menu, errors: [{ line, text, reason }] }` (201 if saved, 200 with null menu if no valid lines)                  |
-| POST   | /menus/{menuId}/items          | New item; 201 item                                                                                                                               |
-| PATCH  | /menus/{menuId}/items/{itemId} | Partial item update; updated item                                                                                                                |
-| DELETE | /menus/{menuId}/items/{itemId} | Soft remove; updated item with `isAvailable:false`                                                                                               |
+| Method | Path                           | Request / response                                                                                                              |
+| ------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | /menus                         | `{ menus, images }`, newest menus first; includes unavailable items and failed extraction attempts                              |
+| POST   | /menu-images                   | JSON upload intent (presigned PUT) or multipart file field `image` (direct upload); see below                                   |
+| PUT    | /menu-images/{imageId}         | Local only: raw image bytes (not multipart). JWT required; use returned URL and headers                                         |
+| GET    | /menu-images/{imageId}         | Protected image bytes; 404 until uploaded                                                                                       |
+| POST   | /menus/extract                 | `{ imageIds: string[], merchantName? }`; 201 `{ menu, imageIds, provider }`                                                     |
+| POST   | /menus/text                    | `{ rawText, merchantName? }`; `{ menu, errors: [{ line, text, reason }] }` (201 if saved, 200 with null menu if no valid lines) |
+| POST   | /menus/{menuId}/items          | New item; 201 item                                                                                                              |
+| PATCH  | /menus/{menuId}/items/{itemId} | Partial item update; updated item                                                                                               |
+| DELETE | /menus/{menuId}/items/{itemId} | Soft remove; updated item with `isAvailable:false`                                                                              |
 
 ## Quick upload (multipart/form-data)
 
