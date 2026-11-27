@@ -1,0 +1,82 @@
+# Menu Management (MN-01–04)
+
+Backend only. All API paths below are relative to `/api/plans/{planId}`. Send
+`Authorization: Bearer <accessToken>` to MooMoo endpoints. Only active group members can read;
+writes also require an ACTIVE plan. Any active member may add/edit menus; only the uploader can
+PUT local image bytes. No database migrations are added.
+
+| Method | Path | Request / response |
+| --- | --- | --- |
+| GET | /menus | `{ menus, images }`, newest menus first; includes unavailable items and failed extraction attempts |
+| POST | /menu-images | `{ contentType, size, sha256 }` (byte length, lowercase hex SHA-256); 201 `{ imageId, contentUrl, upload: { method, url, headers, expiresIn } }` |
+| PUT | /menu-images/{imageId} | Local only: raw image bytes (not multipart). JWT required; use returned URL and headers |
+| GET | /menu-images/{imageId} | Protected image bytes; 404 until uploaded |
+| POST | /menus/extract | `{ imageIds: string[], merchantName? }`; 201 `{ menu, imageIds, provider }` |
+| POST | /menus/text | `{ rawText, merchantName? }`; `{ menu, errors: [{ line, text, reason }] }` (201 if saved, 200 with null menu if no valid lines) |
+| POST | /menus/{menuId}/items | New item; 201 item |
+| PATCH | /menus/{menuId}/items/{itemId} | Partial item update; updated item |
+| DELETE | /menus/{menuId}/items/{itemId} | Soft remove; updated item with `isAvailable:false` |
+
+## Upload and extract
+
+1. Encode a JPEG, PNG or WebP image up to 3.5 MB. Compute SHA-256 of the **exact** bytes.
+2. POST upload intent; a plan-scoped image ID and key are reserved. At most 20 intents per plan.
+3. PUT the same bytes with the returned headers. Relative URLs are local MooMoo API paths
+   (include JWT); absolute S3 URLs are presigned for five minutes (**do not send JWT to S3**).
+   Content-Length must match the bytes; HTTP clients normally calculate it. Do not log signed URLs.
+4. GET content URL (optional verification) or POST extract with 1–5 existing IDs from the same plan.
+   Storage verifies byte length, checksum and file signature. A missing upload returns 404.
+5. Extraction creates a PROCESSING menu, then READY or FAILED. Retry with the same image IDs;
+   a new menu is created for each attempt. At most one running extraction and 20 attempts per plan.
+   Stale PROCESSING attempts are marked FAILED after five minutes on the next attempt.
+6. Use GET /menus to retrieve saved items and edit before generating an order. Existing schema
+   links images to the plan, not individual menus; extraction returns source IDs but does not
+   persist a per-menu image mapping. Mobile should select the desired ready menu explicitly.
+
+The database stores integer VND as BIGINT; JSON responses encode money as decimal strings.
+Input example (numbers are integer VND):
+
+```json
+{
+  "name": "Trà sữa",
+  "description": null,
+  "basePrice": 35000,
+  "options": [
+    {"optionType":"SIZE","name":"L","additionalPrice":10000},
+    {"optionType":"TOPPING","name":"Trân châu","additionalPrice":5000}
+  ]
+}
+```
+
+Manual input accepts one `Tên món - giá` per line, e.g. `Trà sữa - 35k`,
+`Cà phê - 35.000đ`, or `Nước - 35000`. Empty lines are ignored, invalid lines are
+returned without inventing data; valid rows are saved. Maximum 100 valid items and 20,000 characters.
+
+PATCH accepts name, description, basePrice, isAvailable, options. Options are a full replacement
+of the active set if included, otherwise unchanged. Existing option IDs are retained for matching
+type/name, and removed options are disabled. A base price change reprices existing DRAFT lines by
+the difference, preserving selected-option surcharges; confirmed/superseded orders are unchanged.
+Replacing options while a draft has selected options returns 409 until those selections can be
+rebuilt; disabling a referenced item or replacing options marks the draft order PENDING for
+regeneration. Order module integration is still required. DELETE never hard-deletes financial references.
+
+## Configuration
+
+Local: `STORAGE_DRIVER=local` (files under apps/api/.uploads when running Next.js), `AI_PROVIDER=mock`.
+The mock returns synthetic items, **not** OCR results. AWS: `STORAGE_DRIVER=s3`, private `S3_BUCKET`,
+`AI_PROVIDER=bedrock`, `APP_REGION=ap-southeast-1`, and optionally
+`BEDROCK_MODEL_ID=global.anthropic.claude-sonnet-4-6`. AWS SDK uses the server's default
+credential chain (Amplify compute role in production). Never configure AWS credentials on mobile.
+
+Sonnet is invoked using Converse with tool input schema and Zod validation. Failed/incomplete or
+unreadable output returns an error; no mock fallback in AWS mode. Calls have a 25-second deadline
+and no automatic retry, limiting cost. The plan cap is not a public edge rate limit.
+The three real fixture menus and expected outputs in #11 are still needed to assess the ≥90%
+extraction acceptance criterion. Real S3 PUT and image inference must be tested in the Sandbox.
+Abandoned upload intents count toward the plan limit; cleanup is a follow-up. No live AWS/DB
+changes are made by the code review itself.
+
+Run `pnpm check` and the normal CI workflow. DB integration tests run in CI on its disposable
+database; for local tests opt in with `RUN_MENU_DB_TESTS=true` on a disposable migrated local
+database named moomoo or moomoo_menu_test. They create synthetic rows and leave them in that
+disposable database (wallet triggers intentionally prevent hard-deleting users).

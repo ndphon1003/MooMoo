@@ -96,15 +96,20 @@ class S3StorageService implements StorageService {
       ContentLength: size,
       ChecksumSHA256: checksum,
     });
-    const url = await getSignedUrl(this.client, command, {
+    let url: string;
+    try {
+      url = await getSignedUrl(this.client, command, {
       expiresIn: 300,
       signableHeaders: new Set(['content-type', 'content-length']),
       unhoistableHeaders: new Set(['x-amz-checksum-sha256']),
-    });
+      });
+    } catch {
+      throw new HttpError(503, 'storage_unavailable', 'Image storage is unavailable');
+    }
     return {
       method: 'PUT',
       url,
-      headers: { 'Content-Type': mime, 'x-amz-checksum-sha256': checksum },
+      headers: { 'Content-Type': mime, 'Content-Length': String(size), 'x-amz-checksum-sha256': checksum },
       expiresIn: 300,
     };
   }
@@ -116,7 +121,7 @@ class S3StorageService implements StorageService {
     try {
       const object = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
       if (!object.Body || object.ContentLength !== size) {
-        object.Body?.destroy?.();
+        if (object.Body && 'destroy' in object.Body && typeof object.Body.destroy === 'function') object.Body.destroy();
         throw badRequest('Invalid image size');
       }
       return verifyImage(key, Buffer.from(await object.Body.transformToByteArray()));

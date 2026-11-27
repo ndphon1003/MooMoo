@@ -36,7 +36,13 @@ export const extractSchema = z.strictObject({
   merchantName,
   imageIds: z.array(z.string().uuid()).min(1).max(MAX_IMAGES),
 });
-export const patchSchema = itemSchema.partial();
+export const patchSchema = z.strictObject({
+  name: name.optional(),
+  description: description.optional(),
+  basePrice: money.optional(),
+  isAvailable: z.boolean().optional(),
+  options: z.array(option).max(30).optional(),
+});
 
 export const aiOutputSchema = z.strictObject({
   merchantName: name.nullable(),
@@ -49,7 +55,7 @@ export const aiOutputSchema = z.strictObject({
       name,
       additionalPrice: z.number().int().min(-1_000_000_000).max(1_000_000_000),
     })).max(30),
-  })).min(1).max(MAX_ITEMS),
+  })).max(MAX_ITEMS),
 });
 
 export function parseInput<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -59,7 +65,7 @@ export function parseInput<T>(schema: z.ZodType<T>, value: unknown): T {
 }
 
 export function validateItem(item: MenuItemInput): MenuItemInput {
-  if (item.options.some((o) => item.basePrice + o.additionalPrice < 0)) {
+  if (item.options.some((o) => o.isAvailable && item.basePrice + o.additionalPrice < 0)) {
     throw badRequest('An option makes the item price negative');
   }
   const names = item.options.map((o) => o.optionType + ':' + o.name.toLocaleLowerCase('vi'));

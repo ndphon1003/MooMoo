@@ -10,7 +10,7 @@ import {
   type MenuItemInput,
 } from './schema';
 
-type Tx = Prisma.TransactionClient;
+type Tx = Omit<typeof db, '$connect' | '$disconnect' | '$on' | '$transaction' | '$extends'>;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const includeItems = { items: { include: { options: true }, orderBy: { createdAt: 'asc' } } } as const;
 
@@ -245,11 +245,22 @@ export async function updateItem(
     const delta = BigInt(merged.basePrice) - item.basePrice;
     if (draftLines.some((l) => l.unitPrice + delta < 0n)) throw conflict('Draft price would be negative');
     const data = itemData(merged);
+    if (patch.options) {
+      // Retain option IDs referenced by historical order snapshots. Omitted options become unavailable.
+      await tx.menuItemOption.updateMany({ where: { menuItemId: itemId }, data: { isAvailable: false } });
+      for (const option of data.options.create) {
+        const previous = item.options.find((o) => o.optionType === option.optionType && o.name === option.name);
+        if (previous) {
+          await tx.menuItemOption.update({ where: { id: previous.id }, data: option });
+        } else {
+          await tx.menuItemOption.create({ data: { menuItemId: itemId, ...option } });
+        }
+      }
+    }
     const updated = await tx.menuItem.update({
       where: { id: itemId },
       data: {
         name: data.name, description: data.description, basePrice: data.basePrice, isAvailable: data.isAvailable,
-        ...(patch.options ? { options: { deleteMany: {}, create: data.options.create } } : {}),
       },
       include: { options: true },
     });
