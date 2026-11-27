@@ -16,6 +16,7 @@ vi.mock('@aws-sdk/client-bedrock-runtime', async (importOriginal) => {
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.resetAllMocks();
+  vi.restoreAllMocks();
 });
 
 function toolResponse(input: unknown) {
@@ -43,6 +44,7 @@ describe('menu AI adapter', () => {
     vi.stubEnv('AI_PROVIDER', 'bedrock');
     vi.stubEnv('BEDROCK_MODEL_ID', undefined);
     const bytes = Buffer.from([0xff, 0xd8, 0xff]);
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
     send.mockResolvedValue(
       toolResponse({
         merchantName: '  Đất   Sài Gòn  '.normalize('NFD'),
@@ -65,7 +67,7 @@ describe('menu AI adapter', () => {
     const command = send.mock.calls[0][0];
     expect(command.input).toMatchObject({
       modelId: 'global.amazon.nova-2-lite-v1:0',
-      inferenceConfig: { maxTokens: 5000, temperature: 0.1 },
+      inferenceConfig: { maxTokens: 10_000, temperature: 0.1 },
       messages: [
         {
           role: 'user',
@@ -75,6 +77,7 @@ describe('menu AI adapter', () => {
       toolConfig: { toolChoice: { tool: { name: 'read_menu' } } },
     });
     expect(command.input.system[0].text).toContain('tiếng Việt');
+    expect(timeout).toHaveBeenCalledWith(60_000);
     expect(destroy).toHaveBeenCalledOnce();
   });
 
@@ -93,6 +96,27 @@ describe('menu AI adapter', () => {
       }),
     );
     await expect(readMenu([])).rejects.toMatchObject({ code: 'menu_unreadable' });
+  });
+
+  it('logs bounded diagnostics without exposing raw model output or AWS errors', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    send.mockResolvedValueOnce({
+      ...toolResponse({ secret: 'sensitive-output' }),
+      stopReason: 'max_tokens',
+      usage: { inputTokens: 2000, outputTokens: 10_000 },
+    });
+    await expect(readMenu([])).rejects.toMatchObject({ code: 'menu_unreadable' });
+    expect(warn).toHaveBeenCalledWith('[moomoo]', {
+      event: 'menu.ai', reason: 'tool_output_invalid', stopReason: 'max_tokens',
+      inputTokens: 2000, outputTokens: 10_000, toolUseCount: 1,
+    });
+    send.mockResolvedValueOnce(toolResponse({ merchantName: null, items: [{ name: 'sensitive-output' }] }));
+    await expect(readMenu([])).rejects.toMatchObject({ code: 'menu_unreadable' });
+    expect(warn).toHaveBeenCalledWith('[moomoo]', expect.objectContaining({ reason: 'schema_invalid' }));
+    send.mockRejectedValueOnce(new Error('sensitive-aws-error'));
+    await expect(readMenu([])).rejects.toMatchObject({ code: 'ai_unavailable' });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('sensitive-');
   });
 
   it('never exposes upstream AWS error details', async () => {

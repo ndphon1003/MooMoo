@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 type Context = { params: Promise<{ planId: string }> };
-export const maxDuration = 60;
+export const maxDuration = 90;
 export const POST = route(async (req: Request, { params }: Context) =>
   Response.json(await extractMenu(requireUserId(req), (await params).planId, await readBody(req)), {
     status: 201,

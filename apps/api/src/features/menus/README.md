@@ -95,8 +95,12 @@ fallback in AWS mode. The AI prefers Vietnamese labels printed on the menu, othe
 only unambiguous generic names. It preserves the original printed label in description when translated,
 keeps brands and ambiguous names unchanged, and never invents ingredients or prices. Names,
 descriptions and options are normalized to Unicode NFC and single spaces across AI and manual
-entry/edit; accents and original capitalization are preserved. Calls have a 25-second deadline
-and no automatic retry, limiting cost. The plan cap is not a public edge rate limit.
+entry/edit; accents and original capitalization are preserved. Calls allow up to 10,000 output
+tokens and have a 60-second inference deadline with no automatic retry. The route declares a
+90-second duration to allow for storage and database work; actual hosting limits may be shorter.
+Longer responses may increase latency and cost. Failure diagnostics log stop reason, token usage,
+tool count or bounded schema issue codes/paths, never raw output, images, credentials or AWS errors.
+The plan cap is not a public edge rate limit.
 The three real fixture menus and expected outputs in #11 are still needed to assess the ≥90%
 extraction acceptance criterion. Real S3 PUT and the new forced-tool extraction path must be tested in the Sandbox. Text inference
 and one image in Playground have worked with Nova 2 Lite, but this is not a backend acceptance test.

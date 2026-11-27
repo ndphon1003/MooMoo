@@ -5,6 +5,30 @@ import type { StoredImage } from '@/lib/storage';
 import { aiOutputSchema, itemSchema, validateItem } from './schema';
 
 const defaultModelId = 'global.amazon.nova-2-lite-v1:0';
+const maxOutputTokens = 10_000;
+const inferenceTimeoutMs = 60_000;
+const knownStopReasons = new Set([
+  'end_turn', 'tool_use', 'max_tokens', 'stop_sequence', 'guardrail_intervened', 'content_filtered',
+  'malformed_model_output', 'malformed_tool_use', 'model_context_window_exceeded',
+]);
+const safeSchemaFields = new Set([
+  'merchantName', 'items', 'name', 'description', 'basePrice', 'options', 'optionType', 'additionalPrice',
+]);
+
+// Log only controlled metadata: never raw model output, image bytes, errors or credentials.
+function logInvalidOutput(error: z.ZodError) {
+  console.warn('[moomoo]', {
+    event: 'menu.ai',
+    reason: 'schema_invalid',
+    issueCount: error.issues.length,
+    validationErrors: error.issues.slice(0, 10).map((issue) => ({
+      code: issue.code,
+      path: issue.path.map((part) =>
+        typeof part === 'number' ? part : typeof part === 'string' && safeSchemaFields.has(part) ? part : '?',
+      ),
+    })),
+  });
+}
 
 const prompt = [
   'Đọc toàn bộ món ăn và đồ uống nhìn rõ trên ảnh menu. Chỉ trích xuất dữ liệu thực tế.',
@@ -62,7 +86,7 @@ class BedrockMenuReader implements MenuReader {
           modelId: process.env.BEDROCK_MODEL_ID ?? defaultModelId,
           system: [{ text: prompt }],
           messages: [{ role: 'user', content }],
-          inferenceConfig: { maxTokens: 5000, temperature: 0.1 },
+          inferenceConfig: { maxTokens: maxOutputTokens, temperature: 0.1 },
           toolConfig: {
             tools: [
               {
@@ -76,15 +100,29 @@ class BedrockMenuReader implements MenuReader {
             toolChoice: { tool: { name: 'read_menu' } },
           },
         }),
-        { abortSignal: AbortSignal.timeout(25_000) },
+        { abortSignal: AbortSignal.timeout(inferenceTimeoutMs) },
       );
       const calls = output.output?.message?.content?.filter((block) => block.toolUse?.name === 'read_menu');
       if (output.stopReason !== 'tool_use' || calls?.length !== 1) {
+        console.warn('[moomoo]', {
+          event: 'menu.ai',
+          reason: 'tool_output_invalid',
+          stopReason: knownStopReasons.has(output.stopReason ?? '') ? output.stopReason : 'unknown',
+          inputTokens: output.usage?.inputTokens,
+          outputTokens: output.usage?.outputTokens,
+          toolUseCount: calls?.length ?? 0,
+        });
         throw new HttpError(422, 'menu_unreadable', 'Could not read menu; try another image or enter text');
       }
       return calls[0].toolUse?.input;
     } catch (error) {
       if (error instanceof HttpError) throw error;
+      console.warn('[moomoo]', {
+        event: 'menu.ai',
+        reason: error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)
+          ? 'inference_timeout'
+          : 'inference_failed',
+      });
       throw new HttpError(503, 'ai_unavailable', 'Menu AI is unavailable; try again or enter text');
     } finally {
       client.destroy();
@@ -99,7 +137,12 @@ export async function readMenu(images: StoredImage[]) {
   }
   const reader = provider === 'mock' ? new MockMenuReader() : new BedrockMenuReader();
   const parsed = aiOutputSchema.safeParse(await reader.readMenu(images));
-  if (!parsed.success || !parsed.data.items.length) {
+  if (!parsed.success) {
+    logInvalidOutput(parsed.error);
+    throw new HttpError(422, 'menu_unreadable', 'Could not read menu; try another image or enter text');
+  }
+  if (!parsed.data.items.length) {
+    console.warn('[moomoo]', { event: 'menu.ai', reason: 'no_items', itemCount: 0 });
     throw new HttpError(422, 'menu_unreadable', 'Could not read menu; try another image or enter text');
   }
   try {
@@ -109,6 +152,7 @@ export async function readMenu(images: StoredImage[]) {
       provider,
     };
   } catch {
+    console.warn('[moomoo]', { event: 'menu.ai', reason: 'invalid_prices_or_options', itemCount: parsed.data.items.length });
     throw new HttpError(422, 'menu_unreadable', 'Menu contains invalid prices or options');
   }
 }
