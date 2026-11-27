@@ -106,6 +106,10 @@ tool count or bounded schema issue codes/paths, never raw output, images, creden
 AI output may normalize exact integer strings to numbers and missing nullable descriptions or
 merchant names to null before strict validation. Missing prices or options, ambiguous currency
 strings and invalid option prices are still rejected; public request validation is unchanged.
+Menu database transactions use a 5-second acquisition wait and 20-second execution timeout.
+Extraction performs inference outside the transaction and bulk-inserts items and options with
+preassigned item IDs; the READY transition and all writes commit atomically. A P2028 transaction
+failure returns 503 with a safe phase diagnostic. No automatic inference retry is performed.
 The plan cap is not a public edge rate limit.
 The three real fixture menus and expected outputs in #11 are still needed to assess the ≥90%
 extraction acceptance criterion. Real S3 PUT and the new forced-tool extraction path must be tested in the Sandbox. Text inference

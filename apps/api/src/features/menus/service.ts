@@ -34,12 +34,22 @@ async function access(userId: string, planId: string, client: Tx = db, write = f
   return { plan, member };
 }
 
-async function transaction<T>(fn: (tx: Tx) => Promise<T>) {
+type TransactionPhase = 'menu_mutation' | 'extract_reserve' | 'extract_persist';
+
+async function transaction<T>(phase: TransactionPhase, fn: (tx: Tx) => Promise<T>) {
   try {
-    return await db.$transaction(fn, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    return await db.$transaction(fn, {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      maxWait: 5_000,
+      timeout: 20_000,
+    });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
       throw conflict('Menu changed concurrently; retry');
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2028') {
+      console.warn('[moomoo]', { event: 'menu.db', phase, reason: 'transaction_failed', code: 'P2028' });
+      throw new HttpError(503, 'menu_database_busy', 'Menu database transaction failed; retry');
     }
     throw error;
   }
@@ -131,7 +141,7 @@ export async function startImageUpload(userId: string, planId: string, body: unk
 }
 
 async function reserveImage(userId: string, planId: string, id: string, imageKey: string) {
-  await transaction(async (tx) => {
+  await transaction('menu_mutation', async (tx) => {
     const { member } = await access(userId, planId, tx, true);
     const count = await tx.planMenuImage.count({ where: { planId } });
     if (count >= 20) throw conflict('Maximum 20 menu images per plan');
@@ -192,7 +202,7 @@ export async function createTextMenu(userId: string, planId: string, body: unkno
   await access(userId, planId, db, true);
   const parsed = parseText(input.rawText);
   if (!parsed.items.length) return { menu: null, errors: parsed.errors };
-  const menu = await transaction(async (tx) => {
+  const menu = await transaction('menu_mutation', async (tx) => {
     const { member } = await access(userId, planId, tx, true);
     return tx.menu.create({
       data: {
@@ -220,7 +230,7 @@ export async function extractMenu(userId: string, planId: string, body: unknown)
   const bytes = await Promise.all(
     input.imageIds.map((id) => driver.read(images.find((i) => i.id === id)!.imageKey)),
   );
-  const pending = await transaction(async (tx) => {
+  const pending = await transaction('extract_reserve', async (tx) => {
     const { member } = await access(userId, planId, tx, true);
     const cutoff = new Date(Date.now() - 5 * 60_000);
     await tx.menu.updateMany({
@@ -245,25 +255,38 @@ export async function extractMenu(userId: string, planId: string, body: unknown)
   });
   try {
     const result = await readMenu(bytes);
-    const menu = await transaction(async (tx) => {
+    // Generate parent IDs before the transaction so items and options can be inserted in bulk.
+    const rows = result.items.map((item) => {
+      const { options, ...data } = itemData(item);
+      const id = randomUUID();
+      return {
+        item: { ...data, id, menuId: pending.id },
+        options: options.create.map((option) => ({ ...option, menuItemId: id })),
+      };
+    });
+    const options = rows.flatMap((row) => row.options);
+    const menu = await transaction('extract_persist', async (tx) => {
       await access(userId, planId, tx, true);
       const updated = await tx.menu.updateMany({
         where: { id: pending.id, processingStatus: 'PROCESSING' },
         data: { processingStatus: 'READY', merchantName: input.merchantName ?? result.merchantName },
       });
       if (!updated.count) throw conflict('Extraction is no longer active');
-      return tx.menu.update({
-        where: { id: pending.id },
-        data: { items: { create: result.items.map(itemData) } },
-        include: includeItems,
-      });
+      await tx.menuItem.createMany({ data: rows.map((row) => row.item) });
+      if (options.length) await tx.menuItemOption.createMany({ data: options });
+      return tx.menu.findUniqueOrThrow({ where: { id: pending.id }, include: includeItems });
     });
     return { menu: publicMenu(menu), imageIds: input.imageIds, provider: result.provider };
   } catch (error) {
-    await db.menu.updateMany({
-      where: { id: pending.id, processingStatus: 'PROCESSING' },
-      data: { processingStatus: 'FAILED', errorMessage: 'Extraction failed; retry or enter text' },
-    });
+    try {
+      await db.menu.updateMany({
+        where: { id: pending.id, processingStatus: 'PROCESSING' },
+        data: { processingStatus: 'FAILED', errorMessage: 'Extraction failed; retry or enter text' },
+      });
+    } catch {
+      // Preserve the original error. The stale-processing check can recover this row later.
+      console.warn('[moomoo]', { event: 'menu.db', phase: 'extract_cleanup', reason: 'cleanup_failed' });
+    }
     throw error;
   }
 }
@@ -279,7 +302,7 @@ async function readyMenu(tx: Tx, userId: string, planId: string, menuId: string)
 
 export async function addItem(userId: string, planId: string, menuId: string, body: unknown) {
   const input = parseInput(itemSchema, body);
-  return transaction(async (tx) => {
+  return transaction('menu_mutation', async (tx) => {
     await readyMenu(tx, userId, planId, menuId);
     if ((await tx.menuItem.count({ where: { menuId, isAvailable: true } })) >= 100) {
       throw conflict('Maximum 100 available menu items');
@@ -303,7 +326,7 @@ export async function updateItem(
   validId(itemId);
   const patch = parseInput(patchSchema, body);
   if (!Object.keys(patch).length) throw badRequest('No item fields supplied');
-  return transaction(async (tx) => {
+  return transaction('menu_mutation', async (tx) => {
     await readyMenu(tx, userId, planId, menuId);
     const item = await tx.menuItem.findFirst({ where: { id: itemId, menuId }, include: { options: true } });
     if (!item) throw notFound('Menu item not found');

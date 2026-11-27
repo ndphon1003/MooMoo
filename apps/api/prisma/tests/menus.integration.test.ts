@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db } from '@/lib/db';
+import * as menuAI from '@/features/menus/ai';
 import {
   addItem,
   createTextMenu,
@@ -284,6 +285,54 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
     );
     expect(listed.status).toBe(200);
     expect((await listed.json()).menus).toContainEqual(extracted.menu);
+  });
+
+  it('persists a large extracted menu and its size options in one atomic transaction', async () => {
+    const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    const intent = await startImageUpload(actor, planId, {
+      contentType: 'image/jpeg',
+      size: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    });
+    await uploadLocalImage(
+      actor,
+      planId,
+      intent.imageId,
+      new Request('http://localhost/upload', { method: 'PUT', body: new Uint8Array(bytes) }),
+    );
+    const items = Array.from({ length: 31 }, (_, index) => ({
+      name: 'Món ' + index,
+      description: null,
+      basePrice: 29000,
+      isAvailable: true,
+      options:
+        index < 18
+          ? [0, 10000, 16000].map((additionalPrice, i) => ({
+              optionType: 'SIZE' as const,
+              name: ['Nhỏ', 'Vừa', 'Lớn'][i],
+              additionalPrice,
+              isAvailable: true,
+            }))
+          : [],
+    }));
+    const reader = vi.spyOn(menuAI, 'readMenu').mockResolvedValueOnce({
+      provider: 'mock',
+      merchantName: 'Large menu fixture',
+      items,
+    });
+    try {
+      const result = await extractMenu(actor, planId, { imageIds: [intent.imageId] });
+      expect(result.menu.processingStatus).toBe('READY');
+      expect(result.menu.itemCount).toBe(31);
+      expect(result.menu.items.flatMap((item) => item.options)).toHaveLength(54);
+      expect(await db.menuItem.count({ where: { menuId: result.menu.id } })).toBe(31);
+      expect(await db.menuItemOption.count({ where: { menuItem: { menuId: result.menu.id } } })).toBe(54);
+      for (const item of result.menu.items) {
+        expect(item.options.every((option) => option.menuItemId === item.id)).toBe(true);
+      }
+    } finally {
+      reader.mockRestore();
+    }
   });
 
   it('uploads an image locally, reads it and extracts deterministic mock data', async () => {
