@@ -176,6 +176,36 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
     expect((await db.order.findUniqueOrThrow({ where: { id: draft.id } })).processingStatus).toBe('PENDING');
   });
 
+  it('accepts multipart image upload with JWT, verifies bytes and allows extraction', async () => {
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+    const context = { params: Promise.resolve({ planId }) };
+    const request = (token?: string, mime = 'image/jpeg', data = bytes) => {
+      const body = new FormData();
+      body.append('image', new Blob([data], { type: mime }), 'menu.jpg');
+      return new Request('http://localhost/upload', {
+        method: 'POST',
+        headers: token ? { authorization: 'Bearer ' + token } : {},
+        body,
+      });
+    };
+    const token = issueToken(actor).accessToken;
+    const before = await db.planMenuImage.count({ where: { planId } });
+    expect((await postImage(request(), context)).status).toBe(401);
+    expect((await postImage(request(issueToken(outsider).accessToken), context)).status).toBe(403);
+    expect((await postImage(request(token, 'text/plain'), context)).status).toBe(400);
+    expect((await postImage(request(token, 'image/png'), context)).status).toBe(400);
+    expect(await db.planMenuImage.count({ where: { planId } })).toBe(before);
+
+    const response = await postImage(request(token), context);
+    expect(response.status).toBe(201);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    const result = await response.json();
+    expect(Object.keys(result).sort()).toEqual(['contentUrl', 'imageId']);
+    expect((await getMenuImage(actor, planId, result.imageId)).bytes).toEqual(Buffer.from(bytes));
+    const extracted = await extractMenu(actor, planId, { imageIds: [result.imageId] });
+    expect(extracted.menu.processingStatus).toBe('READY');
+  });
+
   it('uploads an image locally, reads it and extracts deterministic mock data', async () => {
     const image = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
     const sha256 = createHash('sha256').update(image).digest('hex');

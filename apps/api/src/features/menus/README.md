@@ -10,7 +10,7 @@ are private/no-store, including failures. Never paste credentials into shared me
 | Method | Path                           | Request / response                                                                                                                               |
 | ------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | GET    | /menus                         | `{ menus, images }`, newest menus first; includes unavailable items and failed extraction attempts                                               |
-| POST   | /menu-images                   | `{ contentType, size, sha256 }` (byte length, lowercase hex SHA-256); 201 `{ imageId, contentUrl, upload: { method, url, headers, expiresIn } }` |
+| POST   | /menu-images                   | JSON upload intent (presigned PUT) or multipart file field `image` (direct upload); see below                                                     |
 | PUT    | /menu-images/{imageId}         | Local only: raw image bytes (not multipart). JWT required; use returned URL and headers                                                          |
 | GET    | /menu-images/{imageId}         | Protected image bytes; 404 until uploaded                                                                                                        |
 | POST   | /menus/extract                 | `{ imageIds: string[], merchantName? }`; 201 `{ menu, imageIds, provider }`                                                                      |
@@ -19,7 +19,19 @@ are private/no-store, including failures. Never paste credentials into shared me
 | PATCH  | /menus/{menuId}/items/{itemId} | Partial item update; updated item                                                                                                                |
 | DELETE | /menus/{menuId}/items/{itemId} | Soft remove; updated item with `isAvailable:false`                                                                                               |
 
-## Upload and extract
+## Quick upload (multipart/form-data)
+
+Send `POST /api/plans/{planId}/menu-images` with Bearer JWT and one form-data file field named
+`image`. Postman: Body → form-data → `image` (File) → select the image. Do not manually set the
+Content-Type boundary. Backend calculates SHA-256, validates the file and stores it using the
+configured local or private S3 driver. Response: `201 { imageId, contentUrl }` (no signed URL or
+credentials). Upload one JPEG, PNG or WebP at a time, at most 3.5 MB per image. For multiple
+images, repeat the upload and send their IDs to `/menus/extract` as JSON. The same 20-image cap
+per plan applies. This route requires active membership and an active plan.
+
+The original JSON upload-intent and presigned PUT contract remains available for mobile clients.
+
+## Upload and extract (presigned / binary PUT)
 
 1. Encode a JPEG, PNG or WebP image up to 3.5 MB. Compute SHA-256 of the **exact** bytes.
 2. POST upload intent; a plan-scoped image ID and key are reserved. At most 20 intents per plan.

@@ -43,6 +43,7 @@ export interface StorageService {
   upload(key: string, localUrl: string): Promise<Upload>;
   read(key: string): Promise<StoredImage>;
   writeLocal(key: string, bytes: Buffer): Promise<void>;
+  write(key: string, bytes: Buffer): Promise<void>;
 }
 
 function missing(error: unknown) {
@@ -64,6 +65,9 @@ class LocalStorageService implements StorageService {
     return { method: 'PUT', url: localUrl, headers: { 'Content-Type': metadata(key).mime }, expiresIn: null };
   }
   async writeLocal(key: string, bytes: Buffer) {
+    return this.write(key, bytes);
+  }
+  async write(key: string, bytes: Buffer) {
     verifyImage(key, bytes);
     const path = this.path(key);
     await mkdir(dirname(path), { recursive: true });
@@ -120,6 +124,25 @@ class S3StorageService implements StorageService {
       expiresIn: 300,
     };
   }
+  async write(key: string, bytes: Buffer) {
+    const { size, sha256, mime } = metadata(key);
+    verifyImage(key, bytes);
+    try {
+      await this.client.send(
+        new PutObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+          Body: bytes,
+          ContentType: mime,
+          ContentLength: size,
+          ChecksumSHA256: Buffer.from(sha256, 'hex').toString('base64'),
+        }),
+        { abortSignal: AbortSignal.timeout(25_000) },
+      );
+    } catch {
+      throw new HttpError(503, 'storage_unavailable', 'Image storage is unavailable');
+    }
+  }
   async writeLocal(): Promise<void> {
     throw new HttpError(405, 'direct_upload_required', 'Upload directly to the signed S3 URL');
   }
@@ -153,7 +176,7 @@ export function storage(): StorageService {
   );
 }
 
-export async function readImageBody(req: Request) {
+export async function readImageBody(req: Request, limit = IMAGE_LIMIT) {
   if (!req.body) throw badRequest('Missing image');
   const reader = req.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -163,9 +186,9 @@ export async function readImageBody(req: Request) {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > IMAGE_LIMIT) {
+      if (size > limit) {
         await reader.cancel();
-        throw new HttpError(413, 'image_too_large', 'Image exceeds 3.5 MB');
+        throw new HttpError(413, 'image_too_large', 'Image or upload body exceeds the size limit');
       }
       chunks.push(value);
     }
@@ -173,4 +196,26 @@ export async function readImageBody(req: Request) {
     reader.releaseLock();
   }
   return Buffer.concat(chunks);
+}
+
+// Bound the entire request, including headers/fields, before parsing multipart.
+export async function readFormImage(req: Request) {
+  const contentType = req.headers.get('content-type') ?? '';
+  const body = await readImageBody(req, IMAGE_LIMIT + 65_536);
+  let form: FormData;
+  try {
+    form = await new Response(new Uint8Array(body), {
+      headers: { 'Content-Type': contentType },
+    }).formData();
+  } catch {
+    throw badRequest('Invalid multipart form data');
+  }
+  const entries = [...form.entries()];
+  if (entries.length !== 1 || entries[0][0] !== 'image' || typeof entries[0][1] === 'string') {
+    throw badRequest('Send exactly one file in the image field');
+  }
+  const file = entries[0][1];
+  if (file.size > IMAGE_LIMIT) throw new HttpError(413, 'image_too_large', 'Image exceeds 3.5 MB');
+  if (file.size === 0) throw badRequest('Empty image');
+  return { bytes: Buffer.from(await file.arrayBuffer()), contentType: file.type };
 }

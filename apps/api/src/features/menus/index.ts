@@ -1,6 +1,7 @@
 export {
   listMenus,
   startImageUpload,
+  uploadFormImage,
   uploadLocalImage,
   getMenuImage,
   createTextMenu,

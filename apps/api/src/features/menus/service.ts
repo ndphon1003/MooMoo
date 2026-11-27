@@ -1,8 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { HttpError, badRequest, conflict, notFound } from '@/lib/http';
-import { makeImageKey, readImageBody, storage } from '@/lib/storage';
+import { makeImageKey, readImageBody, readFormImage, storage, verifyImage } from '@/lib/storage';
 import { requireGroupMember } from '@/features/users';
 import { readMenu } from './ai';
 import {
@@ -125,6 +125,11 @@ export async function startImageUpload(userId: string, planId: string, body: unk
   const imageKey = makeImageKey(planId, id, input.contentType, input.size, input.sha256);
   const url = imageUrl(planId, id);
   const upload = await storage().upload(imageKey, url);
+  await reserveImage(userId, planId, id, imageKey);
+  return { imageId: id, contentUrl: url, upload };
+}
+
+async function reserveImage(userId: string, planId: string, id: string, imageKey: string) {
   await transaction(async (tx) => {
     const { member } = await access(userId, planId, tx, true);
     const count = await tx.planMenuImage.count({ where: { planId } });
@@ -133,7 +138,30 @@ export async function startImageUpload(userId: string, planId: string, body: unk
       data: { id, planId, uploadedByMemberId: member.id, imageKey, displayOrder: count },
     });
   });
-  return { imageId: id, contentUrl: url, upload };
+}
+
+export async function uploadFormImage(userId: string, planId: string, req: Request) {
+  // Authorize before consuming potentially large multipart bodies or calling storage.
+  await access(userId, planId, db, true);
+  const { bytes, contentType } = await readFormImage(req);
+  const input = parseInput(uploadSchema, {
+    contentType,
+    size: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+  });
+  const id = randomUUID();
+  const key = makeImageKey(planId, id, input.contentType, input.size, input.sha256);
+  verifyImage(key, bytes);
+  const driver = storage();
+  await reserveImage(userId, planId, id, key);
+  try {
+    await driver.write(key, bytes);
+  } catch (error) {
+    // No upload capability has been returned; release a failed reservation.
+    await db.planMenuImage.deleteMany({ where: { id, planId } });
+    throw error;
+  }
+  return { imageId: id, contentUrl: imageUrl(planId, id) };
 }
 
 async function findImage(userId: string, planId: string, imageId: string, write = false) {
