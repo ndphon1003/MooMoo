@@ -6,7 +6,14 @@ import { makeImageKey, readImageBody, storage } from '@/lib/storage';
 import { requireGroupMember } from '@/features/users';
 import { readMenu } from './ai';
 import {
-  extractSchema, itemSchema, parseInput, parseText, patchSchema, textSchema, uploadSchema, validateItem,
+  extractSchema,
+  itemSchema,
+  parseInput,
+  parseText,
+  patchSchema,
+  textSchema,
+  uploadSchema,
+  validateItem,
   type MenuItemInput,
 } from './schema';
 
@@ -70,12 +77,18 @@ export async function listMenus(userId: string, planId: string) {
   await access(userId, planId);
   const [menus, images] = await Promise.all([
     db.menu.findMany({ where: { planId }, include: includeItems, orderBy: { createdAt: 'desc' } }),
-    db.planMenuImage.findMany({ where: { planId }, orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }] }),
+    db.planMenuImage.findMany({
+      where: { planId },
+      orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }],
+    }),
   ]);
   return {
     menus: menus.map(publicMenu),
     images: images.map(({ id, displayOrder, uploadedByMemberId }) => ({
-      id, displayOrder, uploadedByMemberId, contentUrl: imageUrl(planId, id),
+      id,
+      displayOrder,
+      uploadedByMemberId,
+      contentUrl: imageUrl(planId, id),
     })),
   };
 }
@@ -129,8 +142,12 @@ export async function createTextMenu(userId: string, planId: string, body: unkno
     const { member } = await access(userId, planId, tx, true);
     return tx.menu.create({
       data: {
-        planId, uploadedByMemberId: member.id, sourceType: 'TEXT', rawText: input.rawText,
-        merchantName: input.merchantName, processingStatus: 'READY',
+        planId,
+        uploadedByMemberId: member.id,
+        sourceType: 'TEXT',
+        rawText: input.rawText,
+        merchantName: input.merchantName,
+        processingStatus: 'READY',
         items: { create: parsed.items.map(itemData) },
       },
       include: includeItems,
@@ -146,7 +163,9 @@ export async function extractMenu(userId: string, planId: string, body: unknown)
   const images = await db.planMenuImage.findMany({ where: { planId, id: { in: input.imageIds } } });
   if (images.length !== input.imageIds.length) throw notFound('Menu image not found');
   const driver = storage();
-  const bytes = await Promise.all(input.imageIds.map((id) => driver.read(images.find((i) => i.id === id)!.imageKey)));
+  const bytes = await Promise.all(
+    input.imageIds.map((id) => driver.read(images.find((i) => i.id === id)!.imageKey)),
+  );
   const pending = await transaction(async (tx) => {
     const { member } = await access(userId, planId, tx, true);
     const cutoff = new Date(Date.now() - 5 * 60_000);
@@ -157,13 +176,16 @@ export async function extractMenu(userId: string, planId: string, body: unknown)
     if (await tx.menu.count({ where: { planId, processingStatus: 'PROCESSING' } })) {
       throw conflict('A menu extraction is already running');
     }
-    if (await tx.menu.count({ where: { planId, sourceType: 'IMAGE' } }) >= 20) {
+    if ((await tx.menu.count({ where: { planId, sourceType: 'IMAGE' } })) >= 20) {
       throw conflict('Extraction limit reached for this plan');
     }
     return tx.menu.create({
       data: {
-        planId, uploadedByMemberId: member.id, sourceType: 'IMAGE',
-        merchantName: input.merchantName, processingStatus: 'PROCESSING',
+        planId,
+        uploadedByMemberId: member.id,
+        sourceType: 'IMAGE',
+        merchantName: input.merchantName,
+        processingStatus: 'PROCESSING',
       },
     });
   });
@@ -205,17 +227,24 @@ export async function addItem(userId: string, planId: string, menuId: string, bo
   const input = parseInput(itemSchema, body);
   return transaction(async (tx) => {
     await readyMenu(tx, userId, planId, menuId);
-    if (await tx.menuItem.count({ where: { menuId, isAvailable: true } }) >= 100) {
+    if ((await tx.menuItem.count({ where: { menuId, isAvailable: true } })) >= 100) {
       throw conflict('Maximum 100 available menu items');
     }
-    return publicItem(await tx.menuItem.create({
-      data: { menuId, ...itemData(input) }, include: { options: true },
-    }));
+    return publicItem(
+      await tx.menuItem.create({
+        data: { menuId, ...itemData(input) },
+        include: { options: true },
+      }),
+    );
   });
 }
 
 export async function updateItem(
-  userId: string, planId: string, menuId: string, itemId: string, body: unknown,
+  userId: string,
+  planId: string,
+  menuId: string,
+  itemId: string,
+  body: unknown,
 ) {
   validId(itemId);
   const patch = parseInput(patchSchema, body);
@@ -229,7 +258,9 @@ export async function updateItem(
     });
     const oldOptions = item.options.map((o) => ({
       optionType: o.optionType as MenuItemInput['options'][number]['optionType'],
-      name: o.name, additionalPrice: Number(o.additionalPrice), isAvailable: o.isAvailable,
+      name: o.name,
+      additionalPrice: Number(o.additionalPrice),
+      isAvailable: o.isAvailable,
     }));
     const merged = validateItem({
       name: patch.name ?? item.name,
@@ -239,8 +270,13 @@ export async function updateItem(
       options: patch.options ?? oldOptions,
     });
     // A changed option set cannot silently change the meaning of a draft line's selectedOptions JSON.
-    if (patch.options && draftLines.some((l) => !Array.isArray(l.selectedOptions) || l.selectedOptions.length)) {
-      throw conflict('Draft has selected options; clear or rebuild those selections before replacing options');
+    if (
+      patch.options &&
+      draftLines.some((l) => !Array.isArray(l.selectedOptions) || l.selectedOptions.length)
+    ) {
+      throw conflict(
+        'Draft has selected options; clear or rebuild those selections before replacing options',
+      );
     }
     const delta = BigInt(merged.basePrice) - item.basePrice;
     if (draftLines.some((l) => l.unitPrice + delta < 0n)) throw conflict('Draft price would be negative');
@@ -249,7 +285,9 @@ export async function updateItem(
       // Retain option IDs referenced by historical order snapshots. Omitted options become unavailable.
       await tx.menuItemOption.updateMany({ where: { menuItemId: itemId }, data: { isAvailable: false } });
       for (const option of data.options.create) {
-        const previous = item.options.find((o) => o.optionType === option.optionType && o.name === option.name);
+        const previous = item.options.find(
+          (o) => o.optionType === option.optionType && o.name === option.name,
+        );
         if (previous) {
           await tx.menuItemOption.update({ where: { id: previous.id }, data: option });
         } else {
@@ -260,7 +298,10 @@ export async function updateItem(
     const updated = await tx.menuItem.update({
       where: { id: itemId },
       data: {
-        name: data.name, description: data.description, basePrice: data.basePrice, isAvailable: data.isAvailable,
+        name: data.name,
+        description: data.description,
+        basePrice: data.basePrice,
+        isAvailable: data.isAvailable,
       },
       include: { options: true },
     });

@@ -6,4 +6,8 @@ export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 type Context = { params: Promise<{ planId: string }> };
-export const POST = route(async (req: Request, { params }: Context) => Response.json(await startImageUpload(requireUserId(req), (await params).planId, await readBody(req)), { status: 201 }));
+export const POST = route(async (req: Request, { params }: Context) =>
+  Response.json(await startImageUpload(requireUserId(req), (await params).planId, await readBody(req)), {
+    status: 201,
+  }),
+);

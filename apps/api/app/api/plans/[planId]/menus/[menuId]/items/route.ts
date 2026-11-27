@@ -8,5 +8,7 @@ export const runtime = 'nodejs';
 type Context = { params: Promise<{ planId: string; menuId: string }> };
 export const POST = route(async (req: Request, { params }: Context) => {
   const { planId, menuId } = await params;
-  return Response.json(await addItem(requireUserId(req), planId, menuId, await readBody(req)), { status: 201 });
+  return Response.json(await addItem(requireUserId(req), planId, menuId, await readBody(req)), {
+    status: 201,
+  });
 });

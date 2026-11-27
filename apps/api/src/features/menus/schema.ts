@@ -46,16 +46,24 @@ export const patchSchema = z.strictObject({
 
 export const aiOutputSchema = z.strictObject({
   merchantName: name.nullable(),
-  items: z.array(z.strictObject({
-    name,
-    description,
-    basePrice: money,
-    options: z.array(z.strictObject({
-      optionType: z.enum(['SIZE', 'TOPPING', 'CUSTOMIZATION']),
-      name,
-      additionalPrice: z.number().int().min(-1_000_000_000).max(1_000_000_000),
-    })).max(30),
-  })).max(MAX_ITEMS),
+  items: z
+    .array(
+      z.strictObject({
+        name,
+        description,
+        basePrice: money,
+        options: z
+          .array(
+            z.strictObject({
+              optionType: z.enum(['SIZE', 'TOPPING', 'CUSTOMIZATION']),
+              name,
+              additionalPrice: z.number().int().min(-1_000_000_000).max(1_000_000_000),
+            }),
+          )
+          .max(30),
+      }),
+    )
+    .max(MAX_ITEMS),
 });
 
 export function parseInput<T>(schema: z.ZodType<T>, value: unknown): T {

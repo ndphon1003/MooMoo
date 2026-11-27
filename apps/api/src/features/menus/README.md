@@ -5,17 +5,17 @@ Backend only. All API paths below are relative to `/api/plans/{planId}`. Send
 writes also require an ACTIVE plan. Any active member may add/edit menus; only the uploader can
 PUT local image bytes. No database migrations are added.
 
-| Method | Path | Request / response |
-| --- | --- | --- |
-| GET | /menus | `{ menus, images }`, newest menus first; includes unavailable items and failed extraction attempts |
-| POST | /menu-images | `{ contentType, size, sha256 }` (byte length, lowercase hex SHA-256); 201 `{ imageId, contentUrl, upload: { method, url, headers, expiresIn } }` |
-| PUT | /menu-images/{imageId} | Local only: raw image bytes (not multipart). JWT required; use returned URL and headers |
-| GET | /menu-images/{imageId} | Protected image bytes; 404 until uploaded |
-| POST | /menus/extract | `{ imageIds: string[], merchantName? }`; 201 `{ menu, imageIds, provider }` |
-| POST | /menus/text | `{ rawText, merchantName? }`; `{ menu, errors: [{ line, text, reason }] }` (201 if saved, 200 with null menu if no valid lines) |
-| POST | /menus/{menuId}/items | New item; 201 item |
-| PATCH | /menus/{menuId}/items/{itemId} | Partial item update; updated item |
-| DELETE | /menus/{menuId}/items/{itemId} | Soft remove; updated item with `isAvailable:false` |
+| Method | Path                           | Request / response                                                                                                                               |
+| ------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| GET    | /menus                         | `{ menus, images }`, newest menus first; includes unavailable items and failed extraction attempts                                               |
+| POST   | /menu-images                   | `{ contentType, size, sha256 }` (byte length, lowercase hex SHA-256); 201 `{ imageId, contentUrl, upload: { method, url, headers, expiresIn } }` |
+| PUT    | /menu-images/{imageId}         | Local only: raw image bytes (not multipart). JWT required; use returned URL and headers                                                          |
+| GET    | /menu-images/{imageId}         | Protected image bytes; 404 until uploaded                                                                                                        |
+| POST   | /menus/extract                 | `{ imageIds: string[], merchantName? }`; 201 `{ menu, imageIds, provider }`                                                                      |
+| POST   | /menus/text                    | `{ rawText, merchantName? }`; `{ menu, errors: [{ line, text, reason }] }` (201 if saved, 200 with null menu if no valid lines)                  |
+| POST   | /menus/{menuId}/items          | New item; 201 item                                                                                                                               |
+| PATCH  | /menus/{menuId}/items/{itemId} | Partial item update; updated item                                                                                                                |
+| DELETE | /menus/{menuId}/items/{itemId} | Soft remove; updated item with `isAvailable:false`                                                                                               |
 
 ## Upload and extract
 
@@ -42,8 +42,8 @@ Input example (numbers are integer VND):
   "description": null,
   "basePrice": 35000,
   "options": [
-    {"optionType":"SIZE","name":"L","additionalPrice":10000},
-    {"optionType":"TOPPING","name":"Trân châu","additionalPrice":5000}
+    { "optionType": "SIZE", "name": "L", "additionalPrice": 10000 },
+    { "optionType": "TOPPING", "name": "Trân châu", "additionalPrice": 5000 }
   ]
 }
 ```

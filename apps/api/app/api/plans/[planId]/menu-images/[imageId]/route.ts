@@ -13,5 +13,11 @@ export const PUT = route(async (req: Request, { params }: Context) => {
 export const GET = route(async (req: Request, { params }: Context) => {
   const { planId, imageId } = await params;
   const image = await getMenuImage(requireUserId(req), planId, imageId);
-  return new Response(new Uint8Array(image.bytes), { headers: { 'Content-Type': image.mime, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
+  return new Response(new Uint8Array(image.bytes), {
+    headers: {
+      'Content-Type': image.mime,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
 });

@@ -24,10 +24,17 @@ describe('menu text and validation', () => {
 
   it('rejects invalid prices and negative total option prices', () => {
     expect(itemSchema.safeParse({ name: 'A', basePrice: 1.5 }).success).toBe(false);
-    expect(() => validateItem(itemSchema.parse({
-      name: 'A', basePrice: 1000,
-      options: [{ optionType: 'SIZE', name: 'S', additionalPrice: -2000 }],
-    }))).toThrow();
-    expect(aiOutputSchema.safeParse({ merchantName: null, items: [{ name: 'A', basePrice: '10' }] }).success).toBe(false);
+    expect(() =>
+      validateItem(
+        itemSchema.parse({
+          name: 'A',
+          basePrice: 1000,
+          options: [{ optionType: 'SIZE', name: 'S', additionalPrice: -2000 }],
+        }),
+      ),
+    ).toThrow();
+    expect(
+      aiOutputSchema.safeParse({ merchantName: null, items: [{ name: 'A', basePrice: '10' }] }).success,
+    ).toBe(false);
   });
 });

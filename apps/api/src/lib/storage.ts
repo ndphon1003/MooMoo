@@ -46,9 +46,13 @@ export interface StorageService {
 }
 
 function missing(error: unknown) {
-  return error instanceof Error && ('code' in error && error.code === 'ENOENT' ||
-    error.name === 'NoSuchKey' || error.name === 'NotFound' ||
-    '$metadata' in error && (error.$metadata as { httpStatusCode?: number }).httpStatusCode === 404);
+  return (
+    error instanceof Error &&
+    (('code' in error && error.code === 'ENOENT') ||
+      error.name === 'NoSuchKey' ||
+      error.name === 'NotFound' ||
+      ('$metadata' in error && (error.$metadata as { httpStatusCode?: number }).httpStatusCode === 404))
+  );
 }
 
 class LocalStorageService implements StorageService {
@@ -84,7 +88,10 @@ class LocalStorageService implements StorageService {
 }
 
 class S3StorageService implements StorageService {
-  constructor(private readonly client: S3Client, private readonly bucket: string) {}
+  constructor(
+    private readonly client: S3Client,
+    private readonly bucket: string,
+  ) {}
 
   async upload(key: string): Promise<Upload> {
     const { size, sha256, mime } = metadata(key);
@@ -99,9 +106,9 @@ class S3StorageService implements StorageService {
     let url: string;
     try {
       url = await getSignedUrl(this.client, command, {
-      expiresIn: 300,
-      signableHeaders: new Set(['content-type', 'content-length']),
-      unhoistableHeaders: new Set(['x-amz-checksum-sha256']),
+        expiresIn: 300,
+        signableHeaders: new Set(['content-type', 'content-length']),
+        unhoistableHeaders: new Set(['x-amz-checksum-sha256']),
       });
     } catch {
       throw new HttpError(503, 'storage_unavailable', 'Image storage is unavailable');
@@ -121,7 +128,8 @@ class S3StorageService implements StorageService {
     try {
       const object = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
       if (!object.Body || object.ContentLength !== size) {
-        if (object.Body && 'destroy' in object.Body && typeof object.Body.destroy === 'function') object.Body.destroy();
+        if (object.Body && 'destroy' in object.Body && typeof object.Body.destroy === 'function')
+          object.Body.destroy();
         throw badRequest('Invalid image size');
       }
       return verifyImage(key, Buffer.from(await object.Body.transformToByteArray()));
