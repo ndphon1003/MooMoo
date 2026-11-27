@@ -14,6 +14,8 @@ import {
   uploadLocalImage,
 } from '@/features/menus';
 import { issueToken } from '../../src/features/users/auth';
+import { POST as createPlan, GET as listPlans } from '../../app/api/groups/[groupId]/plans/route';
+import { GET as getPlan } from '../../app/api/plans/[planId]/route';
 import { GET as getMenus } from '../../app/api/plans/[planId]/menus/route';
 import { POST as postText } from '../../app/api/plans/[planId]/menus/text/route';
 import { POST as postExtract } from '../../app/api/plans/[planId]/menus/extract/route';
@@ -29,6 +31,7 @@ const enabled = process.env.RUN_MENU_DB_TESTS === 'true' || process.env.CI === '
 let actor: string;
 let outsider: string;
 let planId: string;
+let groupId: string;
 let memberId: string;
 
 describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
@@ -54,10 +57,25 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
     actor = user.id;
     outsider = other.id;
     const group = await db.group.create({ data: { name: 'Menu test', createdById: actor } });
+    groupId = group.id;
     const member = await db.groupMember.create({ data: { groupId: group.id, userId: actor, role: 'OWNER' } });
     memberId = member.id;
-    const plan = await db.plan.create({
-      data: { groupId: group.id, createdByMemberId: memberId, buyerMemberId: memberId, title: 'Menu test' },
+    const response = await createPlan(
+      new Request('http://localhost/api/plans', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + issueToken(actor).accessToken },
+        body: JSON.stringify({ title: 'Menu test' }),
+      }),
+      { params: Promise.resolve({ groupId }) },
+    );
+    expect(response.status).toBe(201);
+    const plan = await response.json();
+    expect(plan).toMatchObject({
+      groupId,
+      createdByMemberId: memberId,
+      buyerMemberId: memberId,
+      status: 'ACTIVE',
+      stage: 'NO_MENU',
     });
     planId = plan.id;
   });
@@ -66,6 +84,42 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
     if (planId) await rm('.uploads/menus/' + planId, { recursive: true, force: true });
     vi.unstubAllEnvs();
     await db.$disconnect();
+  });
+
+  it('protects plan creation, listing and detail with JWT and group membership', async () => {
+    const groupContext = { params: Promise.resolve({ groupId }) };
+    const planContext = { params: Promise.resolve({ planId }) };
+    const request = (method: string, token?: string, body?: unknown) =>
+      new Request('http://localhost/api/plans', {
+        method,
+        headers: token ? { authorization: 'Bearer ' + token } : {},
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    const outsiderToken = issueToken(outsider).accessToken;
+    const ownerToken = issueToken(actor).accessToken;
+    for (const [token, status] of [
+      [undefined, 401],
+      ['invalid', 401],
+      [outsiderToken, 403],
+    ] as const) {
+      expect((await createPlan(request('POST', token, { title: 'Blocked' }), groupContext)).status).toBe(
+        status,
+      );
+      expect((await listPlans(request('GET', token), groupContext)).status).toBe(status);
+      expect((await getPlan(request('GET', token), planContext)).status).toBe(status);
+    }
+    const result = await listPlans(request('GET', ownerToken), groupContext);
+    expect(result.status).toBe(200);
+    expect(result.headers.get('cache-control')).toBe('private, no-store');
+    expect(await result.json()).toMatchObject({ plans: [{ id: planId, stage: 'NO_MENU' }] });
+    const detail = await getPlan(request('GET', ownerToken), planContext);
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toMatchObject({ id: planId, buyerMemberId: memberId });
+    expect(
+      (await createPlan(request('POST', ownerToken, { title: 'A', buyerMemberId: outsider }), groupContext))
+        .status,
+    ).toBe(400);
+    expect(await db.plan.count({ where: { groupId } })).toBe(1);
   });
 
   it('validates auth and denies outsiders', async () => {
