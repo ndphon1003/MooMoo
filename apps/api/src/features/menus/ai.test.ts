@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readMenu } from './ai';
+import { menuExtractionPrompt } from './prompt';
+import { aiOutputSchema } from './schema';
 
 const { send, destroy } = vi.hoisted(() => ({ send: vi.fn(), destroy: vi.fn() }));
 vi.mock('@aws-sdk/client-bedrock-runtime', async (importOriginal) => {
@@ -27,6 +29,18 @@ function toolResponse(input: unknown) {
 }
 
 describe('menu AI adapter', () => {
+  it('keeps the illustrative prompt output compatible with the strict AI schema', () => {
+    const start = menuExtractionPrompt.indexOf('\n{');
+    const end = menuExtractionPrompt.indexOf('\n}\n', start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const example = JSON.parse(menuExtractionPrompt.slice(start + 1, end + 2));
+    expect(aiOutputSchema.parse(example)).toEqual(example);
+    expect(
+      example.items[0].options.slice(0, 3).map((o: { additionalPrice: number }) => o.additionalPrice),
+    ).toEqual([0, 10000, 16000]);
+  });
+
   it('provides deterministic mock output with size and topping', async () => {
     vi.stubEnv('AI_PROVIDER', 'mock');
     const result = await readMenu([]);
@@ -76,6 +90,7 @@ describe('menu AI adapter', () => {
       ],
       toolConfig: { toolChoice: { tool: { name: 'read_menu' } } },
     });
+    expect(command.input.system[0].text).toBe(menuExtractionPrompt);
     expect(command.input.system[0].text).toContain('tiếng Việt');
     expect(timeout).toHaveBeenCalledWith(60_000);
     expect(destroy).toHaveBeenCalledOnce();

@@ -90,7 +90,10 @@ The mock returns synthetic items, **not** OCR results. AWS: `STORAGE_DRIVER=s3`,
 credential chain (Amplify compute role in production). Never configure AWS credentials on mobile.
 
 Nova 2 Lite is invoked using Converse with forced tool calling and Zod validation (not native
-Bedrock structured output). Failed/incomplete or unreadable output returns an error; no mock
+Bedrock structured output). The versioned system prompt in `prompt.ts` defines image traversal,
+Vietnamese naming, printed price units, combo handling, size surcharges, topping scope, exact
+JSON fields/types and a final self-check. Its illustrative tool payload is validated by unit tests.
+The prompt reduces avoidable format errors but does not guarantee complete or correct extraction. Failed/incomplete or unreadable output returns an error; no mock
 fallback in AWS mode. The AI prefers Vietnamese labels printed on the menu, otherwise translates
 only unambiguous generic names. It preserves the original printed label in description when translated,
 keeps brands and ambiguous names unchanged, and never invents ingredients or prices. Names,
