@@ -108,8 +108,12 @@ describe('menu AI adapter', () => {
     });
     await expect(readMenu([])).rejects.toMatchObject({ code: 'menu_unreadable' });
     expect(warn).toHaveBeenCalledWith('[moomoo]', {
-      event: 'menu.ai', reason: 'tool_output_invalid', stopReason: 'max_tokens',
-      inputTokens: 2000, outputTokens: 10_000, toolUseCount: 1,
+      event: 'menu.ai',
+      reason: 'tool_output_invalid',
+      stopReason: 'max_tokens',
+      inputTokens: 2000,
+      outputTokens: 10_000,
+      toolUseCount: 1,
     });
     send.mockResolvedValueOnce(toolResponse({ merchantName: null, items: [{ name: 'sensitive-output' }] }));
     await expect(readMenu([])).rejects.toMatchObject({ code: 'menu_unreadable' });

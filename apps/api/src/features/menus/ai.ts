@@ -8,11 +8,25 @@ const defaultModelId = 'global.amazon.nova-2-lite-v1:0';
 const maxOutputTokens = 10_000;
 const inferenceTimeoutMs = 60_000;
 const knownStopReasons = new Set([
-  'end_turn', 'tool_use', 'max_tokens', 'stop_sequence', 'guardrail_intervened', 'content_filtered',
-  'malformed_model_output', 'malformed_tool_use', 'model_context_window_exceeded',
+  'end_turn',
+  'tool_use',
+  'max_tokens',
+  'stop_sequence',
+  'guardrail_intervened',
+  'content_filtered',
+  'malformed_model_output',
+  'malformed_tool_use',
+  'model_context_window_exceeded',
 ]);
 const safeSchemaFields = new Set([
-  'merchantName', 'items', 'name', 'description', 'basePrice', 'options', 'optionType', 'additionalPrice',
+  'merchantName',
+  'items',
+  'name',
+  'description',
+  'basePrice',
+  'options',
+  'optionType',
+  'additionalPrice',
 ]);
 
 // Log only controlled metadata: never raw model output, image bytes, errors or credentials.
@@ -119,9 +133,10 @@ class BedrockMenuReader implements MenuReader {
       if (error instanceof HttpError) throw error;
       console.warn('[moomoo]', {
         event: 'menu.ai',
-        reason: error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)
-          ? 'inference_timeout'
-          : 'inference_failed',
+        reason:
+          error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)
+            ? 'inference_timeout'
+            : 'inference_failed',
       });
       throw new HttpError(503, 'ai_unavailable', 'Menu AI is unavailable; try again or enter text');
     } finally {
@@ -152,7 +167,11 @@ export async function readMenu(images: StoredImage[]) {
       provider,
     };
   } catch {
-    console.warn('[moomoo]', { event: 'menu.ai', reason: 'invalid_prices_or_options', itemCount: parsed.data.items.length });
+    console.warn('[moomoo]', {
+      event: 'menu.ai',
+      reason: 'invalid_prices_or_options',
+      itemCount: parsed.data.items.length,
+    });
     throw new HttpError(422, 'menu_unreadable', 'Menu contains invalid prices or options');
   }
 }
