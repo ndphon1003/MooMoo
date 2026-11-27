@@ -90,6 +90,7 @@ function publicMenu(menu: MenuRow) {
     errorMessage: menu.errorMessage,
     createdAt: menu.createdAt,
     updatedAt: menu.updatedAt,
+    itemCount: menu.items.length,
     items: menu.items.map(publicItem),
   };
 }

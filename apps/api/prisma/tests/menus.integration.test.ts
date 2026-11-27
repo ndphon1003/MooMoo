@@ -206,6 +206,7 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
     const result = await createTextMenu(actor, planId, { rawText: 'Trà - 35000\nDòng lỗi' });
     expect(result.errors).toHaveLength(1);
     const menu = result.menu!;
+    expect(menu.itemCount).toBe(1);
     expect(menu.items[0].basePrice).toBe('35000');
     const itemId = menu.items[0].id;
     const draft = await db.order.create({ data: { planId, menuId: menu.id, version: 1 } });
@@ -227,8 +228,14 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
     expect((await db.orderItem.findUniqueOrThrow({ where: { id: c.id } })).unitPrice).toBe(35000n);
     const added = await addItem(actor, planId, menu.id, { name: 'Cà phê', basePrice: 25000 });
     expect(added.basePrice).toBe('25000');
+    const listed = await listMenus(actor, planId);
+    expect(listed.menus.find((m) => m.id === menu.id)?.itemCount).toBe(2);
     await deleteItem(actor, planId, menu.id, itemId);
     expect((await db.menuItem.findUniqueOrThrow({ where: { id: itemId } })).isAvailable).toBe(false);
+    const afterDelete = (await listMenus(actor, planId)).menus.find((m) => m.id === menu.id)!;
+    expect(afterDelete.itemCount).toBe(2);
+    expect(afterDelete.itemCount).toBe(afterDelete.items.length);
+    expect(afterDelete.items.filter((item) => item.isAvailable)).toHaveLength(1);
     expect((await db.order.findUniqueOrThrow({ where: { id: draft.id } })).processingStatus).toBe('PENDING');
   });
 
@@ -258,8 +265,25 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
     const result = await response.json();
     expect(Object.keys(result).sort()).toEqual(['contentUrl', 'imageId']);
     expect((await getMenuImage(actor, planId, result.imageId)).bytes).toEqual(Buffer.from(bytes));
-    const extracted = await extractMenu(actor, planId, { imageIds: [result.imageId] });
+    const extraction = await postExtract(
+      new Request('http://localhost/extract', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+        body: JSON.stringify({ imageIds: [result.imageId] }),
+      }),
+      context,
+    );
+    expect(extraction.status).toBe(201);
+    const extracted = await extraction.json();
     expect(extracted.menu.processingStatus).toBe('READY');
+    expect(extracted.menu.itemCount).toBe(1);
+    expect(extracted.menu.itemCount).toBe(extracted.menu.items.length);
+    const listed = await getMenus(
+      new Request('http://localhost/menus', { headers: { authorization: 'Bearer ' + token } }),
+      context,
+    );
+    expect(listed.status).toBe(200);
+    expect((await listed.json()).menus).toContainEqual(extracted.menu);
   });
 
   it('uploads an image locally, reads it and extracts deterministic mock data', async () => {
@@ -283,6 +307,7 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
     const result = await extractMenu(actor, planId, { imageIds: [intent.imageId] });
     expect(result.provider).toBe('mock');
     expect(result.menu.processingStatus).toBe('READY');
+    expect(result.menu.itemCount).toBe(1);
     expect(result.menu.items[0].options).toHaveLength(2);
     await expect(extractMenu(actor, planId, { imageIds: [randomUUID()] })).rejects.toMatchObject({
       status: 404,

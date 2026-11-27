@@ -49,6 +49,11 @@ The original JSON upload-intent and presigned PUT contract remains available for
    links images to the plan, not individual menus; extraction returns source IDs but does not
    persist a per-menu image mapping. Mobile should select the desired ready menu explicitly.
 
+Every returned menu includes `itemCount` (integer), equal to `items.length`, in GET /menus,
+POST /menus/extract and POST /menus/text (when a menu is saved). It counts all returned menu
+items, including unavailable/soft-removed items, but does not count options. To count only
+orderable items, filter by `isAvailable`. No extra database column is required.
+
 The database stores integer VND as BIGINT; JSON responses encode money as decimal strings.
 Input example (numbers are integer VND):
 
