@@ -43,11 +43,7 @@ const planSelect = {
 type PlanRow = Prisma.PlanGetPayload<{ select: typeof planSelect }>;
 type Tx = Prisma.TransactionClient;
 
-export function planStage(input: {
-  hasMenu: boolean;
-  orderStatus?: string;
-  billStatus?: string;
-}) {
+export function planStage(input: { hasMenu: boolean; orderStatus?: string; billStatus?: string }) {
   if (input.billStatus === 'CONFIRMED') return 'BILL_CONFIRMED';
   if (input.billStatus === 'DRAFT') return 'BILL_ADDED';
   if (input.orderStatus === 'CONFIRMED') return 'ORDER_CONFIRMED';
