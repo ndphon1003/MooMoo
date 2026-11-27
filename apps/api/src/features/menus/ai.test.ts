@@ -92,11 +92,49 @@ describe('menu AI adapter', () => {
     send.mockResolvedValueOnce(
       toolResponse({
         merchantName: null,
-        items: [{ name: 'Cà phê', description: null, basePrice: '15000', options: [] }],
+        items: [{ name: 'Cà phê', description: null, basePrice: '15k', options: [] }],
       }),
     );
     await expect(readMenu([])).rejects.toMatchObject({ code: 'menu_unreadable' });
   });
+
+  it('normalizes exact integer strings and missing nullable fields before validation', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    send.mockResolvedValueOnce(
+      toolResponse({
+        items: [
+          {
+            name: 'Phin Sữa Đá',
+            basePrice: '29000',
+            options: [
+              { optionType: 'SIZE', name: 'Nhỏ', additionalPrice: '0' },
+              { optionType: 'SIZE', name: 'Vừa', additionalPrice: '10000' },
+              { optionType: 'SIZE', name: 'Lớn', additionalPrice: '16000' },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(await readMenu([])).toMatchObject({
+      merchantName: null,
+      items: [
+        {
+          description: null,
+          basePrice: 29000,
+          options: [{ additionalPrice: 0 }, { additionalPrice: 10000 }, { additionalPrice: 16000 }],
+        },
+      ],
+    });
+  });
+
+  it.each([null, '', '29.000', '1e4', true, -1, '1000000001'])(
+    'rejects invalid or ambiguous model prices: %s',
+    async (basePrice) => {
+      vi.stubEnv('AI_PROVIDER', 'bedrock');
+      send.mockResolvedValueOnce(toolResponse({ items: [{ name: 'Cà phê', basePrice, options: [] }] }));
+      await expect(readMenu([])).rejects.toMatchObject({ code: 'menu_unreadable' });
+    },
+  );
 
   it('logs bounded diagnostics without exposing raw model output or AWS errors', async () => {
     vi.stubEnv('AI_PROVIDER', 'bedrock');
@@ -117,7 +155,15 @@ describe('menu AI adapter', () => {
     });
     send.mockResolvedValueOnce(toolResponse({ merchantName: null, items: [{ name: 'sensitive-output' }] }));
     await expect(readMenu([])).rejects.toMatchObject({ code: 'menu_unreadable' });
-    expect(warn).toHaveBeenCalledWith('[moomoo]', expect.objectContaining({ reason: 'schema_invalid' }));
+    expect(warn).toHaveBeenCalledWith(
+      '[moomoo]',
+      expect.objectContaining({
+        reason: 'schema_invalid',
+        validationErrors: expect.arrayContaining([
+          { code: 'invalid_type', path: 'items.0.basePrice', expected: 'number' },
+        ]),
+      }),
+    );
     send.mockRejectedValueOnce(new Error('sensitive-aws-error'));
     await expect(readMenu([])).rejects.toMatchObject({ code: 'ai_unavailable' });
     expect(JSON.stringify(warn.mock.calls)).not.toContain('sensitive-');

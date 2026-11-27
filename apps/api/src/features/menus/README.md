@@ -100,6 +100,9 @@ tokens and have a 60-second inference deadline with no automatic retry. The rout
 90-second duration to allow for storage and database work; actual hosting limits may be shorter.
 Longer responses may increase latency and cost. Failure diagnostics log stop reason, token usage,
 tool count or bounded schema issue codes/paths, never raw output, images, credentials or AWS errors.
+AI output may normalize exact integer strings to numbers and missing nullable descriptions or
+merchant names to null before strict validation. Missing prices or options, ambiguous currency
+strings and invalid option prices are still rejected; public request validation is unchanged.
 The plan cap is not a public edge rate limit.
 The three real fixture menus and expected outputs in #11 are still needed to assess the ≥90%
 extraction acceptance criterion. Real S3 PUT and the new forced-tool extraction path must be tested in the Sandbox. Text inference
