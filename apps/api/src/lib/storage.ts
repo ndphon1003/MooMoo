@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { HttpError, badRequest, notFound } from './http';
 
 export const IMAGE_LIMIT = 3_500_000;
+export const IMAGE_UPLOAD_TTL_SECONDS = 300;
 type Mime = 'image/jpeg' | 'image/png' | 'image/webp';
 const extensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' } as const;
 
@@ -42,6 +43,7 @@ type Upload = { method: 'PUT'; url: string; headers: Record<string, string>; exp
 export interface StorageService {
   upload(key: string, localUrl: string): Promise<Upload>;
   read(key: string): Promise<StoredImage>;
+  exists(key: string): Promise<boolean>;
   writeLocal(key: string, bytes: Buffer): Promise<void>;
   write(key: string, bytes: Buffer): Promise<void>;
 }
@@ -62,10 +64,24 @@ class LocalStorageService implements StorageService {
     return join(process.cwd(), '.uploads', key);
   }
   async upload(key: string, localUrl: string): Promise<Upload> {
-    return { method: 'PUT', url: localUrl, headers: { 'Content-Type': metadata(key).mime }, expiresIn: null };
+    return {
+      method: 'PUT',
+      url: localUrl,
+      headers: { 'Content-Type': metadata(key).mime },
+      expiresIn: IMAGE_UPLOAD_TTL_SECONDS,
+    };
   }
   async writeLocal(key: string, bytes: Buffer) {
     return this.write(key, bytes);
+  }
+  async exists(key: string) {
+    try {
+      await stat(this.path(key));
+      return true;
+    } catch (error) {
+      if (missing(error)) return false;
+      throw new HttpError(503, 'storage_unavailable', 'Image storage is unavailable');
+    }
   }
   async write(key: string, bytes: Buffer) {
     verifyImage(key, bytes);
@@ -110,7 +126,7 @@ class S3StorageService implements StorageService {
     let url: string;
     try {
       url = await getSignedUrl(this.client, command, {
-        expiresIn: 300,
+        expiresIn: IMAGE_UPLOAD_TTL_SECONDS,
         signableHeaders: new Set(['content-type', 'content-length']),
         unhoistableHeaders: new Set(['x-amz-checksum-sha256']),
       });
@@ -121,7 +137,7 @@ class S3StorageService implements StorageService {
       method: 'PUT',
       url,
       headers: { 'Content-Type': mime, 'Content-Length': String(size), 'x-amz-checksum-sha256': checksum },
-      expiresIn: 300,
+      expiresIn: IMAGE_UPLOAD_TTL_SECONDS,
     };
   }
   async write(key: string, bytes: Buffer) {
@@ -140,6 +156,19 @@ class S3StorageService implements StorageService {
         { abortSignal: AbortSignal.timeout(25_000) },
       );
     } catch {
+      throw new HttpError(503, 'storage_unavailable', 'Image storage is unavailable');
+    }
+  }
+  async exists(key: string) {
+    metadata(key);
+    try {
+      await this.client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }), {
+        abortSignal: AbortSignal.timeout(5_000),
+      });
+      return true;
+    } catch (error) {
+      if (missing(error)) return false;
+      // A 403 or transient storage failure is not proof that the object is missing.
       throw new HttpError(503, 'storage_unavailable', 'Image storage is unavailable');
     }
   }

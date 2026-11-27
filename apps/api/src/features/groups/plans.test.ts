@@ -28,7 +28,9 @@ describe('plan inputs and stages', () => {
     expect(planStage({ hasMenu: true })).toBe('ORDERING');
     expect(planStage({ hasMenu: true, orderStatus: 'DRAFT' })).toBe('ORDERING');
     expect(planStage({ hasMenu: true, orderStatus: 'CONFIRMED' })).toBe('ORDER_CONFIRMED');
-    expect(planStage({ hasMenu: true, orderStatus: 'CONFIRMED', billStatuses: ['DRAFT'] })).toBe('BILL_ADDED');
+    expect(planStage({ hasMenu: true, orderStatus: 'CONFIRMED', billStatuses: ['DRAFT'] })).toBe(
+      'BILL_ADDED',
+    );
     expect(planStage({ hasMenu: true, orderStatus: 'CONFIRMED', billStatuses: ['CONFIRMED'] })).toBe(
       'BILL_CONFIRMED',
     );

@@ -436,6 +436,87 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
     }
   });
 
+  it('reclaims only expired missing upload intents and keeps uploaded images', async () => {
+    const testPlan = await db.plan.create({
+      data: { groupId, title: 'Upload quota', createdByMemberId: memberId, buyerMemberId: memberId },
+    });
+    const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    const input = {
+      contentType: 'image/jpeg',
+      size: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    };
+    try {
+      const uploaded = await startImageUpload(actor, testPlan.id, input);
+      await uploadLocalImage(
+        actor,
+        testPlan.id,
+        uploaded.imageId,
+        new Request('http://localhost/upload', { method: 'PUT', body: new Uint8Array(bytes) }),
+      );
+      const abandoned = await startImageUpload(actor, testPlan.id, input);
+      const old = new Date(Date.now() - 2 * 60 * 60_000);
+      await db.planMenuImage.updateMany({ where: { planId: testPlan.id }, data: { createdAt: old } });
+      await expect(
+        uploadLocalImage(
+          actor,
+          testPlan.id,
+          abandoned.imageId,
+          new Request('http://localhost/upload', { method: 'PUT', body: new Uint8Array(bytes) }),
+        ),
+      ).rejects.toMatchObject({ status: 409 });
+      for (let i = 0; i < 18; i++) await startImageUpload(actor, testPlan.id, input);
+      await startImageUpload(actor, testPlan.id, input);
+      expect(await db.planMenuImage.count({ where: { planId: testPlan.id } })).toBe(20);
+      expect(await db.planMenuImage.findUnique({ where: { id: abandoned.imageId } })).toBeNull();
+      expect((await getMenuImage(actor, testPlan.id, uploaded.imageId)).bytes).toEqual(bytes);
+      await expect(startImageUpload(actor, testPlan.id, input)).rejects.toMatchObject({ status: 409 });
+    } finally {
+      await rm('.uploads/menus/' + testPlan.id, { recursive: true, force: true });
+    }
+  });
+
+  it('allows retry after old failed extractions but limits recent attempts', async () => {
+    const testPlan = await db.plan.create({
+      data: { groupId, title: 'Retry quota', createdByMemberId: memberId, buyerMemberId: memberId },
+    });
+    const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    try {
+      const intent = await startImageUpload(actor, testPlan.id, {
+        contentType: 'image/jpeg',
+        size: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      });
+      await uploadLocalImage(
+        actor,
+        testPlan.id,
+        intent.imageId,
+        new Request('http://localhost/upload', { method: 'PUT', body: new Uint8Array(bytes) }),
+      );
+      const failed = {
+        planId: testPlan.id,
+        uploadedByMemberId: memberId,
+        sourceType: 'IMAGE',
+        processingStatus: 'FAILED',
+      };
+      await db.menu.createMany({
+        data: Array.from({ length: 20 }, () => ({
+          ...failed,
+          createdAt: new Date(Date.now() - 25 * 60 * 60_000),
+        })),
+      });
+      const result = await extractMenu(actor, testPlan.id, { imageIds: [intent.imageId] });
+      expect(result.menu.processingStatus).toBe('READY');
+      await db.menu.createMany({ data: Array.from({ length: 19 }, () => failed) });
+      await expect(extractMenu(actor, testPlan.id, { imageIds: [intent.imageId] })).rejects.toMatchObject({
+        status: 429,
+        code: 'extraction_limit',
+      });
+    } finally {
+      await rm('.uploads/menus/' + testPlan.id, { recursive: true, force: true });
+    }
+  });
+
   it('uploads an image locally, reads it and extracts deterministic mock data', async () => {
     const image = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
     const sha256 = createHash('sha256').update(image).digest('hex');

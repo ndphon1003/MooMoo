@@ -2,7 +2,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { HttpError, badRequest, conflict, notFound } from '@/lib/http';
-import { makeImageKey, readImageBody, readFormImage, storage, verifyImage } from '@/lib/storage';
+import {
+  IMAGE_UPLOAD_TTL_SECONDS,
+  makeImageKey,
+  readImageBody,
+  readFormImage,
+  storage,
+  verifyImage,
+  type StorageService,
+} from '@/lib/storage';
 import { requireGroupMember } from '@/features/users';
 import { readMenu } from './ai';
 import {
@@ -21,6 +29,11 @@ import {
 type Tx = Omit<typeof db, '$connect' | '$disconnect' | '$on' | '$transaction' | '$extends'>;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const includeItems = { items: { include: { options: true }, orderBy: { createdAt: 'asc' } } } as const;
+const MAX_PLAN_IMAGES = 20;
+const MAX_READY_IMAGE_MENUS = 20;
+const MAX_DAILY_EXTRACTIONS = 20;
+// Grace period after the five-minute upload capability expires, including in-flight uploads.
+const IMAGE_RECLAIM_AGE_MS = 60 * 60_000;
 
 function validId(id: string) {
   if (!uuid.test(id)) throw notFound('Resource not found');
@@ -136,18 +149,65 @@ export async function startImageUpload(userId: string, planId: string, body: unk
   const id = randomUUID();
   const imageKey = makeImageKey(planId, id, input.contentType, input.size, input.sha256);
   const url = imageUrl(planId, id);
-  const upload = await storage().upload(imageKey, url);
-  await reserveImage(userId, planId, id, imageKey);
+  const driver = storage();
+  await reserveImage(userId, planId, id, imageKey, driver);
+  let upload;
+  try {
+    upload = await driver.upload(imageKey, url);
+  } catch (error) {
+    await db.planMenuImage.deleteMany({ where: { id, planId } });
+    throw error;
+  }
   return { imageId: id, contentUrl: url, upload };
 }
 
-async function reserveImage(userId: string, planId: string, id: string, imageKey: string) {
+async function reserveImage(
+  userId: string,
+  planId: string,
+  id: string,
+  imageKey: string,
+  driver: StorageService,
+) {
+  // Only inspect storage when capacity is exhausted; never do network I/O inside the transaction.
+  const cutoff = new Date(Date.now() - IMAGE_RECLAIM_AGE_MS);
+  const missingIds: string[] = [];
+  if ((await db.planMenuImage.count({ where: { planId } })) >= MAX_PLAN_IMAGES) {
+    const candidates = await db.planMenuImage.findMany({
+      where: { planId, createdAt: { lt: cutoff } },
+      select: { id: true, imageKey: true },
+      take: MAX_PLAN_IMAGES,
+      orderBy: { createdAt: 'asc' },
+    });
+    const checks = await Promise.all(
+      candidates.map(async (candidate) => {
+        try {
+          return (await driver.exists(candidate.imageKey)) ? null : candidate.id;
+        } catch {
+          // Unknown storage state: retain the reservation.
+          return null;
+        }
+      }),
+    );
+    for (const candidate of checks) if (candidate) missingIds.push(candidate);
+  }
   await transaction('menu_mutation', async (tx) => {
     const { member } = await access(userId, planId, tx, true);
+    if (missingIds.length) {
+      await tx.planMenuImage.deleteMany({
+        where: { planId, id: { in: missingIds }, createdAt: { lt: cutoff } },
+      });
+    }
     const count = await tx.planMenuImage.count({ where: { planId } });
-    if (count >= 20) throw conflict('Maximum 20 menu images per plan');
+    if (count >= MAX_PLAN_IMAGES) throw conflict('Maximum 20 menu images per plan');
+    const last = await tx.planMenuImage.aggregate({ where: { planId }, _max: { displayOrder: true } });
     await tx.planMenuImage.create({
-      data: { id, planId, uploadedByMemberId: member.id, imageKey, displayOrder: count },
+      data: {
+        id,
+        planId,
+        uploadedByMemberId: member.id,
+        imageKey,
+        displayOrder: (last._max.displayOrder ?? -1) + 1,
+      },
     });
   });
 }
@@ -165,7 +225,7 @@ export async function uploadFormImage(userId: string, planId: string, req: Reque
   const key = makeImageKey(planId, id, input.contentType, input.size, input.sha256);
   verifyImage(key, bytes);
   const driver = storage();
-  await reserveImage(userId, planId, id, key);
+  await reserveImage(userId, planId, id, key, driver);
   try {
     await driver.write(key, bytes);
   } catch (error) {
@@ -188,8 +248,13 @@ async function findImage(userId: string, planId: string, imageId: string, write 
 }
 
 export async function uploadLocalImage(userId: string, planId: string, imageId: string, req: Request) {
+  await findImage(userId, planId, imageId, true);
+  const bytes = await readImageBody(req);
   const image = await findImage(userId, planId, imageId, true);
-  await storage().writeLocal(image.imageKey, await readImageBody(req));
+  if (Date.now() - image.createdAt.getTime() >= IMAGE_UPLOAD_TTL_SECONDS * 1000) {
+    throw conflict('Image upload intent expired; request a new upload');
+  }
+  await storage().writeLocal(image.imageKey, bytes);
   return { imageId };
 }
 
@@ -241,8 +306,15 @@ export async function extractMenu(userId: string, planId: string, body: unknown)
     if (await tx.menu.count({ where: { planId, processingStatus: 'PROCESSING' } })) {
       throw conflict('A menu extraction is already running');
     }
-    if ((await tx.menu.count({ where: { planId, sourceType: 'IMAGE' } })) >= 20) {
-      throw conflict('Extraction limit reached for this plan');
+    const ready = await tx.menu.count({
+      where: { planId, sourceType: 'IMAGE', processingStatus: 'READY' },
+    });
+    if (ready >= MAX_READY_IMAGE_MENUS) throw conflict('Maximum 20 extracted menus per plan');
+    const recent = await tx.menu.count({
+      where: { planId, sourceType: 'IMAGE', createdAt: { gte: new Date(Date.now() - 24 * 60 * 60_000) } },
+    });
+    if (recent >= MAX_DAILY_EXTRACTIONS) {
+      throw new HttpError(429, 'extraction_limit', 'Maximum 20 extraction attempts per plan in 24 hours');
     }
     return tx.menu.create({
       data: {

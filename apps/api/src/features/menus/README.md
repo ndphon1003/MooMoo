@@ -34,17 +34,22 @@ The original JSON upload-intent and presigned PUT contract remains available for
 ## Upload and extract (presigned / binary PUT)
 
 1. Encode a JPEG, PNG or WebP image up to 3.5 MB. Compute SHA-256 of the **exact** bytes.
-2. POST upload intent; a plan-scoped image ID and key are reserved. At most 20 intents per plan.
-3. PUT the same bytes with the returned headers. Relative URLs are local MooMoo API paths
-   (include JWT); absolute S3 URLs are presigned for five minutes (**do not send JWT to S3**).
+2. POST upload intent; a plan-scoped image ID and key are reserved. At most 20 image rows per plan.
+   When full, reservations older than one hour are reclaimed only if storage confirms the object
+   does not exist. Existing objects and unknown storage state are retained. Use a consistent
+   storage driver/bucket for a plan; switching drivers without migrating objects is unsupported.
+3. PUT the same bytes with the returned headers within five minutes. Relative URLs are local MooMoo
+   API paths (include JWT); absolute S3 URLs are presigned (**do not send JWT to S3**).
    Content-Length must match the bytes; HTTP clients normally calculate it. A signed URL is a temporary
    upload capability, not a reusable AWS secret key. Do not log, cache, share, or persist signed URLs;
    redact query strings and Authorization in HTTP logs. S3 may include temporary signing metadata.
 4. GET content URL (optional verification) or POST extract with 1–5 existing IDs from the same plan.
    Storage verifies byte length, checksum and file signature. A missing upload returns 404.
 5. Extraction creates a PROCESSING menu, then READY or FAILED. Retry with the same image IDs;
-   a new menu is created for each attempt. At most one running extraction and 20 attempts per plan.
-   Stale PROCESSING attempts are marked FAILED after five minutes on the next attempt.
+   a new menu is created for each attempt. At most one running extraction, 20 READY image menus,
+   and 20 attempts per rolling 24 hours per plan (including failures). Failed attempts older than
+   24 hours no longer consume the retry budget; history is retained. Exhaustion returns HTTP 429
+   for the rolling attempt limit. Stale PROCESSING attempts are marked FAILED after five minutes.
 6. Use GET /menus to retrieve saved items and edit before generating an order. Existing schema
    links images to the plan, not individual menus; extraction returns source IDs but does not
    persist a per-menu image mapping. Mobile should select the desired ready menu explicitly.
@@ -118,8 +123,9 @@ The plan cap is not a public edge rate limit.
 The three real fixture menus and expected outputs in #11 are still needed to assess the ≥90%
 extraction acceptance criterion. Real S3 PUT and the new forced-tool extraction path must be tested in the Sandbox. Text inference
 and one image in Playground have worked with Nova 2 Lite, but this is not a backend acceptance test.
-Abandoned upload intents count toward the plan limit; cleanup is a follow-up. No live AWS/DB
-changes are made by the code review itself.
+Expired missing upload reservations can be reclaimed on the next upload at capacity. This does
+not delete storage objects; an extremely late S3 upload after reclamation may leave an orphan
+until the bucket lifecycle expires it. No live AWS/DB changes are made by the code review itself.
 
 Run `pnpm check` and the normal CI workflow. DB integration tests run in CI on its disposable
 database; for local tests opt in with `RUN_MENU_DB_TESTS=true` on a disposable migrated local
