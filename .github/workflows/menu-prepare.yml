@@ -1,0 +1,34 @@
+name: Menu dependency preparation
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/menu-prepare.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm format
+      - name: Export generated file bytes (no credentials)
+        run: |
+          git diff --name-only | while IFS= read -r f; do
+            printf 'MENU_FILE %s\n' "$f"
+            base64 -w 76 "$f"
+            printf 'MENU_END\n'
+          done
+      - run: pnpm check
+      - run: pnpm --filter api build

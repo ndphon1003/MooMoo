@@ -1,0 +1,275 @@
+import { randomUUID } from 'node:crypto';
+import { Prisma } from '@prisma/client';
+import { db } from '@/lib/db';
+import { HttpError, badRequest, conflict, notFound } from '@/lib/http';
+import { makeImageKey, readImageBody, storage } from '@/lib/storage';
+import { requireGroupMember } from '@/features/users';
+import { readMenu } from './ai';
+import {
+  extractSchema, itemSchema, parseInput, parseText, patchSchema, textSchema, uploadSchema, validateItem,
+  type MenuItemInput,
+} from './schema';
+
+type Tx = Prisma.TransactionClient;
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const includeItems = { items: { include: { options: true }, orderBy: { createdAt: 'asc' } } } as const;
+
+function validId(id: string) {
+  if (!uuid.test(id)) throw notFound('Resource not found');
+}
+
+async function access(userId: string, planId: string, client: Tx = db, write = false) {
+  validId(planId);
+  const plan = await client.plan.findUnique({ where: { id: planId } });
+  if (!plan) throw notFound('Plan not found');
+  const member = await requireGroupMember(userId, plan.groupId, client);
+  if (write && plan.status !== 'ACTIVE') throw conflict('Plan is not active');
+  return { plan, member };
+}
+
+async function transaction<T>(fn: (tx: Tx) => Promise<T>) {
+  try {
+    return await db.$transaction(fn, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
+      throw conflict('Menu changed concurrently; retry');
+    }
+    throw error;
+  }
+}
+
+function itemData(item: MenuItemInput) {
+  validateItem(item);
+  return {
+    name: item.name,
+    description: item.description ?? null,
+    basePrice: BigInt(item.basePrice),
+    isAvailable: item.isAvailable,
+    options: { create: item.options.map((o) => ({ ...o, additionalPrice: BigInt(o.additionalPrice) })) },
+  };
+}
+
+type ItemRow = Prisma.MenuItemGetPayload<{ include: { options: true } }>;
+type MenuRow = Prisma.MenuGetPayload<{ include: typeof includeItems }>;
+function publicItem(item: ItemRow) {
+  return {
+    ...item,
+    basePrice: item.basePrice.toString(),
+    options: item.options.map((o) => ({ ...o, additionalPrice: o.additionalPrice.toString() })),
+  };
+}
+function publicMenu(menu: MenuRow) {
+  return { ...menu, items: menu.items.map(publicItem) };
+}
+
+function imageUrl(planId: string, imageId: string) {
+  return '/api/plans/' + planId + '/menu-images/' + imageId;
+}
+
+export async function listMenus(userId: string, planId: string) {
+  await access(userId, planId);
+  const [menus, images] = await Promise.all([
+    db.menu.findMany({ where: { planId }, include: includeItems, orderBy: { createdAt: 'desc' } }),
+    db.planMenuImage.findMany({ where: { planId }, orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }] }),
+  ]);
+  return {
+    menus: menus.map(publicMenu),
+    images: images.map(({ id, displayOrder, uploadedByMemberId }) => ({
+      id, displayOrder, uploadedByMemberId, contentUrl: imageUrl(planId, id),
+    })),
+  };
+}
+
+export async function startImageUpload(userId: string, planId: string, body: unknown) {
+  const input = parseInput(uploadSchema, body);
+  await access(userId, planId, db, true);
+  const id = randomUUID();
+  const imageKey = makeImageKey(planId, id, input.contentType, input.size, input.sha256);
+  const url = imageUrl(planId, id);
+  const upload = await storage().upload(imageKey, url);
+  await transaction(async (tx) => {
+    const { member } = await access(userId, planId, tx, true);
+    const count = await tx.planMenuImage.count({ where: { planId } });
+    if (count >= 20) throw conflict('Maximum 20 menu images per plan');
+    await tx.planMenuImage.create({
+      data: { id, planId, uploadedByMemberId: member.id, imageKey, displayOrder: count },
+    });
+  });
+  return { imageId: id, contentUrl: url, upload };
+}
+
+async function findImage(userId: string, planId: string, imageId: string, write = false) {
+  validId(imageId);
+  const { member } = await access(userId, planId, db, write);
+  const image = await db.planMenuImage.findFirst({ where: { id: imageId, planId } });
+  if (!image) throw notFound('Menu image not found');
+  if (write && image.uploadedByMemberId !== member.id) {
+    throw new HttpError(403, 'forbidden', 'Only the uploader can upload this image');
+  }
+  return image;
+}
+
+export async function uploadLocalImage(userId: string, planId: string, imageId: string, req: Request) {
+  const image = await findImage(userId, planId, imageId, true);
+  await storage().writeLocal(image.imageKey, await readImageBody(req));
+  return { imageId };
+}
+
+export async function getMenuImage(userId: string, planId: string, imageId: string) {
+  const image = await findImage(userId, planId, imageId);
+  return storage().read(image.imageKey);
+}
+
+export async function createTextMenu(userId: string, planId: string, body: unknown) {
+  const input = parseInput(textSchema, body);
+  await access(userId, planId, db, true);
+  const parsed = parseText(input.rawText);
+  if (!parsed.items.length) return { menu: null, errors: parsed.errors };
+  const menu = await transaction(async (tx) => {
+    const { member } = await access(userId, planId, tx, true);
+    return tx.menu.create({
+      data: {
+        planId, uploadedByMemberId: member.id, sourceType: 'TEXT', rawText: input.rawText,
+        merchantName: input.merchantName, processingStatus: 'READY',
+        items: { create: parsed.items.map(itemData) },
+      },
+      include: includeItems,
+    });
+  });
+  return { menu: publicMenu(menu), errors: parsed.errors };
+}
+
+export async function extractMenu(userId: string, planId: string, body: unknown) {
+  const input = parseInput(extractSchema, body);
+  await access(userId, planId, db, true);
+  if (new Set(input.imageIds).size !== input.imageIds.length) throw badRequest('Duplicate images');
+  const images = await db.planMenuImage.findMany({ where: { planId, id: { in: input.imageIds } } });
+  if (images.length !== input.imageIds.length) throw notFound('Menu image not found');
+  const driver = storage();
+  const bytes = await Promise.all(input.imageIds.map((id) => driver.read(images.find((i) => i.id === id)!.imageKey)));
+  const pending = await transaction(async (tx) => {
+    const { member } = await access(userId, planId, tx, true);
+    const cutoff = new Date(Date.now() - 5 * 60_000);
+    await tx.menu.updateMany({
+      where: { planId, processingStatus: 'PROCESSING', updatedAt: { lt: cutoff } },
+      data: { processingStatus: 'FAILED', errorMessage: 'Extraction interrupted' },
+    });
+    if (await tx.menu.count({ where: { planId, processingStatus: 'PROCESSING' } })) {
+      throw conflict('A menu extraction is already running');
+    }
+    if (await tx.menu.count({ where: { planId, sourceType: 'IMAGE' } }) >= 20) {
+      throw conflict('Extraction limit reached for this plan');
+    }
+    return tx.menu.create({
+      data: {
+        planId, uploadedByMemberId: member.id, sourceType: 'IMAGE',
+        merchantName: input.merchantName, processingStatus: 'PROCESSING',
+      },
+    });
+  });
+  try {
+    const result = await readMenu(bytes);
+    const menu = await transaction(async (tx) => {
+      await access(userId, planId, tx, true);
+      const updated = await tx.menu.updateMany({
+        where: { id: pending.id, processingStatus: 'PROCESSING' },
+        data: { processingStatus: 'READY', merchantName: input.merchantName ?? result.merchantName },
+      });
+      if (!updated.count) throw conflict('Extraction is no longer active');
+      return tx.menu.update({
+        where: { id: pending.id },
+        data: { items: { create: result.items.map(itemData) } },
+        include: includeItems,
+      });
+    });
+    return { menu: publicMenu(menu), imageIds: input.imageIds, provider: result.provider };
+  } catch (error) {
+    await db.menu.updateMany({
+      where: { id: pending.id, processingStatus: 'PROCESSING' },
+      data: { processingStatus: 'FAILED', errorMessage: 'Extraction failed; retry or enter text' },
+    });
+    throw error;
+  }
+}
+
+async function readyMenu(tx: Tx, userId: string, planId: string, menuId: string) {
+  validId(menuId);
+  await access(userId, planId, tx, true);
+  const menu = await tx.menu.findFirst({ where: { id: menuId, planId } });
+  if (!menu) throw notFound('Menu not found');
+  if (menu.processingStatus !== 'READY') throw conflict('Menu is not ready');
+  return menu;
+}
+
+export async function addItem(userId: string, planId: string, menuId: string, body: unknown) {
+  const input = parseInput(itemSchema, body);
+  return transaction(async (tx) => {
+    await readyMenu(tx, userId, planId, menuId);
+    if (await tx.menuItem.count({ where: { menuId, isAvailable: true } }) >= 100) {
+      throw conflict('Maximum 100 available menu items');
+    }
+    return publicItem(await tx.menuItem.create({
+      data: { menuId, ...itemData(input) }, include: { options: true },
+    }));
+  });
+}
+
+export async function updateItem(
+  userId: string, planId: string, menuId: string, itemId: string, body: unknown,
+) {
+  validId(itemId);
+  const patch = parseInput(patchSchema, body);
+  if (!Object.keys(patch).length) throw badRequest('No item fields supplied');
+  return transaction(async (tx) => {
+    await readyMenu(tx, userId, planId, menuId);
+    const item = await tx.menuItem.findFirst({ where: { id: itemId, menuId }, include: { options: true } });
+    if (!item) throw notFound('Menu item not found');
+    const draftLines = await tx.orderItem.findMany({
+      where: { menuItemId: itemId, order: { planId, menuId, status: 'DRAFT' } },
+    });
+    const oldOptions = item.options.map((o) => ({
+      optionType: o.optionType as MenuItemInput['options'][number]['optionType'],
+      name: o.name, additionalPrice: Number(o.additionalPrice), isAvailable: o.isAvailable,
+    }));
+    const merged = validateItem({
+      name: patch.name ?? item.name,
+      description: patch.description === undefined ? item.description : patch.description,
+      basePrice: patch.basePrice ?? Number(item.basePrice),
+      isAvailable: patch.isAvailable ?? item.isAvailable,
+      options: patch.options ?? oldOptions,
+    });
+    // A changed option set cannot silently change the meaning of a draft line's selectedOptions JSON.
+    if (patch.options && draftLines.some((l) => !Array.isArray(l.selectedOptions) || l.selectedOptions.length)) {
+      throw conflict('Draft has selected options; clear or rebuild those selections before replacing options');
+    }
+    const delta = BigInt(merged.basePrice) - item.basePrice;
+    if (draftLines.some((l) => l.unitPrice + delta < 0n)) throw conflict('Draft price would be negative');
+    const data = itemData(merged);
+    const updated = await tx.menuItem.update({
+      where: { id: itemId },
+      data: {
+        name: data.name, description: data.description, basePrice: data.basePrice, isAvailable: data.isAvailable,
+        ...(patch.options ? { options: { deleteMany: {}, create: data.options.create } } : {}),
+      },
+      include: { options: true },
+    });
+    if (delta !== 0n || patch.name !== undefined || patch.options || patch.isAvailable !== undefined) {
+      await tx.orderItem.updateMany({
+        where: { id: { in: draftLines.map((l) => l.id) }, order: { status: 'DRAFT' } },
+        data: { unitPrice: { increment: delta }, itemName: merged.name, isChanged: true },
+      });
+      if (!merged.isAvailable || patch.options) {
+        await tx.order.updateMany({
+          where: { id: { in: draftLines.map((l) => l.orderId) }, status: 'DRAFT' },
+          data: { processingStatus: 'PENDING' },
+        });
+      }
+    }
+    return publicItem(updated);
+  });
+}
+
+// Keep historical order item references; a removed menu item is unavailable for new orders.
+export async function deleteItem(userId: string, planId: string, menuId: string, itemId: string) {
+  return updateItem(userId, planId, menuId, itemId, { isAvailable: false });
+}
