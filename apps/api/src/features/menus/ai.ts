@@ -39,9 +39,10 @@ function logInvalidOutput(error: z.ZodError) {
     validationErrors: error.issues.slice(0, 10).map((issue) => ({
       code: issue.code,
       path: issue.path
-        .map((part) =>
-          typeof part === 'number' ? part : typeof part === 'string' && safeSchemaFields.has(part) ? part : '?',
-        )
+        .map((part) => {
+          if (typeof part === 'number') return part;
+          return typeof part === 'string' && safeSchemaFields.has(part) ? part : '?';
+        })
         .join('.'),
       ...(issue.code === 'invalid_type' ? { expected: issue.expected } : {}),
     })),
@@ -57,6 +58,11 @@ function normalizePrice(value: unknown): unknown {
   return typeof value === 'string' && /^-?\d{1,10}$/.test(value.trim()) ? Number(value) : value;
 }
 
+function normalizeOption(option: unknown): unknown {
+  if (!isRecord(option)) return option;
+  return { ...option, additionalPrice: normalizePrice(option.additionalPrice) };
+}
+
 function normalizeAIOutput(value: unknown): unknown {
   if (!isRecord(value) || !Array.isArray(value.items)) return value;
   return {
@@ -68,11 +74,7 @@ function normalizeAIOutput(value: unknown): unknown {
         ...item,
         description: item.description ?? null,
         basePrice: normalizePrice(item.basePrice),
-        options: Array.isArray(item.options)
-          ? item.options.map((option: unknown) =>
-              isRecord(option) ? { ...option, additionalPrice: normalizePrice(option.additionalPrice) } : option,
-            )
-          : item.options,
+        options: Array.isArray(item.options) ? item.options.map(normalizeOption) : item.options,
       };
     }),
   };
