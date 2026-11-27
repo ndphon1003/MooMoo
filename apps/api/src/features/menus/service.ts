@@ -439,9 +439,7 @@ export async function updateItem(
       const incoming = [...data.options.create].sort((a, b) => Number(b.isAvailable) - Number(a.isAvailable));
       for (const option of incoming) {
         const matches = item.options.filter((o) => !usedIds.has(o.id) && optionKey(o) === optionKey(option));
-        matches.sort(
-          (a, b) => Number(b.isAvailable) - Number(a.isAvailable) || a.id.localeCompare(b.id),
-        );
+        matches.sort((a, b) => Number(b.isAvailable) - Number(a.isAvailable) || a.id.localeCompare(b.id));
         const previous = matches[0];
         if (previous) {
           usedIds.add(previous.id);
