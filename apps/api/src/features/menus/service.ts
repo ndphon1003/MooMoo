@@ -60,13 +60,38 @@ type ItemRow = Prisma.MenuItemGetPayload<{ include: { options: true } }>;
 type MenuRow = Prisma.MenuGetPayload<{ include: typeof includeItems }>;
 function publicItem(item: ItemRow) {
   return {
-    ...item,
+    id: item.id,
+    menuId: item.menuId,
+    name: item.name,
+    description: item.description,
     basePrice: item.basePrice.toString(),
-    options: item.options.map((o) => ({ ...o, additionalPrice: o.additionalPrice.toString() })),
+    isAvailable: item.isAvailable,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+    options: item.options.map((o) => ({
+      id: o.id,
+      menuItemId: o.menuItemId,
+      optionType: o.optionType,
+      name: o.name,
+      additionalPrice: o.additionalPrice.toString(),
+      isAvailable: o.isAvailable,
+    })),
   };
 }
 function publicMenu(menu: MenuRow) {
-  return { ...menu, items: menu.items.map(publicItem) };
+  return {
+    id: menu.id,
+    planId: menu.planId,
+    uploadedByMemberId: menu.uploadedByMemberId,
+    merchantName: menu.merchantName,
+    sourceType: menu.sourceType,
+    rawText: menu.rawText,
+    processingStatus: menu.processingStatus,
+    errorMessage: menu.errorMessage,
+    createdAt: menu.createdAt,
+    updatedAt: menu.updatedAt,
+    items: menu.items.map(publicItem),
+  };
 }
 
 function imageUrl(planId: string, imageId: string) {

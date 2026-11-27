@@ -19,12 +19,32 @@ export const badRequest = (message: string, code = 'bad_request') => new HttpErr
 export const notFound = (message: string, code = 'not_found') => new HttpError(404, code, message);
 export const conflict = (message: string, code = 'conflict') => new HttpError(409, code, message);
 
-// Fail closed if an endpoint accidentally serializes a password or password hash.
+// Allow legitimate login accessToken responses, but never serialize server-side credentials.
+const credentialFields = new Set([
+  'password',
+  'passwordhash',
+  'jwtsecret',
+  'databaseurl',
+  'directurl',
+  'awsaccesskeyid',
+  'accesskeyid',
+  'awssecretaccesskey',
+  'secretaccesskey',
+  'awssessiontoken',
+  'sessiontoken',
+  'demopassword',
+  'demoresettoken',
+  'githubtoken',
+  'privatekey',
+  'apikey',
+]);
+
+// Fail closed if an endpoint accidentally serializes a server credential.
 function rejectCredentials(value: unknown): void {
   if (!value || typeof value !== 'object') return;
   for (const [key, child] of Object.entries(value)) {
     const normalized = key.replace(/[^a-z0-9]/gi, '').toLowerCase();
-    if (normalized === 'password' || normalized === 'passwordhash') {
+    if (credentialFields.has(normalized)) {
       throw new CredentialResponseError();
     }
     rejectCredentials(child);
@@ -59,5 +79,16 @@ export function route<A extends unknown[]>(handler: Handler<A>) {
       );
       return Response.json({ error: { code: 'internal', message: 'Something went wrong' } }, { status: 500 });
     }
+  };
+}
+
+// Authenticated resources and short-lived upload capabilities must not be cached.
+export function privateRoute<A extends unknown[]>(handler: Handler<A>) {
+  const wrapped = route(handler);
+  return async (...args: A): Promise<Response> => {
+    const response = await wrapped(...args);
+    response.headers.set('Cache-Control', 'private, no-store');
+    response.headers.set('Referrer-Policy', 'no-referrer');
+    return response;
   };
 }

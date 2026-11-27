@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db } from '@/lib/db';
@@ -13,7 +13,17 @@ import {
   updateItem,
   uploadLocalImage,
 } from '@/features/menus';
+import { issueToken } from '../../src/features/users/auth';
 import { GET as getMenus } from '../../app/api/plans/[planId]/menus/route';
+import { POST as postText } from '../../app/api/plans/[planId]/menus/text/route';
+import { POST as postExtract } from '../../app/api/plans/[planId]/menus/extract/route';
+import { POST as postImage } from '../../app/api/plans/[planId]/menu-images/route';
+import { GET as getImage, PUT as putImage } from '../../app/api/plans/[planId]/menu-images/[imageId]/route';
+import { POST as postItem } from '../../app/api/plans/[planId]/menus/[menuId]/items/route';
+import {
+  PATCH as patchItem,
+  DELETE as removeItem,
+} from '../../app/api/plans/[planId]/menus/[menuId]/items/[itemId]/route';
 
 const enabled = process.env.RUN_MENU_DB_TESTS === 'true' || process.env.CI === 'true';
 let actor: string;
@@ -29,6 +39,7 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
     }
     vi.stubEnv('STORAGE_DRIVER', 'local');
     vi.stubEnv('AI_PROVIDER', 'mock');
+    vi.stubEnv('JWT_SECRET', randomBytes(32).toString('hex'));
     const phone = () =>
       '+199' +
       Math.floor(Math.random() * 1e10)
@@ -67,6 +78,72 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
       status: 403,
     });
     await expect(listMenus(actor, randomUUID())).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('requires a valid JWT and active plan membership on every menu endpoint', async () => {
+    const ids = { planId, imageId: randomUUID(), menuId: randomUUID(), itemId: randomUUID() };
+    const context = { params: Promise.resolve(ids) };
+    const endpoints = [
+      { method: 'GET', handler: getMenus },
+      { method: 'POST', handler: postText, body: { rawText: 'A - 100' } },
+      { method: 'POST', handler: postExtract, body: { imageIds: [ids.imageId] } },
+      {
+        method: 'POST',
+        handler: postImage,
+        body: { contentType: 'image/jpeg', size: 4, sha256: '0'.repeat(64) },
+      },
+      { method: 'GET', handler: getImage },
+      { method: 'PUT', handler: putImage, body: 'image' },
+      { method: 'POST', handler: postItem, body: { name: 'A', basePrice: 100 } },
+      { method: 'PATCH', handler: patchItem, body: { basePrice: 100 } },
+      { method: 'DELETE', handler: removeItem },
+    ];
+    const ownerToken = issueToken(actor).accessToken;
+    const outsiderToken = issueToken(outsider).accessToken;
+    const [header, payload, signature] = ownerToken.split('.');
+    const invalid = header + '.' + payload + 'A.' + signature;
+    const now = Date.now();
+    let expired: string;
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(now - 3601_000);
+      expired = issueToken(actor).accessToken;
+    } finally {
+      vi.useRealTimers();
+    }
+    for (const { method, handler, body } of endpoints) {
+      for (const [token, status] of [
+        [undefined, 401],
+        [invalid, 401],
+        [expired, 401],
+        [outsiderToken, 403],
+      ] as const) {
+        const response = await handler(
+          new Request('http://localhost/api/test', {
+            method,
+            headers: {
+              'content-type': 'application/json',
+              ...(token ? { authorization: 'Bearer ' + token } : {}),
+            },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          }),
+          context,
+        );
+        expect(response.status, method + ' status').toBe(status);
+        expect(response.headers.get('cache-control')).toBe('private, no-store');
+        const raw = await response.text();
+        expect(raw).not.toContain(ownerToken);
+        expect(raw).not.toContain(outsiderToken);
+        expect(raw).not.toContain(process.env.JWT_SECRET!);
+      }
+    }
+    const authorized = await getMenus(
+      new Request('http://localhost/api/test', { headers: { authorization: 'Bearer ' + ownerToken } }),
+      context,
+    );
+    expect(authorized.status).toBe(200);
+    expect(authorized.headers.get('cache-control')).toBe('private, no-store');
+    expect(await authorized.json()).toEqual({ menus: [], images: [] });
   });
 
   it('stores text menu, reprices drafts but not confirmed order snapshots, and soft deletes', async () => {

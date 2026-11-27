@@ -1,4 +1,4 @@
-import { route } from '@/lib/http';
+import { privateRoute as route } from '@/lib/http';
 import { requireUserId } from '@/features/users';
 import { getMenuImage, uploadLocalImage } from '@/features/menus';
 

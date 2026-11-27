@@ -1,4 +1,4 @@
-import { route } from '@/lib/http';
+import { privateRoute as route } from '@/lib/http';
 import { readBody, requireUserId } from '@/features/users';
 import { startImageUpload } from '@/features/menus';
 

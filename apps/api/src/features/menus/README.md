@@ -4,6 +4,8 @@ Backend only. All API paths below are relative to `/api/plans/{planId}`. Send
 `Authorization: Bearer <accessToken>` to MooMoo endpoints. Only active group members can read;
 writes also require an ACTIVE plan. Any active member may add/edit menus; only the uploader can
 PUT local image bytes. No database migrations are added.
+All nine HTTP methods validate JWT signatures and expiry before accessing the service. Responses
+are private/no-store, including failures. Never paste credentials into shared menu text or images.
 
 | Method | Path                           | Request / response                                                                                                                               |
 | ------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -23,7 +25,9 @@ PUT local image bytes. No database migrations are added.
 2. POST upload intent; a plan-scoped image ID and key are reserved. At most 20 intents per plan.
 3. PUT the same bytes with the returned headers. Relative URLs are local MooMoo API paths
    (include JWT); absolute S3 URLs are presigned for five minutes (**do not send JWT to S3**).
-   Content-Length must match the bytes; HTTP clients normally calculate it. Do not log signed URLs.
+   Content-Length must match the bytes; HTTP clients normally calculate it. A signed URL is a temporary
+   upload capability, not a reusable AWS secret key. Do not log, cache, share, or persist signed URLs;
+   redact query strings and Authorization in HTTP logs. S3 may include temporary signing metadata.
 4. GET content URL (optional verification) or POST extract with 1–5 existing IDs from the same plan.
    Storage verifies byte length, checksum and file signature. A missing upload returns 404.
 5. Extraction creates a PROCESSING menu, then READY or FAILED. Retry with the same image IDs;
