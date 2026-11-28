@@ -5,6 +5,7 @@ import app.moomoo.shared.core.session.InMemorySessionStorage
 import app.moomoo.shared.core.session.SessionStorage
 import app.moomoo.shared.core.session.SessionStore
 import app.moomoo.shared.feature.groups.GroupRepository
+import app.moomoo.shared.feature.home.HomeTaskRepository
 import app.moomoo.shared.feature.status.ServerStatusRepository
 import app.moomoo.shared.feature.users.AuthRepository
 import app.moomoo.shared.feature.users.ProfileRepository
@@ -30,4 +31,5 @@ class AppContainer(
     val auth = AuthRepository(api, sessions)
     val profiles = ProfileRepository(api, sessions)
     val groups = GroupRepository(api)
+    val homeTasks = HomeTaskRepository(api, groups)
 }

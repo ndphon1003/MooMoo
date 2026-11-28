@@ -24,6 +24,7 @@ import app.moomoo.app.feature.groups.GroupInfoScreen
 import app.moomoo.app.feature.groups.GroupScreen
 import app.moomoo.app.feature.groups.JoinGroupScreen
 import app.moomoo.shared.feature.groups.InviteCode
+import app.moomoo.shared.feature.home.HomeTask
 import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.navigation.compose.currentBackStackEntryAsState
 import app.moomoo.app.feature.orders.PlanChatTab
@@ -100,10 +101,13 @@ fun AppNavHost(
             // The member's groups; another member's list must never show after switching account.
             LaunchedEffect(session?.userId) {
                 container.groups.clear()
+                container.homeTasks.clear()
                 groupsError = null
                 if (session != null) {
                     try {
                         container.groups.refresh()
+                        // DS-02: each group's unfinished plans for "Việc cần làm"; a failed group is skipped.
+                        container.homeTasks.refreshPlans()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -111,6 +115,7 @@ fun AppNavHost(
                     }
                 }
             }
+            val tasks by container.homeTasks.tasks.collectAsStateWithLifecycle(null)
             HomeScreen(
                 memberName = session?.displayName.orEmpty(),
                 memberId = session?.userId.orEmpty(),
@@ -120,6 +125,14 @@ fun AppNavHost(
                 groupsError = groupsError,
                 onCreateGroup = { creatingGroup = abs(creatingGroup) + 1 },
                 onOpenGroup = { nav.navigate(Route.Group(it)) },
+                tasks = tasks,
+                onOpenTask = { task ->
+                    when (task) {
+                        is HomeTask.OpenPlan -> nav.navigate(Route.Plan(task.planId))
+                        // 20 Công nợ: where reminding and paying happen (PM-01 / PM-02).
+                        is HomeTask.Collect, is HomeTask.Pay -> nav.navigate(Route.Debts(task.groupId))
+                    }
+                },
                 onJoinGroup = { nav.navigate(Route.JoinGroup()) },
                 onDevTools = { nav.navigate(Route.DevTools) },
                 canSwitchAccount = session?.isDemo == true,
