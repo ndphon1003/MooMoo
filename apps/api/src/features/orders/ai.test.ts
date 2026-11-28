@@ -90,6 +90,7 @@ describe('Highlands fixture', () => {
     const incomplete = highlands.map((item) => (item.id === makeId(11) ? { ...item, options: [] } : item));
     const { output } = await buildOrder(fixtureChat(incomplete, ids));
     expect(output.lines.some((line) => line.menuItemId === makeId(11))).toBe(false);
-    expect(output.needsChoice.filter((entry) => entry.candidateMenuItemIds.includes(makeId(11)))).toHaveLength(2);
+    const missingSize = output.needsChoice.filter((entry) => entry.candidateMenuItemIds.includes(makeId(11)));
+    expect(missingSize).toHaveLength(2);
   });
 });

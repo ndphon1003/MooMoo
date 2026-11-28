@@ -10,7 +10,6 @@ const names = {
   coffee: 'Phin Sữa Đá',
   tea: 'Trà Sen Vàng',
   freeze: 'Freeze Trà Xanh',
-  cake: 'Bánh Chuối',
   bread: 'Bánh mì que Patê',
   combo: 'Combo Hứng Khởi',
   ambiguous: 'PhinDi',
@@ -27,7 +26,8 @@ function match(catalog: CatalogItem[], name: string) {
 }
 
 export function isHighlandsCatalog(catalog: CatalogItem[]) {
-  return [names.coffee, names.tea, names.freeze].filter((name) => match(catalog, name).length > 0).length >= 2;
+  const signatures = [names.coffee, names.tea, names.freeze];
+  return signatures.filter((name) => match(catalog, name).length > 0).length >= 2;
 }
 
 // Fixed natural chat independent of database prices, UUIDs and item order.
@@ -114,7 +114,7 @@ export function mockHighlands(data: OrderInput): Output {
     needsChoice.push({
       memberId: ambiguous.memberId,
       sourceMessageId: ambiguous.id,
-      question: 'Bạn muốn PhinDi Hạnh Nhân, Kem Sữa hay Choco?',
+      question: 'Bạn muốn PhinDi Hạnh Nhân, Kem Sữa hay Choco (size M)?',
       candidateMenuItemIds: data.catalog
         .filter((item) => normalize(item.name).startsWith(normalize(names.ambiguous)))
         .map((item) => item.id)
