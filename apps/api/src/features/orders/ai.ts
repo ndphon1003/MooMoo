@@ -5,7 +5,7 @@ import { orderPrompt } from './prompt';
 import { assertCredentialFree } from './credential-guard';
 import { outputSchema, parseOutput, type Output } from './schema';
 import type { CatalogItem } from './pricing';
-import { reviewPrompt, reviewSchema, validateReview } from './review';
+import { InvalidReviewError, reviewPrompt, reviewSchema, validateReview } from './review';
 import { highlandsMessages, isHighlandsCatalog, mockHighlands } from './highlands-fixture';
 
 export type Message = { id: string; memberId: string; content: string; createdAt: string };
@@ -97,7 +97,7 @@ export async function buildOrder(data: OrderInput) {
     maxAttempts: 1,
   });
   try {
-    const deadline = AbortSignal.timeout(110000);
+    const deadline = AbortSignal.timeout(170000);
     async function infer(name: string, system: string, schema: z.ZodType, payload: unknown) {
       assertCredentialFree(payload);
       const response = await client.send(
@@ -132,8 +132,26 @@ export async function buildOrder(data: OrderInput) {
 
     const draft = parseOutput(await infer('build_order', orderPrompt, outputSchema, data));
     const reviewed = await infer('review_order', reviewPrompt, reviewSchema, { ...data, proposedOrder: draft });
-    const output = validateReview(data, reviewed);
-    return { output, provider };
+    try {
+      return { output: validateReview(data, reviewed), provider };
+    } catch (error) {
+      if (!(error instanceof InvalidReviewError)) throw error;
+      // One repair attempt with a bounded, non-sensitive reason. Do not log raw output or fall back.
+      const repairPrompt = reviewPrompt + `
+# Sửa lần cuối
+Kết quả đối soát trước bị backend từ chối. validationReason là mã lỗi cố định:
+schema = sai cấu trúc; source = sai nguồn hoặc thành viên; change_flag = isChanged không khớp CHANGE;
+reference = nguồn tham chiếu thiếu/sai thời điểm; coverage = thiếu hoặc sai trạng thái tin nhắn;
+size = size yêu cầu không khớp option. Đọc lại chat và catalog, sửa tất cả lỗi, trả toàn bộ kết quả.
+Nếu món/size không có trong catalog, chuyển yêu cầu sang needsChoice, không bỏ qua hay đoán.
+`;
+      const repaired = await infer('review_order', repairPrompt, reviewSchema, {
+        ...data,
+        proposedOrder: draft,
+        validationReason: error.reason,
+      });
+      return { output: validateReview(data, repaired), provider };
+    }
   } catch (error) {
     if (error instanceof HttpError) throw error;
     throw new HttpError(503, 'ai_unavailable', 'Order AI unavailable; retry');

@@ -124,13 +124,27 @@ describe('Bedrock order review', () => {
     expect(() => validateReview(noSize.data, noSize.reviewed)).toThrow('Order AI review is incomplete');
   });
 
-  it('does not fall back to an unreviewed order when the second call fails', async () => {
+  it('repairs invalid coverage with one additional bounded review', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    const { data, expected, reviewed } = scenario();
+    send.mockResolvedValueOnce(response('build_order', expected));
+    send.mockResolvedValueOnce(response('review_order', { ...expected, coverage: [] }));
+    send.mockResolvedValueOnce(response('review_order', reviewed));
+    await expect(buildOrder(data)).resolves.toEqual({ provider: 'bedrock', output: expected });
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(send.mock.calls[2][0].input.messages[0].content[0].text)).toMatchObject({
+      validationReason: 'coverage',
+    });
+  });
+
+  it('does not fall back to an unreviewed order when repair also fails', async () => {
     vi.stubEnv('AI_PROVIDER', 'bedrock');
     const { data, expected } = scenario();
     send.mockResolvedValueOnce(response('build_order', expected));
     send.mockResolvedValueOnce(response('review_order', { ...expected, coverage: [] }));
-    await expect(buildOrder(data)).rejects.toMatchObject({ code: 'invalid_ai_review' });
-    expect(send).toHaveBeenCalledTimes(2);
+    send.mockResolvedValueOnce(response('review_order', { ...expected, coverage: [] }));
+    await expect(buildOrder(data)).rejects.toMatchObject({ code: 'invalid_ai_review', reason: 'coverage' });
+    expect(send).toHaveBeenCalledTimes(3);
     expect(destroy).toHaveBeenCalledOnce();
   });
 });
