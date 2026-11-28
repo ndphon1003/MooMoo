@@ -3,6 +3,7 @@ import { HttpError } from '@/lib/http';
 import { assertCredentialFree } from './credential-guard';
 import { capacityExceeded, MAX_ORDER_AMBIGUITIES, outputSchema, type Output } from './schema';
 import type { OrderInput } from './ai';
+import { isExplicitAddition } from './reconcile';
 
 export const reviewSchema = outputSchema.extend({
   coverage: z
@@ -295,10 +296,6 @@ export function validateReview(data: OrderInput, raw: unknown): Output {
     entries.push(entry);
     ledger.set(entry.messageId, entries);
   }
-  const isExplicitAddition = (text: string) =>
-    /^(?:cho (?:mình|tôi|tớ|em) (?:thêm|\d|một|hai)|thêm (?:cho|\d|một|hai)|(?:mình|tôi|tớ|em) (?:lấy|gọi|đặt|thêm))(?=$|[^\p{L}\p{N}])/u.test(
-      text.normalize('NFC').toLocaleLowerCase('vi').trim(),
-    );
   const isExplicitUpdate = (text: string) =>
     /(?:^|[^\p{L}])(?:hủy|huỷ|bỏ|đổi|thay|không lấy|không gọi|không cần|giữ nguyên)(?=$|[^\p{L}])/iu.test(
       text.normalize('NFC'),

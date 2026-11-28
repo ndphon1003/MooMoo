@@ -692,4 +692,68 @@ describe('explicit catalog and temporal reconciliation', () => {
     };
     expect(reconcileExplicitRequests(data, output)).toEqual(output);
   });
+
+  it.each([id(100), id(102), id(103)])('removes a stale line from any step of a verified cancelled replacement chain (%s)', (staleId) => {
+    const data = {
+      catalog: [food(100, 'Trà', 30000), food(101, 'Bánh', 20000), food(102, 'Cà phê', 35000), food(103, 'Cacao', 40000)],
+      members: [{ id: members[0], name: 'Buyer' }],
+      messages: [
+        'Cho mình 1 trà và 1 bánh', 'Đổi trà sang cà phê', 'Đổi cà phê sang cacao', 'Bỏ cacao',
+        'Cho mình thêm 1 trà', 'Cho mình thêm 1 cacao',
+      ].map((content, i) => ({ id: 'm' + i, content, memberId: members[0], createdAt: new Date(i * 1000).toISOString() })),
+    };
+    const line = (menuItemId: string, messageId: string, sourceType: 'REQUEST' | 'CHANGE' = 'REQUEST'): Output['lines'][number] => ({
+      memberId: members[0], menuItemId, quantity: 1, optionIds: [], isChanged: sourceType === 'CHANGE',
+      sources: [{ messageId, sourceType }],
+    });
+    const stale = line(staleId, staleId === id(102) ? 'm1' : staleId === id(103) ? 'm2' : 'm0', staleId === id(100) ? 'REQUEST' : 'CHANGE');
+    const remaining = [line(id(101), 'm0'), line(id(100), 'm4'), line(id(103), 'm5')];
+    const result = reconcileExplicitRequests(data, { lines: [stale, ...remaining], needsChoice: [] });
+    expect(result.lines).toEqual(remaining);
+    expect(result.needsChoice).toEqual([]);
+  });
+
+  it('blocks a mixed-provenance historical line rather than deleting an independent reorder', () => {
+    const data = {
+      catalog: [food(100, 'Trà', 30000), food(101, 'Bánh', 20000), food(102, 'Cà phê', 35000)],
+      members: [{ id: members[0], name: 'Buyer' }],
+      messages: [
+        'Cho mình 1 trà và 1 bánh', 'Đổi trà sang cà phê', 'Bỏ cà phê', 'Cho mình thêm 1 trà',
+      ].map((content, i) => ({ id: 'm' + i, content, memberId: members[0], createdAt: new Date(i * 1000).toISOString() })),
+    };
+    const line = (menuItemId: string): Output['lines'][number] => ({
+      memberId: members[0], menuItemId, quantity: 1, optionIds: [], isChanged: false,
+      sources: [{ messageId: 'm0', sourceType: 'REQUEST' }],
+    });
+    const mixed = { ...line(id(100)), quantity: 2, sources: [
+      { messageId: 'm0', sourceType: 'REQUEST' as const }, { messageId: 'm3', sourceType: 'REQUEST' as const },
+    ] };
+    const result = reconcileExplicitRequests(data, { lines: [mixed, line(id(101))], needsChoice: [] });
+    expect(result.lines).toContainEqual(mixed);
+    expect(result.needsChoice).toMatchObject([{ sourceMessageId: 'm2', repair: { mode: 'UPDATE', targetMenuItemId: id(100) } }]);
+  });
+
+  it.each([
+    ['Cho mình 10 ly trà', id(100), 10], ['Cho mình 10 trà', id(100), 10], ['Cho mình 2 phần bánh', id(101), 2],
+    ['Cho mình 12 chai trà', id(100), 12],
+  ] as const)('reconstructs an explicit quantity and measurement unit: %s', (content, menuItemId, quantity) => {
+    const data = {
+      catalog: [food(100, 'Trà', 30000), food(101, 'Bánh', 20000)],
+      members: [{ id: members[0], name: 'Buyer' }],
+      messages: [{ id: 'm1', content, memberId: members[0], createdAt: new Date(0).toISOString() }],
+    };
+    const result = reconcileExplicitRequests(data, { lines: [], needsChoice: [] });
+    expect(result.lines).toMatchObject([{ menuItemId, quantity }]);
+    expect(result.needsChoice).toEqual([]);
+  });
+
+  it('blocks an explicit measured request whose item is absent from the catalog', () => {
+    const data = {
+      catalog: [food(100, 'Trà', 30000)], members: [{ id: members[0], name: 'Buyer' }],
+      messages: [{ id: 'm1', content: 'Cho mình 10 ly nước cam', memberId: members[0], createdAt: new Date(0).toISOString() }],
+    };
+    expect(reconcileExplicitRequests(data, { lines: [], needsChoice: [] })).toMatchObject({
+      lines: [], needsChoice: [{ sourceMessageId: 'm1', candidateMenuItemIds: [] }],
+    });
+  });
 });

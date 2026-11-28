@@ -270,4 +270,22 @@ describe('Bedrock order review', () => {
     expect(send).toHaveBeenCalledTimes(3);
     expect(destroy).toHaveBeenCalledOnce();
   });
+
+  it.each(['Cho mình 10 ly trà', 'Cho mình 10 trà', 'Cho mình 2 phần bánh', 'Cho mình 101 ly trà', 'Cho mình 1000 trà'])(
+    'does not accept an explicit omitted request as NON_ORDER: %s', (content) => {
+      const data = { catalog, members: [{ id: members[0], name: 'Buyer' }],
+        messages: [{ id: 'm1', content, memberId: members[0], createdAt: new Date(0).toISOString() }] };
+      expect(validateReview(data, { lines: [], needsChoice: [], coverage: [{ messageId: 'm1', disposition: 'NON_ORDER', relatedMessageId: null }] }))
+        .toMatchObject({ lines: [], needsChoice: [{ sourceMessageId: 'm1', candidateMenuItemIds: [] }] });
+    },
+  );
+
+  it.each(['Chào mọi người', '10 giờ gặp nhau nhé', 'Cho mình biết mấy giờ về', 'Cho mình hỏi quán ở đâu'])(
+    'accepts ordinary non-order coverage: %s', (content) => {
+      const data = { catalog, members: [{ id: members[0], name: 'Buyer' }],
+        messages: [{ id: 'm1', content, memberId: members[0], createdAt: new Date(0).toISOString() }] };
+      expect(validateReview(data, { lines: [], needsChoice: [], coverage: [{ messageId: 'm1', disposition: 'NON_ORDER', relatedMessageId: null }] }))
+        .toEqual({ lines: [], needsChoice: [] });
+    },
+  );
 });
