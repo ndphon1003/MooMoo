@@ -235,9 +235,10 @@ private fun BalanceCard(
 }
 
 @Composable
-private fun BalanceCell(
+internal fun BalanceCell(
     label: String,
-    amount: Vnd,
+    /** Null while loading: shows "—". */
+    amount: Vnd?,
     color: Color,
     modifier: Modifier,
 ) {
@@ -247,10 +248,10 @@ private fun BalanceCell(
             Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         }
         Text(
-            amount.formatVnd(),
+            amount?.formatVnd() ?: "—",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
-            color = if (amount > 0) color else MaterialTheme.colorScheme.onSurface,
+            color = if (amount != null && amount > 0) color else MaterialTheme.colorScheme.onSurface,
         )
     }
 }
