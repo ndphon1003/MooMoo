@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { badRequest, HttpError } from '@/lib/http';
+import { assertCredentialFree } from './credential-guard';
 
 export const uuid = z.string().uuid();
 const source = z.object({
@@ -42,10 +43,12 @@ export type Output = z.infer<typeof outputSchema>;
 export function input<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
   if (!result.success) throw badRequest('Invalid order input');
+  assertCredentialFree(result.data);
   return result.data;
 }
 
 export function parseOutput(value: unknown): Output {
+  assertCredentialFree(value);
   const result = outputSchema.safeParse(value);
   if (!result.success) throw new HttpError(422, 'invalid_ai_output', 'Invalid order AI output');
   return result.data;

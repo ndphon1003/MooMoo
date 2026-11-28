@@ -1,4 +1,5 @@
 import { badRequest } from '@/lib/http';
+import { assertCredentialFree } from './credential-guard';
 import type { ItemInput } from './schema';
 
 export type CatalogItem = {
@@ -27,6 +28,7 @@ export function priceItem(line: ItemInput, catalog: CatalogItem[], memberIds: st
   }
   const unitPrice = options.reduce((sum, option) => sum + BigInt(option.additionalPrice), BigInt(item.basePrice));
   if (unitPrice < 0n || unitPrice > 9223372036854775807n) throw badRequest('Invalid unit price');
+  assertCredentialFree({ item, line, options });
   return {
     memberId: line.memberId,
     menuItemId: item.id,

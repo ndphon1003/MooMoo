@@ -4,6 +4,7 @@ import { badRequest, conflict, HttpError, notFound } from '@/lib/http';
 import { requireGroupMember } from '@/features/users';
 import { buildOrder, fixtureChat, type OrderInput } from './ai';
 import { priceItem, type CatalogItem } from './pricing';
+import { assertCredentialFree } from './credential-guard';
 import { generationInput, input, itemInput, resolutionInput, uuid, type Output } from './schema';
 
 type Tx = Omit<typeof db, '$connect' | '$disconnect' | '$on' | '$transaction' | '$extends'>;
@@ -109,6 +110,7 @@ async function prepare(tx: Tx, userId: string, planId: string, menuId: string, t
     const ids = [plan.buyerMemberId, ...members.filter((m) => m.id !== plan.buyerMemberId).map((m) => m.id)];
     const data = fixtureChat(catalog, ids);
     if (JSON.stringify(data).length > 100000) throw badRequest('Order AI input is too large');
+    assertCredentialFree(data);
     return { data, cursor: null };
   }
   const messages = await tx.planMessage.findMany({
@@ -130,10 +132,13 @@ async function prepare(tx: Tx, userId: string, planId: string, menuId: string, t
   };
   if (!data.messages.length) throw badRequest('No eligible plan messages');
   if (JSON.stringify(data).length > 100000) throw badRequest('Order AI input is too large');
+  assertCredentialFree(data);
   return { data, cursor: messages.at(-1)?.id ?? null };
 }
 
 export function validateResult(data: OrderInput, output: Output) {
+  assertCredentialFree(data);
+  assertCredentialFree(output);
   const members = data.members.map((m) => m.id);
   const messages = new Map(data.messages.map((m) => [m.id, m]));
   const catalogIds = new Set(data.catalog.map((item) => item.id));
@@ -265,6 +270,7 @@ async function findOrder(tx: Tx, planId: string, orderId: string) {
 }
 
 function publicOrder(order: OrderRow, cursor: string | null) {
+  assertCredentialFree(order);
   return {
     ...order,
     hasNewMessages: cursor !== order.lastProcessedMessageId,
@@ -433,6 +439,7 @@ export async function confirmOrder(userId: string, planId: string, orderId: stri
     const cursor = (await latestMessage(tx, planId))?.id ?? null;
     if (order.status === 'CONFIRMED') return publicOrder(order, cursor);
     if (order.status !== 'DRAFT' || order.processingStatus !== 'READY') throw conflict('Order is not ready');
+    assertCredentialFree(order);
     if (!order.items.length || order.ambiguities.some((a) => a.status === 'OPEN')) {
       throw conflict('Order is empty or has unresolved choices');
     }
@@ -504,6 +511,7 @@ export async function merchantView(userId: string, planId: string, orderId: stri
     await access(tx, userId, planId);
     const order = await findOrder(tx, planId, orderId);
     if (order.status !== 'CONFIRMED') throw conflict('Only confirmed orders have a merchant view');
+    assertCredentialFree(order);
     return {
       orderId,
       lines: merchantLines(order.items),

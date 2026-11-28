@@ -50,3 +50,13 @@ options, note and unit price; no AI call.
 No new Order migration. The mock provider is intentionally a limited fixture helper, not a
 production natural-language model. Real Bedrock quality must be measured using issue #11 fixtures.
 Chat system messages and GR-06 integration must be coordinated with Chat/Group Management.
+
+## Credential handling
+
+Order generation rejects configured secret values and recognized credential formats in chat, menu,
+AI output and manually supplied order data. Existing order responses are checked as well. Errors
+contain only fixed messages, never the rejected value. No request content, prompt, model output,
+raw provider exception, authorization header or environment dump is logged by the order feature.
+The shared HTTP error logger only emits allowlisted diagnostic metadata. Do not enable SDK HTTP
+logging, Prisma query logging, Bedrock invocation logging or unredacted proxy logs. Detection of
+arbitrary unknown secrets is not guaranteed; do not paste credentials into chat, menu or notes.

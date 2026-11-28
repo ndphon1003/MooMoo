@@ -2,6 +2,7 @@ import { BedrockRuntimeClient, ConverseCommand } from '@aws-sdk/client-bedrock-r
 import { z } from 'zod';
 import { HttpError } from '@/lib/http';
 import { orderPrompt } from './prompt';
+import { assertCredentialFree } from './credential-guard';
 import { outputSchema, parseOutput, type Output } from './schema';
 import type { CatalogItem } from './pricing';
 
@@ -75,8 +76,13 @@ function mockOrder(data: OrderInput): Output {
 }
 
 export async function buildOrder(data: OrderInput) {
+  assertCredentialFree(data);
   const provider = process.env.AI_PROVIDER ?? 'bedrock';
-  if (provider === 'mock') return { output: parseOutput(mockOrder(data)), provider };
+  if (provider === 'mock') {
+    const output = parseOutput(mockOrder(data));
+    assertCredentialFree(output);
+    return { output, provider };
+  }
   if (provider !== 'bedrock') throw new HttpError(503, 'ai_unavailable', 'Order AI is not configured');
   const client = new BedrockRuntimeClient({ region: process.env.APP_REGION ?? 'ap-southeast-1', maxAttempts: 1 });
   try {
@@ -103,7 +109,9 @@ export async function buildOrder(data: OrderInput) {
     if (response.stopReason !== 'tool_use' || calls?.length !== 1) {
       throw new HttpError(422, 'invalid_ai_output', 'Could not generate order');
     }
-    return { output: parseOutput(calls[0].toolUse?.input), provider };
+    const output = parseOutput(calls[0].toolUse?.input);
+    assertCredentialFree(output);
+    return { output, provider };
   } catch (error) {
     if (error instanceof HttpError) throw error;
     throw new HttpError(503, 'ai_unavailable', 'Order AI unavailable; retry');
