@@ -83,7 +83,7 @@ function mockOrder(data: OrderInput): Output {
   return { lines, needsChoice };
 }
 
-export async function buildOrder(data: OrderInput) {
+export async function buildOrder(data: OrderInput, beforeInference?: () => Promise<void>) {
   assertCredentialFree(data);
   const provider = process.env.AI_PROVIDER ?? 'bedrock';
   if (provider === 'mock') {
@@ -101,6 +101,7 @@ export async function buildOrder(data: OrderInput) {
     const deadline = AbortSignal.timeout(170000);
     async function infer(name: string, system: string, schema: z.ZodType, payload: unknown) {
       assertCredentialFree(payload);
+      await beforeInference?.();
       const response = await client.send(
         new ConverseCommand({
           modelId: process.env.BEDROCK_MODEL_ID ?? 'global.amazon.nova-2-lite-v1:0',

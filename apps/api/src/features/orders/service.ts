@@ -223,7 +223,14 @@ export async function generateOrder(userId: string, planId: string, body: unknow
     return { ...snapshot, orderId: order.id };
   });
   try {
-    const { output, provider } = await buildOrder(prepared.data);
+    const beforeInference = testMode
+      ? undefined
+      : () =>
+          transaction(async (tx) => {
+            const { plan } = await access(tx, userId, planId, true);
+            await requireAiConsent(tx, plan.groupId);
+          });
+    const { output, provider } = await buildOrder(prepared.data, beforeInference);
     const result = validateResult(prepared.data, output);
     if (!prepared.orderId) {
       return {

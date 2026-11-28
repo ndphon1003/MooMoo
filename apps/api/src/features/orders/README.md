@@ -48,7 +48,7 @@ Generation makes a new draft version, not an in-place edit. Full history is repl
 context; manual edits on earlier drafts are not automatically carried over. At most 200 messages,
 100k serialized characters and 20 reservations per plan per rolling day. Concurrent generation
 is rejected; stale reservations expire after five minutes. Menu and message snapshots plus
-authorization/consent are checked again before persisting. Source IDs must reference real messages.
+authorization/consent are checked again before persisting. Buyer access and consent are also rechecked before every Bedrock call (generation, verification and repair). Source IDs must reference real messages.
 Generation/regeneration automatically loads every READY menu in the plan; request body is empty (or {}).
 Every order version records its menu IDs in order_menus. Editing uses the linked menus; confirmation
 requires that the current READY menu set still matches the generated version. Duplicate names across
@@ -125,6 +125,6 @@ using their own access token to POST /api/plans/{planId}/messages with { content
 The buyer calls POST /api/plans/{planId}/orders/generate with an empty body or {}.
 The response has testMode:false, persisted:true, provider:bedrock and order (including real source
 message IDs, items, ambiguities, subtotal and lastProcessedMessageId). A new USER message makes
-the draft stale; regenerate before confirmation. Revoking consent during inference prevents
-persistence of the result. The integration tests use disposable PostgreSQL and a mocked Bedrock
+the draft stale; regenerate before confirmation. Revoking consent during inference prevents subsequent Bedrock calls and persistence once the
+revocation is observed. It cannot recall a request already sent to Bedrock. The integration tests use disposable PostgreSQL and a mocked Bedrock
 transport; they do not establish live Nova accuracy.

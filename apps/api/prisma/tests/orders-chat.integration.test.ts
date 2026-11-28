@@ -258,7 +258,7 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
     ]);
   });
 
-  it('rechecks consent before persisting an in-flight order', async () => {
+  it('rechecks consent before the next inference call and refuses to persist an in-flight order', async () => {
     const { planId, context } = await newPlan();
     const first = await post(context, owner, 'Cho mình 1 Mì bò');
     await enableConsent();
@@ -268,6 +268,7 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
     const response = await generate(request('POST', owner, {}), context);
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({ error: { code: 'ai_consent_required' } });
+    expect(send).toHaveBeenCalledTimes(1);
     expect(await db.order.findMany({ where: { planId }, include: { items: true } })).toMatchObject([
       { processingStatus: 'FAILED', items: [] },
     ]);
