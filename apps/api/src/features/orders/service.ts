@@ -194,12 +194,7 @@ function testModeEnabled() {
   return true;
 }
 
-export async function generateOrder(
-  userId: string,
-  planId: string,
-  body: unknown = {},
-  previousId?: string,
-) {
+export async function generateOrder(userId: string, planId: string, body: unknown = {}, previousId?: string) {
   input(generationInput, body);
   const testMode = testModeEnabled();
   const prepared = await transaction(async (tx) => {
