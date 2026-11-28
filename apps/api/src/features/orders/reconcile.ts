@@ -538,7 +538,7 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
       }
       // Replace a prior AI choice for this same clause; do not leave a second independent ADD.
       const existing = output.needsChoice.find((entry) =>
-        entry.sourceMessageId === source.id &&
+        entry.sourceMessageId === source.id && !entry.repair &&
         ((ids.length === 0 && changed && entry.candidateMenuItemIds.length === 0) ||
           (ids.length > 0 && entry.candidateMenuItemIds.some((id) => ids.includes(id)))));
       const question = (changed

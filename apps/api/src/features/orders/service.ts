@@ -711,7 +711,9 @@ export async function resolveAmbiguity(
       orderItemId = line.id;
       if (ambiguity.sourceMessageId) {
         const messageId = ambiguity.sourceMessageId;
-        const sourceType = choice.action === 'UPDATE' || (recovery && actionHint === 'UPDATE') ? 'CHANGE' : 'REQUEST';
+        const existingSource = target?.sources.find((entry) => entry.messageId === messageId);
+        const sourceType = existingSource?.sourceType === 'REQUEST' ? 'REQUEST' :
+          choice.action === 'UPDATE' || (recovery && actionHint === 'UPDATE') ? 'CHANGE' : 'REQUEST';
         if (recovery && typeof details.originalMessageId === 'string' && details.originalMessageId !== messageId) {
           const original = await tx.planMessage.findFirst({
             where: { id: details.originalMessageId, planId, type: 'USER', senderMemberId: ambiguity.memberId },

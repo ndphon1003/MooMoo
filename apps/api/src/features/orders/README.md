@@ -14,7 +14,7 @@ Base path: `/api/plans/{planId}`.
 | DELETE | /orders/{orderId}/items/{itemId}            | —                                                                 |
 | PATCH  | /orders/{orderId}/ambiguities/{ambiguityId} | `one of `ADD`, `UPDATE`, `REMOVE`, `DISMISS` (see below)          |
 | POST   | /orders/{orderId}/regenerate                | —                                                                 |
-| POST   | /orders/{orderId}/confirm                   | —                                                                 |
+| POST   | /orders/{orderId}/confirm                   | `{expectedRevision}`                                                                 |
 | GET    | /orders/{orderId}/merchant-view             | —                                                                 |
 
 ## Local synthetic chat preview
@@ -88,7 +88,7 @@ candidate IDs are removed. A malformed preliminary proposal is discarded, and th
 reconstructs from the original chat. A malformed final review still fails closed. These checks do not prove
 semantic matching of every request, especially multiple requests in one message.
 Coverage of represented messages is derived from validated sources and needsChoice. Unrepresented messages
-without a valid disposition (including obvious additions marked NON_ORDER) become buyer confirmations with
+without a valid disposition (including obvious additions or updates/cancellations marked NON_ORDER) become buyer confirmations with
 empty candidate lists instead of failing the entire generation. Unknown ledger IDs or exceeding the ambiguity
 limit still fail closed. A missing disposition for unrelated chat may produce an extra confirmation.
 Only the corrected lines and needsChoice reach normal validation/pricing/persistence. The internal ledger
@@ -149,7 +149,7 @@ updates the existing line and records CHANGE. REMOVE deletes the target, retains
 Target IDs must belong to the same order and member. Obvious standalone change/cancel messages cannot
 be resolved as ADD. requestDetails contains conservative structured hints; null/unknown means the buyer
 must verify. Do not treat hints as authorization. Older draft versions cannot be confirmed while a newer
-READY or non-expired processing draft exists; FAILED versions do not block recovery.
+READY, PENDING or non-expired PROCESSING draft exists; FAILED/expired versions do not block recovery.
 
 Migration 014 adds nullable history_start_message_id and request_details. Existing migrations are unchanged.
 Before migration 011 on an existing database: coordinate downtime, stop old API instances, verify backup,
@@ -176,3 +176,11 @@ remain separate sections. A missing menu association is rejected rather than gue
 PENDING is an invalidated draft, not a live inference reservation; only non-expired PROCESSING blocks generation. PENDING does not expire or mask a confirmed order. Compound audits replay explicit named replacements, absolute quantity changes and cancellations before comparing final lines; unresolved mutations are anchored to the later request rather than offered as an ADD of the old item. Ambiguous natural-language references still require review.
 
 POST /orders/{orderId}/items accepts optional UUID `clientRequestId`. New clients should generate one key per independent addition, reuse it for retry, and keep the payload identical (option order is immaterial). A replay returns the current order without another write, even if the original line was edited/deleted. Reusing the key with a different payload returns 409 idempotency_conflict. Simultaneous serializable requests can return a retryable 409; retry with the same key. Legacy requests without a key are not idempotent. Migration 015 persists retry keys independently of order items (deleted with the parent order). It adds no data rewrite. Do not use raw Prisma CLI to deploy to a shared database.
+
+## Final-review integration contract (F12–F18)
+
+All persisted order reads and mutations return an opaque `revision` SHA-256 snapshot token. POST confirm must send `{expectedRevision: order.revision}` from the content the buyer actually reviewed; missing/stale tokens on DRAFT return 409 `order_revision_conflict`. Refresh the order, display the changed values, and ask the buyer to confirm again. Do not automatically refresh and confirm. Repeating a successful confirm remains idempotent. Version refers to generation; revision covers content within a version, including menu repricing. New chat/menu-set changes still require regeneration. Plan detail returns `orderNeedsRegeneration` for stale READY/PENDING drafts. PENDING blocks older edits/confirm, but never concurrent generation.
+
+Deterministic compound mismatches carry `requestDetails.repairMode` and an `orderItemId` when a unique existing line needs correction. Use UPDATE with that target, never ADD. If `repairMode=RECOVER`, no attributable payable line remains: ADD explicitly confirms the final missing item, with verified original/changed sources; related existing lines trigger 409 `order_recovery_conflict`. REVIEW means target is uncertain: use explicit correction/removal or dismiss after checking the draft. Duplicate merchant labels require a buyer choice unless a unique explicit merchant qualifier matches. Clear cancellations are audited independently of AI coverage; uncertain ones remain blocking choices. This is not a general natural-language replay engine.
+
+Menu option replacement preserves stored selections, disables historical options and invalidates affected unbilled drafts instead of blocking catalog edits. Confirmed and billed snapshots are not repriced. Mobile handoff: reuse clientRequestId per addition, use `orderItemId` as target for linked choices, refresh on stale_order_version or order_revision_conflict, and send the exact viewed revision. Full draft/merchant UI is outside this PR.

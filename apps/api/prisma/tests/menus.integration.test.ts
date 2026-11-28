@@ -613,6 +613,6 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
       addOrderItem(actor, plan.id, draft.id, { ...line, menuItemId: foreign.items[0].id }),
     ).rejects.toMatchObject({ status: 400 });
     await createTextMenu(actor, plan.id, { rawText: 'Menu mới - 5000' });
-    await expect(confirmOrder(actor, plan.id, draft.id)).rejects.toMatchObject({ status: 409 });
+    await expect(confirmOrder(actor, plan.id, draft.id, { expectedRevision: updated.revision })).rejects.toMatchObject({ status: 409 });
   });
 });

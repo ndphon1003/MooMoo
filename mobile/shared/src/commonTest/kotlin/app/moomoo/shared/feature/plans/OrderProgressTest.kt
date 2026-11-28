@@ -29,6 +29,8 @@ class OrderProgressTest {
         assertEquals(OrderAction.WAIT, draft("PROCESSING").orderAction())
         assertEquals(OrderAction.RETRY, draft("FAILED").orderAction())
         assertEquals(OrderAction.REVIEW, draft("READY").orderAction())
+        assertEquals(OrderAction.RETRY, draft("READY").copy(orderNeedsRegeneration = true).orderAction())
+        assertEquals(OrderAction.NONE, draft("READY").copy(orderNeedsRegeneration = true, myMemberId = "other").orderAction())
         assertEquals(OrderAction.CHECK, draft(null).orderAction())
         assertEquals(OrderAction.CHECK, draft("UNKNOWN").orderAction())
         assertEquals(OrderAction.WAIT, draft("READY").orderAction(requesting = true))

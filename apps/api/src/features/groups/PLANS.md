@@ -52,3 +52,5 @@ current official order, even while a newer attempt is running or has failed. The
 orderVersion, orderStatus and orderProcessingStatus still describe the latest attempt for polling.
 
 A PENDING draft is not reviewable, does not block regeneration or expire to FAILED, and does not mask an earlier confirmed order. The status projection still reports the latest attempt for polling.
+
+`orderNeedsRegeneration` is true for PENDING or READY drafts whose last USER-message cursor or ready-menu set no longer matches. Mobile must show retry/regenerate rather than review. PENDING blocks edit/confirm of older drafts, not generation. The official confirmed order still survives a failed or invalidated later attempt.
