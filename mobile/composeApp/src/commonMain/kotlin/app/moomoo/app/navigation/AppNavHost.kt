@@ -17,7 +17,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import app.moomoo.app.AppContainer
 import app.moomoo.app.feature.bills.BillsTab
-import app.moomoo.app.feature.dashboard.HomeScreen
+import app.moomoo.app.feature.home.HomeScreen
 import app.moomoo.app.feature.debts.DebtsScreen
 import app.moomoo.app.feature.groups.CreateGroupSheet
 import app.moomoo.app.feature.groups.GroupInfoScreen
