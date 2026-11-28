@@ -19,11 +19,40 @@ class GroupRepository(
     private val _groups = MutableStateFlow<List<GroupSummary>?>(null)
     val groups: StateFlow<List<GroupSummary>?> = _groups.asStateFlow()
 
-    /** `GET /api/groups`: newest first. */
+    /** `GET /api/groups`: most recent activity first, with the member's balance in each group. */
     suspend fun refresh(): List<GroupSummary> = api.get<GroupList>("api/groups").groups.also { _groups.value = it }
 
     /** `GET /api/groups/people`: people from the member's groups, most shared groups first. */
     suspend fun knownPeople(): List<KnownPerson> = api.get<PeopleList>("api/groups/people").people
+
+    /**
+     * `GET /api/groups/{id}` for 02 Trang nhóm. Also refreshes that group's row in [groups], so the
+     * home list shows the same balance and unread count when the member goes back.
+     * A 404 `group_not_found` means the member is not (or no longer) in the group.
+     */
+    suspend fun group(id: String): GroupDetail {
+        val detail = api.get<GroupDetail>("api/groups/$id")
+        _groups.update { list ->
+            list?.map {
+                if (it.id != detail.id) {
+                    it
+                } else {
+                    it.copy(
+                        name = detail.name,
+                        avatarKey = detail.avatarKey,
+                        memberCount = detail.memberCount,
+                        members = detail.members.take(3),
+                        receivable = detail.receivable,
+                        payable = detail.payable,
+                        settled = detail.settled,
+                        unreadCount = detail.unreadCount,
+                        lastMessage = detail.lastMessage,
+                    )
+                }
+            }
+        }
+        return detail
+    }
 
     /** Forget the list, e.g. when another member signs in on this phone. */
     fun clear() {

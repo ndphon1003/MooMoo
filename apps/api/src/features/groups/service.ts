@@ -3,8 +3,9 @@ import { db } from '@/lib/db';
 import { HttpError } from '@/lib/http';
 import { demoEnabled, getProfile, isDemoPhone } from '@/features/users';
 import { createGroupInput } from './schema';
+import { balanceFields, groupStats, visibleGroup } from './stats';
 
-const memberSelect = {
+export const memberSelect = {
   id: true,
   role: true,
   userId: true,
@@ -14,7 +15,7 @@ const memberSelect = {
 type MemberRow = Prisma.GroupMemberGetPayload<{ select: typeof memberSelect }>;
 
 // Explicit allowlist: members carry only what the group screens draw.
-function publicMember(member: MemberRow) {
+export function publicMember(member: MemberRow) {
   return {
     memberId: member.id,
     userId: member.userId,
@@ -83,22 +84,28 @@ export async function createGroup(userId: string, body: Record<string, unknown>)
     role: 'OWNER' as const,
     memberCount: members.length,
     members,
+    // Same fields as a listGroups row, so the app can put the new group straight into the list.
+    receivable: '0',
+    payable: '0',
+    settled: false,
+    unreadCount: 0,
+    lastMessage: null,
+    lastActivityAt: group.createdAt,
   };
 }
 
 /**
- * The signed-in user's active groups, newest first, so a group created in GR-01 shows
- * at the top of the home list. Archived demo groups are left out. GR-02 builds on this.
+ * GR-02: the signed-in user's active groups for "Nhóm của bạn" on Home. Each row carries the
+ * caller's netted balance in that group (confirmed bills only), unread chat, the latest message
+ * and up to three members for the stacked avatars. Most recent activity first, so a new group or
+ * a new message moves the group to the top. Archived demo groups are left out.
  */
 export async function listGroups(userId: string) {
   await getProfile(userId);
   const memberships = await db.groupMember.findMany({
-    where: {
-      userId,
-      status: 'ACTIVE',
-      group: { OR: [{ demoFixtureRun: null }, { demoFixtureRun: { archivedAt: null } }] },
-    },
+    where: { userId, status: 'ACTIVE', group: visibleGroup },
     select: {
+      id: true,
       role: true,
       group: {
         select: {
@@ -107,19 +114,38 @@ export async function listGroups(userId: string) {
           avatarKey: true,
           createdAt: true,
           _count: { select: { members: { where: { status: 'ACTIVE' } } } },
+          members: {
+            where: { status: 'ACTIVE' },
+            select: memberSelect,
+            orderBy: { joinedAt: 'asc' },
+            take: 3,
+          },
         },
       },
     },
-    orderBy: { group: { createdAt: 'desc' } },
   });
-  return memberships.map(({ role, group }) => ({
-    id: group.id,
-    name: group.name,
-    avatarKey: group.avatarKey,
-    createdAt: group.createdAt,
-    role,
-    memberCount: group._count.members,
-  }));
+  const stats = await groupStats(memberships.map((m) => ({ memberId: m.id, groupId: m.group.id })));
+  return memberships
+    .map(({ role, group }) => {
+      const groupStats = stats.get(group.id)!;
+      const lastActivityAt = latest(group.createdAt, groupStats.lastMessage?.createdAt);
+      return {
+        id: group.id,
+        name: group.name,
+        avatarKey: group.avatarKey,
+        createdAt: group.createdAt,
+        role,
+        memberCount: group._count.members,
+        members: group.members.map(publicMember),
+        ...balanceFields(groupStats),
+        lastActivityAt,
+      };
+    })
+    .sort((a, b) => b.lastActivityAt.getTime() - a.lastActivityAt.getTime());
+}
+
+function latest(a: Date, b: Date | undefined) {
+  return b && b > a ? b : a;
 }
 
 /**
@@ -133,10 +159,7 @@ export async function listKnownPeople(userId: string) {
     where: {
       status: 'ACTIVE',
       userId: { not: userId },
-      group: {
-        members: { some: { userId, status: 'ACTIVE' } },
-        OR: [{ demoFixtureRun: null }, { demoFixtureRun: { archivedAt: null } }],
-      },
+      group: { members: { some: { userId, status: 'ACTIVE' } }, ...visibleGroup },
     },
     select: {
       groupId: true,
