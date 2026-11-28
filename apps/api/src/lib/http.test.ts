@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { notFound, route } from './http';
+import { notFound, privateRoute, route } from './http';
 
 describe('route()', () => {
   it('sends returned data as JSON', async () => {
@@ -19,7 +19,20 @@ describe('route()', () => {
   it('fails closed when nested credentials are returned', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      for (const key of ['password', 'passwordHash', 'password_hash']) {
+      for (const key of [
+        'password',
+        'passwordHash',
+        'password_hash',
+        'JWT_SECRET',
+        'DATABASE_URL',
+        'DIRECT_URL',
+        'AWS_ACCESS_KEY_ID',
+        'secretAccessKey',
+        'AWS_SESSION_TOKEN',
+        'DEMO_PASSWORD',
+        'DEMO_RESET_TOKEN',
+        'githubToken',
+      ]) {
         const result = { users: [{ id: 'u1', [key]: 'must-not-leak' }] };
         const plain = await route(() => result)();
         const wrapped = await route(() => Response.json(result, { status: 201 }))();
@@ -36,6 +49,17 @@ describe('route()', () => {
       });
     } finally {
       log.mockRestore();
+    }
+  });
+
+  it('never caches private responses, including errors', async () => {
+    const success = await privateRoute(() => ({ id: 'g1' }))();
+    const failure = await privateRoute(() => {
+      throw notFound('Not found');
+    })();
+    for (const response of [success, failure]) {
+      expect(response.headers.get('cache-control')).toBe('private, no-store');
+      expect(response.headers.get('referrer-policy')).toBe('no-referrer');
     }
   });
 
