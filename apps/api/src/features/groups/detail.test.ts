@@ -6,7 +6,12 @@ const { mockDb } = vi.hoisted(() => ({
     user: { findUnique: vi.fn() },
     groupMember: { findFirst: vi.fn(), findMany: vi.fn() },
     plan: { findMany: vi.fn() },
-    bill: { findMany: vi.fn() },
+    bill: { findMany: vi.fn(), groupBy: vi.fn() },
+    menu: { groupBy: vi.fn() },
+    planMenuImage: { groupBy: vi.fn() },
+    order: { groupBy: vi.fn() },
+    paymentRequest: { groupBy: vi.fn() },
+    planMessage: { groupBy: vi.fn() },
     paymentTransaction: { findMany: vi.fn() },
     paymentReminder: { findMany: vi.fn() },
     $queryRaw: vi.fn(),
@@ -31,6 +36,7 @@ function plan(id: string, title: string, created: string, extra: Record<string, 
     title,
     status: 'ACTIVE',
     createdAt: at(created),
+    updatedAt: at(created),
     _count: { messages: 0 },
     messages: [],
     menus: [],
@@ -53,6 +59,7 @@ describe('group detail', () => {
         name: 'Hội ăn trưa',
         description: null,
         avatarKey: null,
+        aiConsent: false,
         createdAt: at('08:00'),
         createdById: me.id,
         members: [vu, phon, thao],
@@ -60,6 +67,16 @@ describe('group detail', () => {
     });
     mockDb.groupMember.findMany.mockResolvedValue([]);
     mockDb.plan.findMany.mockResolvedValue([]);
+    for (const model of [
+      mockDb.bill,
+      mockDb.menu,
+      mockDb.planMenuImage,
+      mockDb.order,
+      mockDb.paymentRequest,
+      mockDb.planMessage,
+    ]) {
+      model.groupBy.mockResolvedValue([]);
+    }
     mockDb.bill.findMany.mockResolvedValue([]);
     mockDb.paymentTransaction.findMany.mockResolvedValue([]);
     mockDb.paymentReminder.findMany.mockResolvedValue([]);
@@ -132,6 +149,8 @@ describe('group detail', () => {
   });
 
   it('lists plans by latest activity with their stage, and merges activity newest first', async () => {
+    mockDb.planMessage.groupBy.mockResolvedValue([{ planId: 'p-mi-cay', _max: { createdAt: at('11:41') } }]);
+    mockDb.menu.groupBy.mockResolvedValue([{ planId: 'p-mi-cay', _max: { updatedAt: at('11:42') } }]);
     mockDb.plan.findMany.mockImplementation(async (query: { select: Record<string, unknown> }) =>
       'createdBy' in query.select
         ? [plan('p-banh-mi', 'Bánh mì sáng thứ 3', '09:00'), plan('p-mi-cay', 'Mì cay Sasin', '10:00')]
@@ -208,6 +227,7 @@ describe('group detail', () => {
         progress: 0,
         messageCount: 8,
         lastMessageAt: at('11:41'),
+        lastActivityAt: at('11:42'),
       },
       {
         id: 'p-banh-mi',

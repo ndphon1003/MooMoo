@@ -1,0 +1,1 @@
+ALTER TABLE "groups" ADD COLUMN "ai_consent" BOOLEAN NOT NULL DEFAULT false;

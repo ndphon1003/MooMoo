@@ -1,15 +1,12 @@
 import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
-import { badRequest, conflict, notFound } from '@/lib/http';
+import { conflict, notFound } from '@/lib/http';
 import { requireGroupMember } from '@/features/users';
-
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { appendGroupMessage, lockGroupChat } from './chat';
+import { chatId, parseGroupInput, planInput } from './schema';
 
 export function createPlanInput(body: Record<string, unknown>) {
-  if (Object.keys(body).some((key) => key !== 'title')) throw badRequest('Unknown field');
-  const title = typeof body.title === 'string' ? body.title.normalize('NFC').trim() : '';
-  if (!title || title.length > 100) throw badRequest('Invalid title');
-  return { title };
+  return parseGroupInput(planInput, body, 'Invalid plan');
 }
 
 const planSelect = {
@@ -39,7 +36,12 @@ const planSelect = {
 } satisfies Prisma.PlanSelect;
 
 type PlanRow = Prisma.PlanGetPayload<{ select: typeof planSelect }>;
-type Tx = Prisma.TransactionClient;
+type ActivityDb = {
+  [Table in 'menu' | 'planMenuImage' | 'order' | 'bill' | 'paymentRequest' | 'planMessage']: Pick<
+    Prisma.TransactionClient[Table],
+    'groupBy'
+  >;
+};
 
 export function planStage(input: { hasMenu: boolean; orderStatus?: string; billStatuses?: string[] }) {
   const bills = input.billStatuses ?? [];
@@ -51,16 +53,17 @@ export function planStage(input: { hasMenu: boolean; orderStatus?: string; billS
 }
 
 // One aggregate per child table, regardless of how many plans are listed.
-async function activityByPlan(tx: Tx, planIds: string[]) {
+export async function activityByPlan(tx: ActivityDb, planIds: string[]) {
   const activity = new Map<string, number>();
   if (!planIds.length) return activity;
   const where = { planId: { in: planIds } };
-  const [menus, images, orders, bills, payments] = await Promise.all([
+  const [menus, images, orders, bills, payments, messages] = await Promise.all([
     tx.menu.groupBy({ by: ['planId'], where, _max: { updatedAt: true } }),
     tx.planMenuImage.groupBy({ by: ['planId'], where, _max: { createdAt: true } }),
     tx.order.groupBy({ by: ['planId'], where, _max: { updatedAt: true } }),
     tx.bill.groupBy({ by: ['planId'], where, _max: { updatedAt: true } }),
     tx.paymentRequest.groupBy({ by: ['planId'], where, _max: { updatedAt: true } }),
+    tx.planMessage.groupBy({ by: ['planId'], where, _max: { createdAt: true } }),
   ]);
   const record = (id: string | null, date: Date | null) => {
     if (id && date) activity.set(id, Math.max(activity.get(id) ?? 0, date.getTime()));
@@ -69,6 +72,7 @@ async function activityByPlan(tx: Tx, planIds: string[]) {
     for (const row of group) record(row.planId, row._max.updatedAt);
   }
   for (const row of images) record(row.planId, row._max.createdAt);
+  for (const row of messages) record(row.planId, row._max.createdAt);
   return activity;
 }
 
@@ -94,29 +98,48 @@ function publicPlan(row: PlanRow, latestChildActivity = 0) {
 
 export async function createPlan(userId: string, groupId: string, body: Record<string, unknown>) {
   const input = createPlanInput(body);
-  try {
-    return await db.$transaction(
-      async (tx) => {
-        const member = await requireGroupMember(userId, groupId, tx);
-        const row = await tx.plan.create({
-          data: {
-            groupId,
-            title: input.title,
-            createdByMemberId: member.id,
-            buyerMemberId: member.id,
-          },
-          select: planSelect,
-        });
-        return publicPlan(row);
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
-    );
-  } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
-      throw conflict('Group changed concurrently; retry');
+  return db.$transaction(async (tx) => {
+    await requireGroupMember(userId, groupId, tx);
+    await lockGroupChat(tx, groupId);
+    const member = await requireGroupMember(userId, groupId, tx);
+    if (input.clientRequestId) {
+      const existing = await tx.plan.findUnique({ where: { id: input.clientRequestId }, select: planSelect });
+      if (existing) {
+        if (
+          existing.groupId !== member.groupId ||
+          existing.createdByMemberId !== member.id ||
+          existing.title !== input.title
+        ) {
+          throw conflict('Plan request ID already used');
+        }
+        const activity = await activityByPlan(tx, [existing.id]);
+        return publicPlan(existing, activity.get(existing.id));
+      }
     }
-    throw error;
-  }
+    const row = await tx.plan.create({
+      data: {
+        id: input.clientRequestId,
+        groupId,
+        title: input.title,
+        createdByMemberId: member.id,
+        buyerMemberId: member.id,
+      },
+      select: planSelect,
+    });
+    await appendGroupMessage(tx, {
+      groupId,
+      senderMemberId: member.id,
+      type: 'PLAN',
+      content: row.title,
+      planId: row.id,
+    });
+    if (!input.openingMessage) return publicPlan(row);
+    const opening = await tx.planMessage.create({
+      data: { planId: row.id, senderMemberId: member.id, content: input.openingMessage },
+      select: { createdAt: true },
+    });
+    return publicPlan(row, opening.createdAt.getTime());
+  });
 }
 
 export async function listPlans(userId: string, groupId: string) {
@@ -160,14 +183,29 @@ export async function activePlans(groupIds: string[]) {
 }
 
 export async function getPlan(userId: string, planId: string) {
-  if (!uuid.test(planId)) throw notFound('Plan not found');
+  if (!chatId.safeParse(planId).success) throw notFound('Plan not found');
   return db.$transaction(
     async (tx) => {
-      const row = await tx.plan.findUnique({ where: { id: planId }, select: planSelect });
+      const row = await tx.plan.findUnique({
+        where: { id: planId },
+        select: {
+          ...planSelect,
+          group: { select: { name: true, aiConsent: true } },
+          _count: { select: { messages: { where: { type: 'USER' } } } },
+        },
+      });
       if (!row) throw notFound('Plan not found');
-      await requireGroupMember(userId, row.groupId, tx);
+      const member = await requireGroupMember(userId, row.groupId, tx);
       const activity = await activityByPlan(tx, [row.id]);
-      return publicPlan(row, activity.get(row.id));
+      return {
+        ...publicPlan(row, activity.get(row.id)),
+        groupName: row.group.name,
+        aiConsent: row.group.aiConsent,
+        canChangeAiConsent: member.role === 'OWNER',
+        myMemberId: member.id,
+        userMessageCount: row._count.messages,
+        orderStatus: row.orders[0]?.status ?? null,
+      };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );

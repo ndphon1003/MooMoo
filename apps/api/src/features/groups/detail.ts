@@ -3,7 +3,7 @@ import { db } from '@/lib/db';
 import { notFound } from '@/lib/http';
 import { getProfile } from '@/features/users';
 import { memberSelect, publicMember } from './service';
-import { planStage } from './plans';
+import { activityByPlan, planStage } from './plans';
 import { balanceFields, groupStats, visibleGroup } from './stats';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -58,6 +58,7 @@ export async function getGroup(userId: string, groupId: string) {
           name: true,
           description: true,
           avatarKey: true,
+          aiConsent: true,
           createdAt: true,
           createdById: true,
           members: { where: { status: 'ACTIVE' }, select: memberSelect, orderBy: { joinedAt: 'asc' } },
@@ -79,6 +80,7 @@ export async function getGroup(userId: string, groupId: string) {
     name: group.name,
     description: group.description,
     avatarKey: group.avatarKey,
+    aiConsent: group.aiConsent,
     createdAt: group.createdAt,
     role: me.role,
     myMemberId: me.id,
@@ -99,6 +101,7 @@ async function groupPlans(groupId: string) {
       title: true,
       status: true,
       createdAt: true,
+      updatedAt: true,
       _count: { select: { messages: true } },
       messages: { select: { createdAt: true }, orderBy: { createdAt: 'desc' }, take: 1 },
       // Same rules as the plans API (plans.ts), so both report the same stage.
@@ -117,11 +120,15 @@ async function groupPlans(groupId: string) {
     },
   });
   if (!plans.length) return [];
-  const outstanding = await db.$queryRaw<{ plan_id: string; amount: bigint }[]>(Prisma.sql`
+  const planIds = plans.map((plan) => plan.id);
+  const [outstanding, activity] = await Promise.all([
+    db.$queryRaw<{ plan_id: string; amount: bigint }[]>(Prisma.sql`
     SELECT plan_id, SUM(outstanding_amount)::bigint AS amount
     FROM v_outstanding_debts
-    WHERE plan_id = ANY(${plans.map((p) => p.id)}::uuid[])
-    GROUP BY plan_id`);
+    WHERE plan_id = ANY(${planIds}::uuid[])
+    GROUP BY plan_id`),
+    activityByPlan(db, planIds),
+  ]);
 
   return plans
     .map((plan) => {
@@ -146,7 +153,7 @@ async function groupPlans(groupId: string) {
         messageCount: plan._count.messages,
         createdAt: plan.createdAt,
         lastMessageAt,
-        lastActivityAt: lastMessageAt && lastMessageAt > plan.createdAt ? lastMessageAt : plan.createdAt,
+        lastActivityAt: new Date(Math.max(plan.updatedAt.getTime(), activity.get(plan.id) ?? 0)),
       };
     })
     .sort((a, b) => b.lastActivityAt.getTime() - a.lastActivityAt.getTime());
