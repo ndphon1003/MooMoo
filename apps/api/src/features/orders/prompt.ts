@@ -7,4 +7,7 @@ Nếu không chắc, tạo needsChoice với memberId, sourceMessageId, question
 không tạo dòng đã xác định cho cùng yêu cầu mơ hồ. Nếu không có món phù hợp, để candidates rỗng.
 Giữ sources REQUEST, CHANGE, REFERENCE cho từng dòng; đánh dấu isChanged khi đã đổi ý.
 optionIds phải thuộc món, không trùng; tối đa một SIZE. Ghi chú chế biến vào note, không dùng note
-để giả lập topping có giá. Không suy đoán giá. Gọi công cụ build_order đúng một lần.`;
+để giả lập topping có giá. S/M/L tương ứng Nhỏ/Vừa/Lớn nếu menu có các nhãn đó.
+Hủy một món không có nghĩa hủy các món còn lại trong cùng tin nhắn. Gọi giống người khác chỉ sao chép
+lựa chọn tại thời điểm tham chiếu, không tự đổi theo tin nhắn sau. Khi không biết vị PhinDi hoặc loại món,
+trả về tất cả ứng viên phù hợp thay vì tự chọn. Không suy đoán giá. Gọi công cụ build_order đúng một lần.`;

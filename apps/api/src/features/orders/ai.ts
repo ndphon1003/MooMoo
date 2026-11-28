@@ -5,6 +5,7 @@ import { orderPrompt } from './prompt';
 import { assertCredentialFree } from './credential-guard';
 import { outputSchema, parseOutput, type Output } from './schema';
 import type { CatalogItem } from './pricing';
+import { highlandsMessages, isHighlandsCatalog, mockHighlands } from './highlands-fixture';
 
 export type Message = { id: string; memberId: string; content: string; createdAt: string };
 export type OrderInput = {
@@ -20,6 +21,7 @@ export function fixtureChat(catalog: CatalogItem[], memberIds: string[]): OrderI
   const second = catalog[1] ?? first;
   const members = memberIds.slice(0, 4).map((id, i) => ({ id, name: 'Thành viên ' + (i + 1) }));
   const messages: Message[] = [];
+  if (isHighlandsCatalog(catalog)) return highlandsMessages({ catalog, members, messages });
   const add = (i: number, content: string) => {
     messages.push({
       id: 'fixture-' + (messages.length + 1),
@@ -81,7 +83,8 @@ export async function buildOrder(data: OrderInput) {
   assertCredentialFree(data);
   const provider = process.env.AI_PROVIDER ?? 'bedrock';
   if (provider === 'mock') {
-    const output = parseOutput(mockOrder(data));
+    const isHighlands = data.messages.length > 0 && data.messages.every((m) => m.id.startsWith('highlands-'));
+    const output = parseOutput(isHighlands ? mockHighlands(data) : mockOrder(data));
     assertCredentialFree(output);
     return { output, provider };
   }

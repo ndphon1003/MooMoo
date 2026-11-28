@@ -22,6 +22,13 @@ Base path: `/api/plans/{planId}`.
 Set `AI_ORDER_TEST_MODE=true` in apps/api/.env.local, restart the development API.
 The generate/regenerate endpoints use up to four active members of the selected plan, buyer first,
 with stable aliases (Thành viên 1–4) and deterministic chat templates from the selected READY menu.
+For a Highlands catalog (at least two of Phin Sữa Đá, Trà Sen Vàng and Freeze Trà Xanh), the fixed
+11-message scenario tests shorthand, S/M/L, copying another member, changing a drink, cancelling a
+cake without cancelling drinks, ordering multiple items, combo, ambiguity and unrelated chat.
+The generic menu fixture remains available for other catalogs. The Highlands mock is a deterministic
+fixture oracle, not evidence of Bedrock matching quality. The menu supplies all item IDs, option IDs
+and prices; missing items or size options become ambiguities. The menu image does not list priced
+toppings, so none are invented.
 No hard-coded database UUIDs, no real chat, no fake plan messages, no database writes.
 The result contains testMode:true, persisted:false, messages, lines, ambiguities and subtotal.
 Synthetic IDs are not foreign keys; they are only returned in the preview.
