@@ -58,7 +58,7 @@ async function catalogFor(tx: Tx, planId: string, linkedMenuIds?: string[]) {
       items: {
         where: { isAvailable: true },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-        include: { options: { where: { isAvailable: true }, orderBy: { id: 'asc' } } },
+        include: { options: { orderBy: { id: 'asc' } } },
       },
     },
   });
@@ -74,12 +74,15 @@ async function catalogFor(tx: Tx, planId: string, linkedMenuIds?: string[]) {
       merchantName: menu.merchantName,
       name: item.name,
       basePrice: item.basePrice.toString(),
-      options: item.options.map((option) => ({
-        id: option.id,
-        name: option.name,
-        optionType: option.optionType,
-        additionalPrice: option.additionalPrice.toString(),
-      })),
+      requiresSize: item.options.some((option) => option.optionType === 'SIZE'),
+      options: item.options
+        .filter((option) => option.isAvailable)
+        .map((option) => ({
+          id: option.id,
+          name: option.name,
+          optionType: option.optionType,
+          additionalPrice: option.additionalPrice.toString(),
+        })),
     })),
   );
   return { menuIds, catalog };

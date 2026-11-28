@@ -164,7 +164,7 @@ use it for a shared database during rollout. A fresh database and already-migrat
 Only the newest usable draft may be edited or confirmed; a failed/expired attempt does not block an
 older usable draft. Changing a line's member is a manual reassignment: old message sources are
 removed, resolved linked ambiguities detached, and open linked ambiguities must be resolved first.
-Confirmation validates existing source ownership and requires exactly one SIZE for sized menu items.
+Confirmation validates existing source ownership and requires exactly one available SIZE for sized menu items, even if all of their sizes are currently disabled.
 AI lines missing a size after reconciliation become explicit choices; capacity exhaustion rejects
 generation with 422 order_capacity_exceeded instead of returning incomplete READY output.
 Merchant view includes menuGroups (menuId, merchantName, lines, subtotal) alongside the legacy flat

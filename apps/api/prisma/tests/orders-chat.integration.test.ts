@@ -626,6 +626,11 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
     await expect(addItem(owner, planId, order.id, fields)).rejects.toMatchObject({
       code: 'order_size_required',
     });
+    await db.menuItemOption.update({ where: { id: item.options[0].id }, data: { isAvailable: false } });
+    await expect(addItem(owner, planId, order.id, fields)).rejects.toMatchObject({
+      code: 'order_size_required',
+    });
+    await db.menuItemOption.update({ where: { id: item.options[0].id }, data: { isAvailable: true } });
     const edited = await addItem(owner, planId, order.id, { ...fields, optionIds: [item.options[0].id] });
     const line = edited.items.find((entry) => entry.menuItemId === item.id)!;
     await expect(updateItem(owner, planId, order.id, line.id, { optionIds: [] })).rejects.toMatchObject({

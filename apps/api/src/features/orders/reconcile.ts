@@ -1,6 +1,6 @@
 import { HttpError } from '@/lib/http';
 import type { OrderInput, Message } from './ai';
-import type { CatalogItem } from './pricing';
+import { requiresSize, type CatalogItem } from './pricing';
 import {
   capacityExceeded,
   MAX_ORDER_AMBIGUITIES,
@@ -82,7 +82,7 @@ function nonOrder(message: Message) {
 function sizeIds(item: CatalogItem, size: Size | undefined) {
   const labels = { s: /^(?:size )?(s|nho)( |$)/, m: /^(?:size )?(m|vua)( |$)/, l: /^(?:size )?(l|lon)( |$)/ };
   const options = item.options.filter((option) => option.optionType === 'SIZE');
-  if (!size) return options.length === 0 ? [] : undefined;
+  if (!size) return requiresSize(item) ? undefined : [];
   const matches = options.filter((option) => labels[size].test(normalizeName(option.name)));
   return matches.length === 1 ? [matches[0].id] : undefined;
 }
@@ -481,7 +481,7 @@ export function requireGeneratedSizes(data: OrderInput, reviewed: Output): Outpu
   for (const line of output.lines) {
     const item = data.catalog.find((entry) => entry.id === line.menuItemId);
     const sizes = item?.options.filter((option) => option.optionType === 'SIZE') ?? [];
-    if (!sizes.length || sizes.some((option) => line.optionIds.includes(option.id))) {
+    if (!item || !requiresSize(item) || sizes.some((option) => line.optionIds.includes(option.id))) {
       kept.push(line);
       continue;
     }
@@ -496,7 +496,7 @@ export function requireGeneratedSizes(data: OrderInput, reviewed: Output): Outpu
       memberId: line.memberId,
       sourceMessageId: source.messageId,
       question:
-        'Vui lòng xác nhận size của ' + item!.name.slice(0, 400) + ' (số lượng ' + line.quantity + ').',
+        'Vui lòng xác nhận size của ' + item.name.slice(0, 400) + ' (số lượng ' + line.quantity + ').',
       candidateMenuItemIds: [line.menuItemId],
     });
   }

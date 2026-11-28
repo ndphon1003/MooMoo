@@ -8,6 +8,7 @@ export type CatalogItem = {
   merchantName?: string | null;
   name: string;
   basePrice: string;
+  requiresSize?: boolean;
   options: {
     id: string;
     name: string;
@@ -15,6 +16,10 @@ export type CatalogItem = {
     additionalPrice: string;
   }[];
 };
+
+export function requiresSize(item: CatalogItem) {
+  return item.requiresSize === true || item.options.some((option) => option.optionType === 'SIZE');
+}
 
 export function priceItem(line: ItemInput, catalog: CatalogItem[], memberIds: string[]) {
   const item = catalog.find((entry) => entry.id === line.menuItemId);
@@ -27,7 +32,7 @@ export function priceItem(line: ItemInput, catalog: CatalogItem[], memberIds: st
   });
   const selectedSizeCount = options.filter((option) => option.optionType === 'SIZE').length;
   if (selectedSizeCount > 1) throw badRequest('Select at most one size');
-  if (item.options.some((option) => option.optionType === 'SIZE') && selectedSizeCount !== 1) {
+  if (requiresSize(item) && selectedSizeCount !== 1) {
     throw badRequest('Explicitly select a size for this item', 'order_size_required');
   }
   const unitPrice = options.reduce(
