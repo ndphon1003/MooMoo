@@ -281,4 +281,89 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
       { processingStatus: 'FAILED', items: [] },
     ]);
   });
+
+  it('requires explicit resolution fields, updates a size-bearing item in place and blocks stale confirmation', async () => {
+    const { planId, context, menuId } = await newPlan();
+    const items = await db.menuItem.findMany({ where: { menuId }, orderBy: { name: 'asc' } });
+    const firstItem = items.find((entry) => entry.name === 'Mì bò')!;
+    const secondItem = items.find((entry) => entry.name === 'Trà')!;
+    const small = await db.menuItemOption.create({
+      data: { menuItemId: firstItem.id, name: 'Nhỏ', optionType: 'SIZE', additionalPrice: 0n },
+    });
+    const medium = await db.menuItemOption.create({
+      data: { menuItemId: firstItem.id, name: 'Vừa', optionType: 'SIZE', additionalPrice: 5000n },
+    });
+    const secondSmall = await db.menuItemOption.create({
+      data: { menuItemId: secondItem.id, name: 'Nhỏ', optionType: 'SIZE', additionalPrice: 0n },
+    });
+    const first = await post(context, owner, 'Cho mình 1 Mì bò size S');
+    const second = await post(context, owner, 'Cho mình thêm 1 Trà size S');
+    const change = await post(context, owner, 'Đổi của tôi thành size vừa');
+    await enableConsent();
+    const output: Output = {
+      lines: [
+        { memberId: buyerMemberId, menuItemId: firstItem.id, quantity: 1, optionIds: [small.id], note: null, isChanged: false, sources: [{ messageId: first, sourceType: 'REQUEST' }] },
+        { memberId: buyerMemberId, menuItemId: secondItem.id, quantity: 1, optionIds: [secondSmall.id], note: null, isChanged: false, sources: [{ messageId: second, sourceType: 'REQUEST' }] },
+      ],
+      needsChoice: [{ memberId: buyerMemberId, sourceMessageId: change, question: 'Chọn món cần đổi', candidateMenuItemIds: [firstItem.id, secondItem.id] }],
+    };
+    send.mockResolvedValueOnce(toolReply('build_order', output)).mockResolvedValueOnce(toolReply('review_order', {
+      ...output,
+      coverage: [first, second, change].map((messageId) => ({ messageId, disposition: 'REPRESENTED', relatedMessageId: null })),
+    }));
+    const response = await generate(request('POST', owner, {}), context);
+    expect(response.status).toBe(200);
+    const { order } = await response.json();
+    const item = order.items.find((entry: { menuItemId: string }) => entry.menuItemId === firstItem.id);
+    const ambiguity = order.ambiguities[0];
+    expect(ambiguity.requestDetails).toMatchObject({ actionHint: 'UPDATE', size: 'M' });
+    await expect(resolveAmbiguity(owner, planId, order.id, ambiguity.id, {
+      action: 'ADD', menuItemId: item.menuItemId, quantity: 1, optionIds: [medium.id],
+    })).rejects.toMatchObject({ status: 400 });
+    await expect(resolveAmbiguity(owner, planId, order.id, ambiguity.id, {
+      action: 'UPDATE', targetOrderItemId: item.id, menuItemId: item.menuItemId, optionIds: [medium.id],
+    })).rejects.toMatchObject({ status: 400 });
+    await expect(resolveAmbiguity(owner, planId, order.id, ambiguity.id, {
+      action: 'UPDATE', targetOrderItemId: item.id, menuItemId: item.menuItemId, quantity: 1, optionIds: [],
+    })).rejects.toMatchObject({ status: 400 });
+    const updated = await resolveAmbiguity(owner, planId, order.id, ambiguity.id, {
+      action: 'UPDATE', targetOrderItemId: item.id, menuItemId: item.menuItemId, quantity: 1, optionIds: [medium.id],
+    });
+    expect(updated.items).toHaveLength(2);
+    expect(updated.subtotal).toBe('85000');
+    expect(updated.items.find((entry) => entry.id === item.id)).toMatchObject({ id: item.id, quantity: 1, sources: expect.arrayContaining([{ orderItemId: item.id, messageId: change, sourceType: 'CHANGE' }]) });
+    const newer = await db.order.create({
+      data: { planId, version: 2, status: 'DRAFT', processingStatus: 'READY', lastProcessedMessageId: change, orderMenus: { create: { menuId } } },
+    });
+    const orderContext = { params: Promise.resolve({ planId, orderId: order.id }) };
+    const stale = await confirm(request('POST', owner), orderContext);
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ error: { code: 'stale_order_version' } });
+    await db.order.update({ where: { id: newer.id }, data: { processingStatus: 'FAILED' } });
+    expect((await confirm(request('POST', owner), orderContext)).status).toBe(200);
+  });
+
+  it('recovers an oversized history with a deliberately selected start and persists the selection', async () => {
+    const { planId, context } = await newPlan();
+    await db.planMessage.createMany({
+      data: Array.from({ length: 201 }, (_, i) => ({
+        planId, senderMemberId: buyerMemberId, content: 'Chào ' + i, createdAt: new Date(i * 1000),
+      })),
+    });
+    const start = await post(context, owner, 'Cho mình 1 Mì bò');
+    await enableConsent();
+    const blocked = await generate(request('POST', owner, {}), context);
+    expect(blocked.status).toBe(400);
+    expect(await blocked.json()).toMatchObject({ error: { code: 'order_history_limit' } });
+    expect(send).not.toHaveBeenCalled();
+    mockInference([start]);
+    const response = await generate(request('POST', owner, { fromMessageId: start, acknowledgeExcludedHistory: true }), context);
+    expect(response.status).toBe(200);
+    const { order } = await response.json();
+    expect(order).toMatchObject({ historyStartMessageId: start, lastProcessedMessageId: start, subtotal: '45000' });
+    mockInference([start]);
+    const next = await regenerate(request('POST', owner, {}), { params: Promise.resolve({ planId, orderId: order.id }) });
+    expect(next.status).toBe(200);
+    expect(await next.json()).toMatchObject({ order: { historyStartMessageId: start, version: 2 } });
+  });
 });

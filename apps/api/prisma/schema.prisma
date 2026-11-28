@@ -240,6 +240,7 @@ model PlanMessage {
   sender GroupMember? @relation(fields: [senderMemberId], references: [id])
 
   ordersProcessedUpTo Order[]
+  ordersStartedAt     Order[] @relation("OrderHistoryStart")
   orderItemSources    OrderItemSource[]
   orderAmbiguities    OrderAmbiguity[]
 
@@ -343,8 +344,9 @@ model Order {
   status                 String    @default("DRAFT")
   /// PENDING | PROCESSING | READY | FAILED
   processingStatus       String    @default("PENDING") @map("processing_status")
-  /// Last plan message the AI has read, so the next run only reads newer ones.
+  /// Last USER message in the generation snapshot; regeneration replays the selected history.
   lastProcessedMessageId String?   @map("last_processed_message_id") @db.Uuid
+  historyStartMessageId  String?   @map("history_start_message_id") @db.Uuid
   confirmedByMemberId    String?   @map("confirmed_by_member_id") @db.Uuid
   confirmedAt            DateTime? @map("confirmed_at") @db.Timestamptz(6)
   createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -353,6 +355,7 @@ model Order {
   plan                 Plan             @relation(fields: [planId], references: [id])
   orderMenus           OrderMenu[]
   lastProcessedMessage PlanMessage?     @relation(fields: [lastProcessedMessageId], references: [id])
+  historyStartMessage   PlanMessage?     @relation("OrderHistoryStart", fields: [historyStartMessageId], references: [id], onDelete: Restrict)
   confirmedBy          GroupMember?     @relation(fields: [confirmedByMemberId], references: [id])
   items                OrderItem[]
   ambiguities          OrderAmbiguity[]
@@ -361,6 +364,7 @@ model Order {
   @@unique([planId, version])
   @@index([planId, status])
   @@index([lastProcessedMessageId])
+  @@index([historyStartMessageId])
   @@index([confirmedByMemberId])
   @@map("orders")
 }
@@ -432,6 +436,7 @@ model OrderAmbiguity {
   sourceMessageId String?   @map("source_message_id") @db.Uuid
   question        String
   candidates      Json
+  requestDetails  Json?     @map("request_details")
   resolution      Json?
   /// OPEN | RESOLVED
   status          String    @default("OPEN")

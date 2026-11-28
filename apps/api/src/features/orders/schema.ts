@@ -20,15 +20,26 @@ export const itemInput = z
   })
   .strict();
 
-export const generationInput = z.object({}).strict();
-export const resolutionInput = z
-  .object({
-    menuItemId: uuid.nullable(),
-    optionIds: z.array(uuid).max(20).default([]),
-    quantity: z.number().int().min(1).max(100).default(1),
-    note: z.string().trim().max(500).nullable().optional(),
-  })
-  .strict();
+export const generationInput = z.union([
+  z.object({}).strict(),
+  z.object({ fromMessageId: uuid, acknowledgeExcludedHistory: z.literal(true) }).strict(),
+]);
+const resolutionFields = {
+  menuItemId: uuid,
+  optionIds: z.array(uuid).max(20),
+  quantity: z.number().int().min(1).max(100),
+  note: z.string().trim().max(500).nullable().optional(),
+};
+export const resolutionInput = z.union([
+  z.discriminatedUnion('action', [
+    z.object({ action: z.literal('ADD'), ...resolutionFields }).strict(),
+    z.object({ action: z.literal('UPDATE'), targetOrderItemId: uuid, ...resolutionFields }).strict(),
+    z.object({ action: z.literal('REMOVE'), targetOrderItemId: uuid }).strict(),
+    z.object({ action: z.literal('DISMISS') }).strict(),
+  ]),
+  // Backward-compatible explicit rejection only. Legacy implicit ADD is unsafe.
+  z.object({ menuItemId: z.null() }).strict().transform(() => ({ action: 'DISMISS' as const })),
+]);
 
 export const outputSchema = z
   .object({

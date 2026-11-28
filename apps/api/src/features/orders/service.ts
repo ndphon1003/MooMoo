@@ -6,6 +6,7 @@ import { requireAiConsent } from '@/features/groups';
 import { buildOrder, fixtureChat, type OrderInput } from './ai';
 import { priceItem, type CatalogItem } from './pricing';
 import { assertCredentialFree } from './credential-guard';
+import { ambiguityDetails, classifyAction } from './reconcile';
 import { generationInput, input, itemInput, resolutionInput, uuid, type Output } from './schema';
 
 type Tx = Omit<typeof db, '$connect' | '$disconnect' | '$on' | '$transaction' | '$extends'>;
@@ -103,7 +104,7 @@ async function latestMessage(tx: Tx, planId: string) {
   });
 }
 
-async function prepare(tx: Tx, userId: string, planId: string, testMode: boolean) {
+async function prepare(tx: Tx, userId: string, planId: string, testMode: boolean, fromMessageId?: string) {
   const { plan } = await access(tx, userId, planId, true);
   if (!testMode) await requireAiConsent(tx, plan.groupId);
   const { menuIds, catalog } = await catalogFor(tx, planId);
@@ -111,19 +112,24 @@ async function prepare(tx: Tx, userId: string, planId: string, testMode: boolean
   if (catalog.length > 500) throw badRequest('Too many available menu items for one order');
   const members = await activeMembers(tx, plan.groupId);
   if (testMode) {
+    if (fromMessageId) throw badRequest('History selection is only available for real chat');
     const ids = [plan.buyerMemberId, ...members.filter((m) => m.id !== plan.buyerMemberId).map((m) => m.id)];
     const data = fixtureChat(catalog, ids);
-    if (JSON.stringify(data).length > 100000) throw badRequest('Order AI input is too large');
+    if (JSON.stringify(data).length > 100000) throw badRequest('Order AI input exceeds 100000 characters; select a shorter history or use a new plan', 'order_input_limit');
     assertCredentialFree(data);
     return { data, menuIds, cursor: null };
   }
+  if (fromMessageId && !(await tx.planMessage.findFirst({ where: { id: fromMessageId, planId, type: 'USER' }, select: { id: true } }))) {
+    throw badRequest('History start must be a USER message in this plan', 'invalid_history_start');
+  }
   const messages = await tx.planMessage.findMany({
     where: { planId, type: 'USER' },
+    ...(fromMessageId ? { cursor: { id: fromMessageId } } : {}),
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     take: 201,
     select: { id: true, senderMemberId: true, content: true, createdAt: true },
   });
-  if (messages.length > 200) throw badRequest('Too many plan messages for one order');
+  if (messages.length > 200) throw badRequest('Select a history start and acknowledge excluded earlier messages, or use a new plan (maximum 200 messages)', 'order_history_limit');
   const memberIds = new Set(members.map((m) => m.id));
   const data: OrderInput = {
     catalog,
@@ -183,16 +189,30 @@ function testModeEnabled() {
   return true;
 }
 
-export async function generateOrder(userId: string, planId: string, body: unknown = {}, previousId?: string) {
-  input(generationInput, body);
+export async function generateOrder(
+  userId: string,
+  planId: string,
+  body: unknown = {},
+  previousId?: string,
+  signal?: AbortSignal,
+) {
+  const selection = input(generationInput, body);
+  function checkCancelled() {
+    if (signal?.aborted) throw new HttpError(408, 'order_request_cancelled', 'Order request was cancelled');
+  }
+  checkCancelled();
   const testMode = testModeEnabled();
   const prepared = await transaction(async (tx) => {
-    const snapshot = await prepare(tx, userId, planId, testMode);
+    // Check access before looking up an existing version or its selected history.
+    await access(tx, userId, planId, true);
+    let fromMessageId = 'fromMessageId' in selection ? selection.fromMessageId : undefined;
     if (previousId) {
       const previous = await findOrder(tx, planId, previousId);
       if (previous.status === 'SUPERSEDED') throw conflict('Order is superseded');
+      fromMessageId ??= previous.historyStartMessageId ?? undefined;
     }
-    if (testMode) return { ...snapshot, orderId: null };
+    const snapshot = await prepare(tx, userId, planId, testMode, fromMessageId);
+    if (testMode) return { ...snapshot, orderId: null, fromMessageId };
     const now = Date.now();
     await tx.order.updateMany({
       where: {
@@ -217,10 +237,11 @@ export async function generateOrder(userId: string, planId: string, body: unknow
         planId,
         version: (last?.version ?? 0) + 1,
         processingStatus: 'PROCESSING',
+        historyStartMessageId: fromMessageId,
         orderMenus: { create: snapshot.menuIds.map((menuId) => ({ menuId })) },
       },
     });
-    return { ...snapshot, orderId: order.id };
+    return { ...snapshot, orderId: order.id, fromMessageId };
   });
   try {
     const beforeInference = testMode
@@ -230,7 +251,9 @@ export async function generateOrder(userId: string, planId: string, body: unknow
             const { plan } = await access(tx, userId, planId, true);
             await requireAiConsent(tx, plan.groupId);
           });
-    const { output, provider } = await buildOrder(prepared.data, beforeInference);
+    checkCancelled();
+    const { output, provider } = await buildOrder(prepared.data, beforeInference, signal);
+    checkCancelled();
     const result = validateResult(prepared.data, output);
     if (!prepared.orderId) {
       return {
@@ -248,7 +271,8 @@ export async function generateOrder(userId: string, planId: string, body: unknow
     }
     const orderId = prepared.orderId;
     return await transaction(async (tx) => {
-      const current = await prepare(tx, userId, planId, false);
+      checkCancelled();
+      const current = await prepare(tx, userId, planId, false, prepared.fromMessageId);
       const snapshot = { data: prepared.data, menuIds: prepared.menuIds, cursor: prepared.cursor };
       if (JSON.stringify(current) !== JSON.stringify(snapshot)) {
         throw conflict('Plan messages or menu changed during generation; retry');
@@ -268,9 +292,11 @@ export async function generateOrder(userId: string, planId: string, body: unknow
             sourceMessageId: entry.sourceMessageId,
             question: entry.question,
             candidates: entry.candidateMenuItemIds,
+            requestDetails: ambiguityDetails(prepared.data, entry),
           },
         });
       }
+      checkCancelled();
       const order = await tx.order.update({
         where: { id: orderId },
         data: { processingStatus: 'READY', lastProcessedMessageId: prepared.cursor },
@@ -432,6 +458,7 @@ export async function deleteItem(userId: string, planId: string, orderId: string
     if (order.ambiguities.some((a) => a.orderItemId === itemId && a.status === 'OPEN')) {
       throw conflict('Resolve the ambiguity first');
     }
+    await tx.orderAmbiguity.updateMany({ where: { orderId, orderItemId: itemId }, data: { orderItemId: null } });
     await tx.orderItemSource.deleteMany({ where: { orderItemId: itemId } });
     await tx.orderItem.delete({ where: { id: itemId } });
     return refresh(tx, planId, orderId);
@@ -453,28 +480,78 @@ export async function resolveAmbiguity(
     if (!ambiguity) throw notFound('Order ambiguity not found');
     if (ambiguity.status !== 'OPEN') throw conflict('Ambiguity already resolved');
     let orderItemId = ambiguity.orderItemId;
-    if (orderItemId) throw conflict('Linked ambiguity requires regeneration');
-    if (choice.menuItemId) {
+    const source = ambiguity.sourceMessageId
+      ? await tx.planMessage.findFirst({
+          where: { id: ambiguity.sourceMessageId, planId, type: 'USER', senderMemberId: ambiguity.memberId },
+          select: { content: true },
+        })
+      : null;
+    if (ambiguity.sourceMessageId && !source) throw conflict('Ambiguity source is no longer valid');
+    const actionHint = source ? classifyAction(source.content) : 'UNKNOWN';
+    if (choice.action === 'ADD' && (orderItemId || actionHint === 'UPDATE' || actionHint === 'REMOVE')) {
+      throw badRequest('This request changes an existing item; choose UPDATE, REMOVE or DISMISS');
+    }
+    if (choice.action === 'UPDATE' || choice.action === 'REMOVE') {
+      const target = order.items.find((line) => line.id === choice.targetOrderItemId);
+      if (!target || target.memberId !== ambiguity.memberId || (orderItemId && orderItemId !== target.id)) {
+        throw badRequest('Target must be an item of this member in this order');
+      }
+      if (order.ambiguities.some((entry) => entry.id !== ambiguityId && entry.orderItemId === target.id && entry.status === 'OPEN')) {
+        throw conflict('Resolve other linked choices first');
+      }
+      orderItemId = target.id;
+      if (choice.action === 'REMOVE') {
+        // Preserve the resolution audit (including target ID and sourceMessageId), not a dangling FK.
+        await tx.orderAmbiguity.updateMany({ where: { orderId, orderItemId: target.id }, data: { orderItemId: null } });
+        await tx.orderItemSource.deleteMany({ where: { orderItemId: target.id } });
+        await tx.orderItem.delete({ where: { id: target.id } });
+        orderItemId = null;
+      }
+    }
+    if (choice.action === 'ADD' || choice.action === 'UPDATE') {
       if (
         Array.isArray(ambiguity.candidates) &&
         ambiguity.candidates.length &&
         !ambiguity.candidates.includes(choice.menuItemId)
-      )
+      ) {
         throw badRequest('Select a candidate menu item');
+      }
       const { catalog } = await catalogFor(tx, planId, linkedMenus(order));
       const members = await activeMembers(tx, plan.groupId);
+      const item = catalog.find((entry) => entry.id === choice.menuItemId);
+      const requestedSize = ambiguity.requestDetails && typeof ambiguity.requestDetails === 'object' &&
+        !Array.isArray(ambiguity.requestDetails) ? ambiguity.requestDetails.size : undefined;
+      if (requestedSize && item && !item.options.some((option) => option.optionType === 'SIZE')) {
+        throw badRequest('Requested size is missing from the menu; correct the menu or dismiss the choice');
+      }
+      if (item?.options.some((option) => option.optionType === 'SIZE') &&
+          !item.options.some((option) => option.optionType === 'SIZE' && choice.optionIds.includes(option.id))) {
+        throw badRequest('Explicitly select a size for this item');
+      }
+      const target = choice.action === 'UPDATE' ? order.items.find((line) => line.id === choice.targetOrderItemId)! : undefined;
       const data = priceItem(
-        { ...choice, memberId: ambiguity.memberId, menuItemId: choice.menuItemId },
+        {
+          memberId: ambiguity.memberId,
+          menuItemId: choice.menuItemId,
+          quantity: choice.quantity,
+          optionIds: choice.optionIds,
+          note: choice.note === undefined ? target?.note : choice.note,
+        },
         catalog,
         members.map((m) => m.id),
       );
-      const line = await tx.orderItem.create({
-        data: { ...data, orderId, isChanged: true },
-      });
+      const line = target
+        ? await tx.orderItem.update({ where: { id: target.id }, data: { ...data, isChanged: true } })
+        : await tx.orderItem.create({ data: { ...data, orderId, isChanged: true } });
       orderItemId = line.id;
       if (ambiguity.sourceMessageId) {
-        await tx.orderItemSource.create({
-          data: { orderItemId, messageId: ambiguity.sourceMessageId, sourceType: 'REQUEST' },
+        const messageId = ambiguity.sourceMessageId;
+        const sourceType = choice.action === 'UPDATE' ? 'CHANGE' : 'REQUEST';
+        // One message may already be attached to this line; preserve the single composite key.
+        await tx.orderItemSource.upsert({
+          where: { orderItemId_messageId: { orderItemId, messageId } },
+          create: { orderItemId, messageId, sourceType },
+          update: { sourceType },
         });
       }
     }
@@ -493,6 +570,19 @@ export async function confirmOrder(userId: string, planId: string, orderId: stri
     const cursor = (await latestMessage(tx, planId))?.id ?? null;
     if (order.status === 'CONFIRMED') return publicOrder(order, cursor);
     if (order.status !== 'DRAFT' || order.processingStatus !== 'READY') throw conflict('Order is not ready');
+    const newer = await tx.order.findFirst({
+      where: {
+        planId,
+        version: { gt: order.version },
+        status: 'DRAFT',
+        OR: [
+          { processingStatus: 'READY' },
+          { processingStatus: { in: ['PENDING', 'PROCESSING'] }, updatedAt: { gte: new Date(Date.now() - 300000) } },
+        ],
+      },
+      select: { id: true },
+    });
+    if (newer) throw conflict('A newer draft exists; refresh the order', 'stale_order_version');
     assertCredentialFree(order);
     if (!order.items.length || order.ambiguities.some((a) => a.status === 'OPEN')) {
       throw conflict('Order is empty or has unresolved choices');

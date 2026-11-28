@@ -49,7 +49,7 @@ context; manual edits on earlier drafts are not automatically carried over. At m
 100k serialized characters and 20 reservations per plan per rolling day. Concurrent generation
 is rejected; stale reservations expire after five minutes. Menu and message snapshots plus
 authorization/consent are checked again before persisting. Buyer access and consent are also rechecked before every Bedrock call (generation, verification and repair). Source IDs must reference real messages.
-Generation/regeneration automatically loads every READY menu in the plan; request body is empty (or {}).
+Generation/regeneration automatically loads every READY menu in the plan. Default body is {}. For an oversized history the buyer may explicitly choose a same-plan USER message with {fromMessageId, acknowledgeExcludedHistory:true}; this intentionally creates a new draft from that message onward, not an incremental merge. The start is stored and inherited by regenerate unless changed. Earlier orders are not carried forward. Never truncate automatically.
 Every order version records its menu IDs in order_menus. Editing uses the linked menus; confirmation
 requires that the current READY menu set still matches the generated version. Duplicate names across
 menus require an explicit choice if the intended item is unclear. Prices and option snapshots come
@@ -94,7 +94,7 @@ limit still fail closed. A missing disposition for unrelated chat may produce an
 Only the corrected lines and needsChoice reach normal validation/pricing/persistence. The internal ledger
 is not persisted or returned. An invalid review triggers one repair using a fixed reason code (schema, source, coverage). If repair fails validation, the API returns 422 invalid_ai_review with
 only the fixed reason, not model data; there is no fallback to the unreviewed draft. The mock provider remains a deterministic fixture helper.
-The calls share a 170-second deadline and each has a 60-second timeout, with no SDK retries. This adds
+The calls share a default 25-second inference deadline (AI_ORDER_TIMEOUT_MS, allowed 5000–120000 ms) with no SDK retries. Client cancellation propagates when the host exposes it; timeouts return 504 and failed reservations are cleaned up. The API remains synchronous and a host terminating the process can still leave a stale reservation. This adds
 latency and token cost; semantic accuracy still needs real-provider evaluation.
 
 ## Credential handling
@@ -133,3 +133,27 @@ A standalone explicit Vietnamese size-only change is reconciled when exactly one
 size-bearing line of the same member is identifiable, no other ambiguity or later substantive turn
 exists, and the requested option exists. Other food, notes, and non-size options are retained.
 Multiple possible targets remain unresolved. The change is recorded as a real CHANGE source.
+
+## Safe ambiguity resolution and deployment
+
+Resolve via PATCH /orders/{orderId}/ambiguities/{ambiguityId} with one explicit action:
+- ADD: {action:"ADD",menuItemId,quantity,optionIds,note?}
+- UPDATE: {action:"UPDATE",targetOrderItemId,menuItemId,quantity,optionIds,note?}
+- REMOVE: {action:"REMOVE",targetOrderItemId}
+- DISMISS: {action:"DISMISS"} (legacy {menuItemId:null} also accepted).
+
+Quantity and optionIds must be provided for ADD/UPDATE, including [] for an item without options.
+Sized items require an explicit SIZE. UPDATE preserves the existing note unless explicitly replaced,
+updates the existing line and records CHANGE. REMOVE deletes the target, retains the resolution audit.
+Target IDs must belong to the same order and member. Obvious standalone change/cancel messages cannot
+be resolved as ADD. requestDetails contains conservative structured hints; null/unknown means the buyer
+must verify. Do not treat hints as authorization. Older draft versions cannot be confirmed while a newer
+READY or non-expired processing draft exists; FAILED versions do not block recovery.
+
+Migration 014 adds nullable history_start_message_id and request_details. Existing migrations are unchanged.
+Before migration 011 on an existing database: coordinate downtime, stop old API instances, verify backup,
+set ORDER_SCHEMA_CUTOVER_APPROVED=true only during that deployment, run pnpm --filter api db:deploy with
+correct environment, regenerate Prisma client, deploy all updated API instances, then remove the flag.
+The deployment script checks the legacy orders.menu_id column and blocks unapproved cutovers; it cannot
+make older binaries compatible with the multi-menu schema. Direct Prisma CLI bypasses the guard, so do not
+use it for a shared database during rollout. A fresh database and already-migrated databases need no flag.
