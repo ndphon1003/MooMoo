@@ -155,7 +155,7 @@ async function groupPlans(groupId: string) {
 type ActivityPerson = ReturnType<typeof person>;
 export type Activity = {
   id: string;
-  /** GROUP_CREATED | PLAN_CREATED | BILL_CONFIRMED | PAYMENT | REMINDER */
+  /** GROUP_CREATED | MEMBER_JOINED | PLAN_CREATED | BILL_CONFIRMED | PAYMENT | REMINDER */
   type: string;
   at: Date;
   actor: ActivityPerson | null;
@@ -175,9 +175,17 @@ async function recentActivity(
   group: { id: string; createdAt: Date; createdById: string; members: Person[] },
 ): Promise<Activity[]> {
   const take = ACTIVITY_LIMIT;
-  const [creator, plans, bills, payments, reminders] = await Promise.all([
+  const [creator, joins, plans, bills, payments, reminders] = await Promise.all([
     group.members.find((m) => m.userId === group.createdById) ??
       db.groupMember.findFirst({ where: { groupId, userId: group.createdById }, select: personSelect }),
+    // GR-03: members who joined after the group was created (by invite link). Members added at
+    // creation share the group's timestamp, since both rows come from one transaction.
+    db.groupMember.findMany({
+      where: { groupId, status: 'ACTIVE', joinedAt: { gt: group.createdAt } },
+      select: { ...personSelect, joinedAt: true },
+      orderBy: { joinedAt: 'desc' },
+      take,
+    }),
     db.plan.findMany({
       where: { groupId, status: { not: 'CANCELLED' } },
       select: { id: true, title: true, createdAt: true, createdBy: { select: personSelect } },
@@ -239,6 +247,15 @@ async function recentActivity(
       amount: null,
       planTitle: null,
     },
+    ...joins.map((m) => ({
+      id: `joined:${m.id}`,
+      type: 'MEMBER_JOINED',
+      at: m.joinedAt,
+      actor: person(m),
+      counterpart: null,
+      amount: null,
+      planTitle: null,
+    })),
     ...plans.map((p) => ({
       id: `plan:${p.id}`,
       type: 'PLAN_CREATED',
