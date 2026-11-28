@@ -1,0 +1,15 @@
+DS-02 mobile · ./gradlew :shared:testDebugUnitTest :composeApp:assembleDebug (JDK 17) → BUILD SUCCESSFUL
+
+app.moomoo.shared.core.money.MoneyTest: 1 tests, 0 failures, 0 errors
+app.moomoo.shared.core.network.ApiClientTest: 6 tests, 0 failures, 0 errors
+app.moomoo.shared.core.session.SessionStoreTest: 5 tests, 0 failures, 0 errors
+app.moomoo.shared.feature.groups.GroupRepositoryTest: 8 tests, 0 failures, 0 errors
+app.moomoo.shared.feature.groups.GroupTextTest: 3 tests, 0 failures, 0 errors
+app.moomoo.shared.feature.groups.InvitationTest: 5 tests, 0 failures, 0 errors
+app.moomoo.shared.feature.home.DebtTotalsTest: 3 tests, 0 failures, 0 errors
+app.moomoo.shared.feature.home.HomeTasksTest: 3 tests, 0 failures, 0 errors
+app.moomoo.shared.feature.status.ServerStatusRepositoryTest: 2 tests, 0 failures, 0 errors
+app.moomoo.shared.feature.users.AuthRepositoryTest: 7 tests, 0 failures, 0 errors
+app.moomoo.shared.feature.users.ProfileRepositoryTest: 6 tests, 0 failures, 0 errors
+
+Total: 49 tests, 0 failures
