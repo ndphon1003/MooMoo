@@ -1,0 +1,36 @@
+name: Temporary order formatting
+on:
+  push:
+    branches: [backend/ai-order-management]
+permissions:
+  contents: read
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prettier --write apps/api/src/features/orders apps/api/src/features/menus/prompt.ts
+      - name: Export formatting-only source changes
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const { execFileSync } = require('node:child_process');
+          const names = execFileSync('git', ['diff', '--name-only', '--', 'apps/api/src/features/orders', 'apps/api/src/features/menus/prompt.ts'], { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
+          for (const name of names) {
+            if (!/^apps\/api\/src\/features\/(?:orders\/[a-z.-]+\.(?:ts|md)|menus\/prompt\.ts)$/i.test(name)) throw new Error('Unexpected file');
+            const chunks = fs.readFileSync(name).toString('base64').match(/.{1,1000}/g) || [];
+            for (let index = 0; index < chunks.length; index++) console.log('ORDER_FORMAT ' + JSON.stringify({ name, index, total: chunks.length, chunk: chunks[index] }));
+          }
+          NODE
+      - run: pnpm --filter api typecheck
+      - run: pnpm exec vitest run apps/api/src/features/orders

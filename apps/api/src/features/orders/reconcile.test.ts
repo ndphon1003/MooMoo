@@ -119,6 +119,26 @@ describe('explicit catalog and temporal reconciliation', () => {
     expect(fixed.needsChoice).toHaveLength(1);
   });
 
+  it('corrects a historical copy even when the AI cited the right message but selected the later item', () => {
+    const { data, output } = scenario();
+    output.needsChoice = output.needsChoice.filter((entry) => entry.sourceMessageId !== 'highlands-3');
+    output.lines.push({
+      memberId: members[1],
+      menuItemId: id(11),
+      quantity: 1,
+      optionIds: [id(112)],
+      note: null,
+      isChanged: false,
+      sources: [
+        { messageId: 'highlands-2', sourceType: 'REFERENCE' },
+        { messageId: 'highlands-3', sourceType: 'REQUEST' },
+      ],
+    });
+    const fixed = reconcileExplicitRequests(data, output);
+    expect(fixed.lines.find((line) => line.memberId === members[1] && line.menuItemId === id(10)))
+      .toMatchObject({ optionIds: [id(102)] });
+  });
+
   it('does not restore an earlier request after a later uncertain update', () => {
     const { data, output } = scenario();
     data.messages.push({

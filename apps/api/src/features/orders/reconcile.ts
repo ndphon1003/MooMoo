@@ -93,7 +93,7 @@ export function reconcileExplicitRequests(data: OrderInput, reviewed: Output): O
     const history = histories.get(message.memberId) ?? [];
     history.push(message);
     histories.set(message.memberId, history);
-    if (!request) continue;
+    if (!request && !copy) continue;
 
     // A later update, cancellation, or unclear message may change this request. Leave it to AI.
     const later = data.messages.slice(index + 1).filter((entry) => entry.memberId === message.memberId);
@@ -102,19 +102,37 @@ export function reconcileExplicitRequests(data: OrderInput, reviewed: Output): O
       ownSources(line).some((source) => source.messageId === message.id),
     );
     if (related.length > 1 || related.some((line) => ownSources(line).length !== 1)) continue;
+    if (!request) {
+      if (output.needsChoice.some((entry) => entry.sourceMessageId === message.id)) continue;
+      if (output.needsChoice.length >= 100) continue;
+      output.lines = output.lines.filter((line) => !related.includes(line));
+      output.needsChoice.push({
+        memberId: message.memberId,
+        sourceMessageId: message.id,
+        question: 'Vui lòng xác nhận món được gọi giống vì chưa xác định chắc chắn đơn tại thời điểm đó.',
+        candidateMenuItemIds: [],
+      });
+      continue;
+    }
     const options = candidates(data.catalog, request.name);
     if (!options.length) continue;
     // A copy can only be reconstructed from a unique, earlier direct request, not from a family name.
-    if (copy && options.length !== 1) continue;
+    // Shared-name families remain ambiguous even if the request refers to another member.
     const item = options.length === 1 ? options[0] : undefined;
     const selected = item ? sizeIds(item, request.size) : undefined;
     const existingChoices = output.needsChoice.filter((entry) => entry.sourceMessageId === message.id);
     const current = related[0];
     if (item && selected !== undefined) {
       // Do not discard explicit non-size options or notes that the AI found.
-      if (current?.note || current?.optionIds.some((id) =>
-        !item.options.some((option) => option.id === id && option.optionType === 'SIZE'),
-      )) continue;
+      const currentItem = current && data.catalog.find((entry) => entry.id === current.menuItemId);
+      if (
+        current?.note ||
+        current?.optionIds.some(
+          (id) => !currentItem?.options.some((option) => option.id === id && option.optionType === 'SIZE'),
+        )
+      ) {
+        continue;
+      }
       const line: Line = {
         memberId: message.memberId,
         menuItemId: item.id,
