@@ -1030,47 +1030,71 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
     const reorder = await post(context, owner, 'Cho mình thêm 1 trà');
     await enableConsent();
     const line = (menuItemId: string, messageId: string): Output['lines'][number] => ({
-      memberId: buyerMemberId, menuItemId, quantity: 1, optionIds: [], isChanged: false,
+      memberId: buyerMemberId,
+      menuItemId,
+      quantity: 1,
+      optionIds: [],
+      isChanged: false,
       sources: [{ messageId, sourceType: 'REQUEST' }],
     });
-    const output = { lines: [line(tea.id, first), line(noodle.id, first), line(tea.id, reorder)], needsChoice: [] };
-    send.mockResolvedValueOnce(toolReply('build_order', output)).mockResolvedValueOnce(toolReply('review_order', {
-      ...output, coverage: [
-        { messageId: first, disposition: 'REPRESENTED', relatedMessageId: null },
-        { messageId: change, disposition: 'CANCEL_OR_UPDATE', relatedMessageId: first },
-        { messageId: cancel, disposition: 'CANCEL_OR_UPDATE', relatedMessageId: change },
-        { messageId: reorder, disposition: 'REPRESENTED', relatedMessageId: null },
-      ],
-    }));
+    const output = {
+      lines: [line(tea.id, first), line(noodle.id, first), line(tea.id, reorder)],
+      needsChoice: [],
+    };
+    send.mockResolvedValueOnce(toolReply('build_order', output)).mockResolvedValueOnce(
+      toolReply('review_order', {
+        ...output,
+        coverage: [
+          { messageId: first, disposition: 'REPRESENTED', relatedMessageId: null },
+          { messageId: change, disposition: 'CANCEL_OR_UPDATE', relatedMessageId: first },
+          { messageId: cancel, disposition: 'CANCEL_OR_UPDATE', relatedMessageId: change },
+          { messageId: reorder, disposition: 'REPRESENTED', relatedMessageId: null },
+        ],
+      }),
+    );
     const response = await generate(request('POST', owner, {}), context);
     expect(response.status).toBe(200);
     const { order } = await response.json();
     expect(order.items).toHaveLength(2);
-    expect(order.items.find((entry: { menuItemId: string }) => entry.menuItemId === tea.id).sourceMessageIds).toEqual([reorder]);
+    expect(
+      order.items.find((entry: { menuItemId: string }) => entry.menuItemId === tea.id).sourceMessageIds,
+    ).toEqual([reorder]);
     expect(order.subtotal).toBe('80000');
     expect(order.ambiguities).toEqual([]);
     expect(send).toHaveBeenCalledTimes(2);
-    expect((await confirmLatest({ params: Promise.resolve({ planId, orderId: order.id }) })).status).toBe(200);
+    expect((await confirmLatest({ params: Promise.resolve({ planId, orderId: order.id }) })).status).toBe(
+      200,
+    );
   });
 
   it.each([
-    ['Cho mình 10 ly trà', '350000', 10], ['Cho mình 10 trà', '350000', 10], ['Cho mình 2 phần bánh', '40000', 2],
-  ] as const)('recovers explicit omitted requests despite NON_ORDER coverage: %s', async (content, subtotal, quantity) => {
-    const { planId, context, menuId } = await newPlan();
-    await db.menuItem.create({ data: { menuId, name: 'Bánh', basePrice: 20000n } });
-    const first = await post(context, owner, content);
-    await enableConsent();
-    const output = { lines: [], needsChoice: [] };
-    send.mockResolvedValueOnce(toolReply('build_order', output)).mockResolvedValueOnce(toolReply('review_order', {
-      ...output, coverage: [{ messageId: first, disposition: 'NON_ORDER', relatedMessageId: null }],
-    }));
-    const response = await generate(request('POST', owner, {}), context);
-    expect(response.status).toBe(200);
-    const { order } = await response.json();
-    expect(order.items).toMatchObject([{ quantity, sourceMessageIds: [first] }]);
-    expect(order.subtotal).toBe(subtotal);
-    expect(order.ambiguities).toEqual([]);
-    expect(send).toHaveBeenCalledTimes(2);
-    expect((await confirmLatest({ params: Promise.resolve({ planId, orderId: order.id }) })).status).toBe(200);
-  });
+    ['Cho mình 10 ly trà', '350000', 10],
+    ['Cho mình 10 trà', '350000', 10],
+    ['Cho mình 2 phần bánh', '40000', 2],
+  ] as const)(
+    'recovers explicit omitted requests despite NON_ORDER coverage: %s',
+    async (content, subtotal, quantity) => {
+      const { planId, context, menuId } = await newPlan();
+      await db.menuItem.create({ data: { menuId, name: 'Bánh', basePrice: 20000n } });
+      const first = await post(context, owner, content);
+      await enableConsent();
+      const output = { lines: [], needsChoice: [] };
+      send.mockResolvedValueOnce(toolReply('build_order', output)).mockResolvedValueOnce(
+        toolReply('review_order', {
+          ...output,
+          coverage: [{ messageId: first, disposition: 'NON_ORDER', relatedMessageId: null }],
+        }),
+      );
+      const response = await generate(request('POST', owner, {}), context);
+      expect(response.status).toBe(200);
+      const { order } = await response.json();
+      expect(order.items).toMatchObject([{ quantity, sourceMessageIds: [first] }]);
+      expect(order.subtotal).toBe(subtotal);
+      expect(order.ambiguities).toEqual([]);
+      expect(send).toHaveBeenCalledTimes(2);
+      expect((await confirmLatest({ params: Promise.resolve({ planId, orderId: order.id }) })).status).toBe(
+        200,
+      );
+    },
+  );
 });

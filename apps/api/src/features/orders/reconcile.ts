@@ -27,9 +27,11 @@ type Line = Output['lines'][number];
 
 // Shared narrow grammar for review coverage and deterministic reconstruction.
 // A quantity can be explicit even when it is outside the supported order bounds.
-const requestPrefix = /^(cho (?:minh|toi|to|em)(?: them)?|them(?: cho (?:minh|toi|to|em))?|(?:minh|toi|to|em) (?:lay|goi|dat|them)|lay|goi|dat) /;
+const requestPrefix =
+  /^(cho (?:minh|toi|to|em)(?: them)?|them(?: cho (?:minh|toi|to|em))?|(?:minh|toi|to|em) (?:lay|goi|dat|them)|lay|goi|dat) /;
 const quantityWords: Record<string, number> = { mot: 1, hai: 2, ba: 3, bon: 4, nam: 5, sau: 6 };
-const quantityItem = /^(\d+|mot|hai|ba|bon|nam|sau) (?:ly |coc |phan |cai |chen |to |dia |suat |chai |lon |hop |goi )?(.+)$/;
+const quantityItem =
+  /^(\d+|mot|hai|ba|bon|nam|sau) (?:ly |coc |phan |cai |chen |to |dia |suat |chai |lon |hop |goi )?(.+)$/;
 
 export function isExplicitAddition(content: string) {
   const text = normalizeName(content);
@@ -38,8 +40,10 @@ export function isExplicitAddition(content: string) {
   const remainder = text.slice(prefix[0].length);
   // "Cho mình biết/hỏi..." is not an order; a numbered request or explicit
   // ordering verb is evidence even if no catalog item can be resolved.
-  return /^(?:\d+|mot|hai|ba|bon|nam|sau|giong)(?: |$)/.test(remainder) ||
-    /\b(?:them|lay|goi|dat)\b/.test(prefix[1]);
+  return (
+    /^(?:\d+|mot|hai|ba|bon|nam|sau|giong)(?: |$)/.test(remainder) ||
+    /\b(?:them|lay|goi|dat)\b/.test(prefix[1])
+  );
 }
 
 function parseQuantityItem(body: string) {
@@ -61,7 +65,12 @@ function simpleRequest(message: Message): Request | undefined {
   const size = /(?: size)? ([sml])$/.exec(body);
   const name = size ? body.slice(0, size.index) : body;
   if (!name) return;
-  return { name, quantity: request.quantity, size: size?.[1] as Size | undefined, addition: prefix[1].includes('them') };
+  return {
+    name,
+    quantity: request.quantity,
+    size: size?.[1] as Size | undefined,
+    addition: prefix[1].includes('them'),
+  };
 }
 
 function candidates(catalog: CatalogItem[], raw: string) {
@@ -388,8 +397,11 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
       // Keep the entire replacement lineage, not just the original and final item.
       const historicalIds = new Set(items.map((item) => item.id));
       const historyMessageIds = new Set([message.id]);
-      const siblingIds = new Set(clauses.filter((other) => other !== clause && other.name)
-        .flatMap((other) => candidates(data.catalog, other.name!).map((item) => item.id)));
+      const siblingIds = new Set(
+        clauses
+          .filter((other) => other !== clause && other.name)
+          .flatMap((other) => candidates(data.catalog, other.name!).map((item) => item.id)),
+      );
       let quantity = clause.quantity;
       let size = clause.size;
       let source = message;
@@ -458,11 +470,23 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
           for (const item of items) historicalIds.add(item.id);
           // Another clause or independent earlier addition of the replacement item
           // makes a subsequent cancellation non-unique.
-          if (items.some((item) => siblingIds.has(item.id)) ||
-            data.messages.slice(0, indexes.get(entry.id)).some((prior) =>
-              prior.id !== message.id && prior.memberId === message.memberId &&
-              requestClauses(prior.content).some((other) => other.name &&
-                candidates(data.catalog, other.name).some((item) => items.some((value) => value.id === item.id))))) {
+          if (
+            items.some((item) => siblingIds.has(item.id)) ||
+            data.messages
+              .slice(0, indexes.get(entry.id))
+              .some(
+                (prior) =>
+                  prior.id !== message.id &&
+                  prior.memberId === message.memberId &&
+                  requestClauses(prior.content).some(
+                    (other) =>
+                      other.name &&
+                      candidates(data.catalog, other.name).some((item) =>
+                        items.some((value) => value.id === item.id),
+                      ),
+                  ),
+              )
+          ) {
             competing = true;
           }
           quantity = change.quantity ?? quantity;
@@ -506,30 +530,48 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
         // A historical item can survive in the model's final lines after A -> B -> C -> cancel C.
         // Require own source provenance from this lineage; an independent reorder of any of
         // these IDs is not stale, even when it has the same member and configuration.
-        const stale = output.lines.filter((line) =>
-          line.memberId === message.memberId && !used.has(line) &&
-          (historicalIds.has(line.menuItemId) || (clause.copy && !ids.length)) &&
-          ownSources(line).some((entry) => historyMessageIds.has(entry.messageId)));
+        const stale = output.lines.filter(
+          (line) =>
+            line.memberId === message.memberId &&
+            !used.has(line) &&
+            (historicalIds.has(line.menuItemId) || (clause.copy && !ids.length)) &&
+            ownSources(line).some((entry) => historyMessageIds.has(entry.messageId)),
+        );
         const exclusivelySourced = (line: Line) =>
           !siblingIds.has(line.menuItemId) &&
-          ownSources(line).every((entry) => historyMessageIds.has(entry.messageId) &&
-            (indexes.get(entry.messageId) ?? Infinity) <= (indexes.get(source.id) ?? -1));
+          ownSources(line).every(
+            (entry) =>
+              historyMessageIds.has(entry.messageId) &&
+              (indexes.get(entry.messageId) ?? Infinity) <= (indexes.get(source.id) ?? -1),
+          );
         // Preserve the existing compound cancellation review policy; a verified replacement
         // chain can additionally remove its obsolete lines when attribution is exclusive.
-        const safeToRemove = stale.filter((line) => exclusivelySourced(line) &&
-          (clauses.length === 1 || historyMessageIds.size > 2));
+        const safeToRemove = stale.filter(
+          (line) => exclusivelySourced(line) && (clauses.length === 1 || historyMessageIds.size > 2),
+        );
         output.lines = output.lines.filter((line) => !safeToRemove.includes(line));
         if (stale.some((line) => !safeToRemove.includes(line))) {
           unresolvedCancels.add(source.id);
-          missing.push({ clause, ids, source, changed: true, originalIds: [...historicalIds],
-            historyMessageIds: [...historyMessageIds], cancelled: true });
+          missing.push({
+            clause,
+            ids,
+            source,
+            changed: true,
+            originalIds: [...historicalIds],
+            historyMessageIds: [...historyMessageIds],
+            cancelled: true,
+          });
         }
         // Retire item-specific old choices from the verified chain, but never another
         // compound clause's choice or a later independent request.
-        output.needsChoice = output.needsChoice.filter((choice) =>
-          choice.sourceMessageId === source.id || choice.memberId !== message.memberId ||
-          !historyMessageIds.has(choice.sourceMessageId) || !choice.candidateMenuItemIds.length ||
-          !choice.candidateMenuItemIds.every((id) => historicalIds.has(id) && !siblingIds.has(id)));
+        output.needsChoice = output.needsChoice.filter(
+          (choice) =>
+            choice.sourceMessageId === source.id ||
+            choice.memberId !== message.memberId ||
+            !historyMessageIds.has(choice.sourceMessageId) ||
+            !choice.candidateMenuItemIds.length ||
+            !choice.candidateMenuItemIds.every((id) => historicalIds.has(id) && !siblingIds.has(id)),
+        );
         continue;
       }
       if (clause.copy && !changed) {
@@ -583,10 +625,26 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
         // let the later change's review/ambiguity decide; do not recreate the original request.
         used.add(matched);
       }
-      missing.push({ clause, ids: uncertain ? [] : ids, source, changed,
-        originalIds: [...historicalIds], historyMessageIds: [...historyMessageIds], uncertain });
+      missing.push({
+        clause,
+        ids: uncertain ? [] : ids,
+        source,
+        changed,
+        originalIds: [...historicalIds],
+        historyMessageIds: [...historyMessageIds],
+        uncertain,
+      });
     }
-    for (const { clause, ids, source, changed, originalIds = [], historyMessageIds = [], uncertain, cancelled } of missing) {
+    for (const {
+      clause,
+      ids,
+      source,
+      changed,
+      originalIds = [],
+      historyMessageIds = [],
+      uncertain,
+      cancelled,
+    } of missing) {
       const relatedIds = [...new Set([...ids, ...originalIds])];
       const related = output.lines.filter(
         (line) =>
@@ -595,7 +653,8 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
           (originalLines.includes(line) ||
             (changed &&
               ownSources(line).some(
-                (entry) => entry.sourceType === 'CHANGE' &&
+                (entry) =>
+                  entry.sourceType === 'CHANGE' &&
                   (entry.messageId === source.id || historyMessageIds.includes(entry.messageId)),
               )) ||
             (cancelled && ownSources(line).some((entry) => historyMessageIds.includes(entry.messageId)))) &&
@@ -607,7 +666,8 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
       const target =
         related.length === 1
           ? related[0]
-          : !cancelled && related.length === 0 &&
+          : !cancelled &&
+              related.length === 0 &&
               missing.length === 1 &&
               leftovers.length === 1 &&
               ownSources(leftovers[0]).every((entry) => [message.id, source.id].includes(entry.messageId))
@@ -759,7 +819,8 @@ export function reconcileExplicitRequests(data: OrderInput, reviewed: Output): O
       if (!related.length && !output.needsChoice.some((entry) => entry.sourceMessageId === message.id)) {
         if (output.needsChoice.length >= MAX_ORDER_AMBIGUITIES) capacityExceeded();
         output.needsChoice.push({
-          memberId: message.memberId, sourceMessageId: message.id,
+          memberId: message.memberId,
+          sourceMessageId: message.id,
           question: 'Vui lòng xác nhận món được yêu cầu vì không tìm thấy trong menu.',
           candidateMenuItemIds: [],
         });
