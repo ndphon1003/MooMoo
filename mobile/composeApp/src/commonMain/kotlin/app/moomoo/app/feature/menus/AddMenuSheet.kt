@@ -197,16 +197,17 @@ internal fun AddMenuSheet(
             }
         }
         HorizontalDivider(color = colors.outlineVariant)
+        val canSubmit = !busy && (state.canSaveText || state.savedItems != null)
         OutlinedButton(
             onClick = { if (state.savedItems != null) finish() else vm.usePastedText() },
-            enabled = !busy && (state.canSaveText || state.savedItems != null),
+            enabled = canSubmit,
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
                 .heightIn(min = 50.dp),
             shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, colors.outlineVariant),
+            border = BorderStroke(1.dp, if (canSubmit) colors.primary else colors.outlineVariant),
             colors = ButtonDefaults.outlinedButtonColors(
                 contentColor = colors.onSurface,
-                disabledContentColor = colors.onSurface.copy(alpha = 0.65f),
+                disabledContentColor = colors.onSurface,
             ),
         ) {
             Text(
