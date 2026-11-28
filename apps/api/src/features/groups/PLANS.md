@@ -35,3 +35,13 @@ POST accepts `content` (1–2,000 characters after trimming) and optional UUID `
 ## AI consent
 
 Group and plan detail expose `aiConsent`. It defaults to false for new and existing groups. The group owner may call `PATCH /api/groups/{groupId}/ai-consent` with `{ "aiConsent": true }` or `{ "aiConsent": false }`. Plan detail exposes `canChangeAiConsent` so Android can show the right prompt. AI Order uses the shared `requireAiConsent` server-side check on Prisma `Group.aiConsent` (`groups.ai_consent`) and reports `ai_consent_required` when access is disabled. Order generation reads the plan's persisted USER messages directly, rather than the paginated chat endpoint.
+
+## Order generation state
+
+Plan detail also returns `orderId`, `orderVersion`, `orderStatus` and `orderProcessingStatus`
+for the latest non-superseded order (all null before generation). Only DRAFT/READY can be reviewed.
+PENDING/PROCESSING means wait; FAILED means retry. An expired draft reservation (five minutes) is
+reported as FAILED on read without a database write; the next generation reclaims it. Android
+polls Plan detail, including after uncertain POST outcomes, and does not automatically re-submit.
+The generation POST is still synchronous; Android uses a separate 180-second request/socket budget
+for it while normal requests retain the existing 15-second request timeout.

@@ -6,6 +6,7 @@ import { PATCH as changeConsent } from '../../app/api/groups/[groupId]/ai-consen
 import { POST as createPlan } from '../../app/api/groups/[groupId]/plans/route';
 import { POST as sendGroup } from '../../app/api/groups/[groupId]/messages/route';
 import { POST as sendPlan } from '../../app/api/plans/[planId]/messages/route';
+import { GET as getPlan } from '../../app/api/plans/[planId]/route';
 import { POST as generate } from '../../app/api/plans/[planId]/orders/generate/route';
 import { POST as confirm } from '../../app/api/plans/[planId]/orders/[orderId]/confirm/route';
 import { POST as regenerate } from '../../app/api/plans/[planId]/orders/[orderId]/regenerate/route';
@@ -437,5 +438,77 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
     });
     expect(next.status).toBe(200);
     expect(await next.json()).toMatchObject({ order: { historyStartMessageId: start, version: 2 } });
+  });
+
+  it('exposes the latest order processing state during inference, failure and a successful retry', async () => {
+    const { planId, context, menuId } = await newPlan();
+    const first = await post(context, owner, 'Cho mình 1 Mì bò');
+    await enableConsent();
+    async function detail(actor = owner) {
+      const response = await getPlan(request('GET', actor), context);
+      expect(response.status).toBe(200);
+      return response.json();
+    }
+    expect(await detail()).toMatchObject({
+      orderId: null,
+      orderVersion: null,
+      orderStatus: null,
+      orderProcessingStatus: null,
+    });
+    let observedId: string | undefined;
+    send.mockImplementationOnce(async () => {
+      const plan = await detail(member);
+      expect(plan).toMatchObject({
+        orderVersion: 1,
+        orderStatus: 'DRAFT',
+        orderProcessingStatus: 'PROCESSING',
+      });
+      observedId = plan.orderId;
+      throw new Error('simulated transport failure');
+    });
+    expect((await generate(request('POST', owner, {}), context)).status).toBe(503);
+    expect(observedId).toBeTruthy();
+    expect(await detail()).toMatchObject({
+      orderId: observedId,
+      orderVersion: 1,
+      orderStatus: 'DRAFT',
+      orderProcessingStatus: 'FAILED',
+    });
+    mockInference([first]);
+    const retry = await generate(request('POST', owner, {}), context);
+    expect(retry.status).toBe(200);
+    const { order } = await retry.json();
+    expect(await detail()).toMatchObject({
+      orderId: order.id,
+      orderVersion: 2,
+      orderStatus: 'DRAFT',
+      orderProcessingStatus: 'READY',
+    });
+    const expired = await db.order.create({
+      data: {
+        planId,
+        version: 3,
+        status: 'DRAFT',
+        processingStatus: 'PROCESSING',
+        updatedAt: new Date(Date.now() - 6 * 60_000),
+        orderMenus: { create: { menuId } },
+      },
+    });
+    expect(await detail()).toMatchObject({
+      orderId: expired.id,
+      orderVersion: 3,
+      orderStatus: 'DRAFT',
+      orderProcessingStatus: 'FAILED',
+    });
+    expect((await db.order.findUniqueOrThrow({ where: { id: expired.id } })).processingStatus).toBe(
+      'PROCESSING',
+    );
+    mockInference([first]);
+    const recovered = await generate(request('POST', owner, {}), context);
+    expect(recovered.status).toBe(200);
+    expect((await db.order.findUniqueOrThrow({ where: { id: expired.id } })).processingStatus).toBe(
+      'FAILED',
+    );
+    expect(await detail()).toMatchObject({ orderVersion: 4, orderProcessingStatus: 'READY' });
   });
 });

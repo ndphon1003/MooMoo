@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { ORDER_RESERVATION_TTL_MS } from '@/lib/order-processing';
 import { db } from '@/lib/db';
 import { badRequest, conflict, HttpError, notFound } from '@/lib/http';
 import { requireGroupMember } from '@/features/users';
@@ -232,13 +233,13 @@ export async function generateOrder(
       where: {
         planId,
         status: 'DRAFT',
-        processingStatus: 'PROCESSING',
-        updatedAt: { lt: new Date(now - 300000) },
+        processingStatus: { in: ['PENDING', 'PROCESSING'] },
+        updatedAt: { lt: new Date(now - ORDER_RESERVATION_TTL_MS) },
       },
       data: { processingStatus: 'FAILED' },
     });
     const running = await tx.order.findFirst({
-      where: { planId, status: 'DRAFT', processingStatus: 'PROCESSING' },
+      where: { planId, status: 'DRAFT', processingStatus: { in: ['PENDING', 'PROCESSING'] } },
     });
     if (running) throw conflict('Order generation already running');
     const attempts = await tx.order.count({
@@ -292,7 +293,11 @@ export async function generateOrder(
         throw conflict('Plan messages or menu changed during generation; retry');
       }
       const reserved = await findOrder(tx, planId, orderId);
-      if (reserved.status !== 'DRAFT' || reserved.processingStatus !== 'PROCESSING') {
+      if (
+        reserved.status !== 'DRAFT' ||
+        reserved.processingStatus !== 'PROCESSING' ||
+        reserved.updatedAt.getTime() < Date.now() - ORDER_RESERVATION_TTL_MS
+      ) {
         throw conflict('Generation reservation expired');
       }
       for (const { sources, ...line } of result.lines) {
@@ -612,7 +617,7 @@ export async function confirmOrder(userId: string, planId: string, orderId: stri
           { processingStatus: 'READY' },
           {
             processingStatus: { in: ['PENDING', 'PROCESSING'] },
-            updatedAt: { gte: new Date(Date.now() - 300000) },
+            updatedAt: { gte: new Date(Date.now() - ORDER_RESERVATION_TTL_MS) },
           },
         ],
       },

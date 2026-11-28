@@ -5,6 +5,7 @@ import io.ktor.client.call.body
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.plugins.HttpResponseValidator
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.timeout
 import io.ktor.client.plugins.ResponseException
 import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -72,9 +73,16 @@ class ApiClient(
     suspend inline fun <reified B, reified T> post(
         path: String,
         body: B,
+        timeoutMillis: Long? = null,
     ): T =
         http
             .post(path) {
+                if (timeoutMillis != null) {
+                    timeout {
+                        requestTimeoutMillis = timeoutMillis
+                        socketTimeoutMillis = timeoutMillis
+                    }
+                }
                 contentType(ContentType.Application.Json)
                 setBody(body)
             }.body()

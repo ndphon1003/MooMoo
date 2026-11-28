@@ -48,6 +48,9 @@ data class PlanDetail(
     val canChangeAiConsent: Boolean = false,
     val userMessageCount: Int = 0,
     val orderStatus: String? = null,
+    val orderId: String? = null,
+    val orderVersion: Int? = null,
+    val orderProcessingStatus: String? = null,
 )
 
 @Serializable
@@ -87,6 +90,10 @@ class PlanRepository(private val api: ApiClient) {
     suspend fun plan(id: String): PlanDetail = api.get("api/plans/$id")
 
     suspend fun generateOrder(planId: String) {
-        api.post<JsonObject, JsonObject>("api/plans/$planId/orders/generate", JsonObject(emptyMap()))
+        api.post<JsonObject, JsonObject>(
+            "api/plans/$planId/orders/generate",
+            JsonObject(emptyMap()),
+            timeoutMillis = 180_000,
+        )
     }
 }

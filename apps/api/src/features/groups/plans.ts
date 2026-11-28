@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { conflict, notFound } from '@/lib/http';
+import { ORDER_RESERVATION_TTL_MS } from '@/lib/order-processing';
 import { requireGroupMember } from '@/features/users';
 import { appendGroupMessage, lockGroupChat } from './chat';
 import { chatId, parseGroupInput, planInput } from './schema';
@@ -26,7 +27,7 @@ const planSelect = {
   orders: {
     where: { status: { not: 'SUPERSEDED' } },
     orderBy: { version: 'desc' },
-    select: { status: true },
+    select: { id: true, version: true, status: true, processingStatus: true, updatedAt: true },
     take: 1,
   },
   bills: {
@@ -197,6 +198,11 @@ export async function getPlan(userId: string, planId: string) {
       if (!row) throw notFound('Plan not found');
       const member = await requireGroupMember(userId, row.groupId, tx);
       const activity = await activityByPlan(tx, [row.id]);
+      const order = row.orders[0];
+      const expired =
+        order?.status === 'DRAFT' &&
+        ['PENDING', 'PROCESSING'].includes(order.processingStatus) &&
+        order.updatedAt.getTime() < Date.now() - ORDER_RESERVATION_TTL_MS;
       return {
         ...publicPlan(row, activity.get(row.id)),
         groupName: row.group.name,
@@ -204,7 +210,10 @@ export async function getPlan(userId: string, planId: string) {
         canChangeAiConsent: member.role === 'OWNER',
         myMemberId: member.id,
         userMessageCount: row._count.messages,
-        orderStatus: row.orders[0]?.status ?? null,
+        orderId: order?.id ?? null,
+        orderVersion: order?.version ?? null,
+        orderStatus: order?.status ?? null,
+        orderProcessingStatus: expired ? 'FAILED' : (order?.processingStatus ?? null),
       };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },

@@ -50,8 +50,10 @@ import app.moomoo.app.ui.components.MooIcon
 import app.moomoo.app.ui.components.MooIconBadge
 import app.moomoo.app.ui.components.PlaceholderSheet
 import app.moomoo.shared.feature.plans.Conversation
+import app.moomoo.shared.feature.plans.OrderAction
 import app.moomoo.shared.feature.plans.PlanDetail
 import app.moomoo.shared.feature.plans.PlanRepository
+import app.moomoo.shared.feature.plans.orderAction
 
 @Composable
 fun GroupChatScreen(
@@ -120,6 +122,10 @@ fun PlanScreen(
     val plan = state.plan
     var tab by rememberSaveable { mutableStateOf(initialTab) }
     var sheet by rememberSaveable { mutableStateOf<PocScreen?>(null) }
+    val orderAction = plan?.orderAction(state.requestingOrder) ?: OrderAction.NONE
+    LaunchedEffect(orderAction, plan?.orderId) {
+        if (sheet == PocScreen.DraftOrder && orderAction != OrderAction.REVIEW) sheet = null
+    }
     Column(Modifier.fillMaxSize()) {
         PlanHeader(
             plan?.title ?: "Plan",
@@ -155,24 +161,32 @@ fun PlanScreen(
         when (tab) {
             PlanTab.Chat -> {
                 val active = plan.status == "ACTIVE"
-                val ordering = plan.stage == "ORDERING"
-                val buyer = plan.buyerMemberId == plan.myMemberId
                 val action = when {
                     !active -> null
                     plan.stage == "NO_MENU" -> "Thêm menu" to { sheet = PocScreen.AddMenu }
-                    ordering && plan.orderStatus == "DRAFT" -> "Duyệt đơn" to { sheet = PocScreen.DraftOrder }
-                    ordering && buyer -> (if (state.requestingOrder) "Đang lên đơn…" else "Lên đơn") to vm::requestOrder
+                    orderAction == OrderAction.REVIEW -> "Duyệt đơn" to { sheet = PocScreen.DraftOrder }
+                    orderAction == OrderAction.WAIT -> "Đang lên đơn…" to {}
+                    orderAction == OrderAction.GENERATE -> "Lên đơn" to vm::requestOrder
+                    orderAction == OrderAction.RETRY -> "Thử lại" to vm::requestOrder
+                    orderAction == OrderAction.CHECK -> "Kiểm tra trạng thái" to vm::refresh
                     plan.stage == "ORDER_CONFIRMED" -> "Thêm hóa đơn" to { tab = PlanTab.Bills }
                     else -> null
                 }
+                val actionEnabled = !state.requestingOrder && orderAction != OrderAction.WAIT
                 val noMenu = plan.stage == "NO_MENU"
                 if (action != null) {
                     PlanActionBanner(
                         title = if (noMenu) "Chưa có menu quán" else stageLabel(plan.stage),
-                        subtitle = if (noMenu) "Thêm menu để trợ lý lên đơn." else null,
+                        subtitle = when {
+                            noMenu -> "Thêm menu để trợ lý lên đơn."
+                            orderAction == OrderAction.WAIT -> "Trợ lý đang xử lý, app sẽ tự cập nhật."
+                            orderAction == OrderAction.RETRY -> "Lần lên đơn trước chưa thành công."
+                            orderAction == OrderAction.CHECK -> "Chưa có trạng thái xử lý từ máy chủ."
+                            else -> null
+                        },
                         glyph = if (noMenu) MooGlyph.Menu else MooGlyph.Bowl,
                         actionLabel = action.first,
-                        enabled = !state.requestingOrder,
+                        enabled = actionEnabled,
                         onAction = action.second,
                         error = state.orderError?.takeUnless { state.askingConsent },
                     )
@@ -188,7 +202,7 @@ fun PlanScreen(
                     ) {
                         if (active) ChatShortcuts(
                             *listOfNotNull(
-                                action?.takeUnless { state.requestingOrder }?.let {
+                                action?.takeIf { actionEnabled }?.let {
                                     ChatShortcut(it.first, if (noMenu) MooGlyph.Menu else null, it.second)
                                 },
                                 ChatShortcut("Nhắc trả tiền", MooGlyph.Bell) { sheet = PocScreen.RequestPayment },
