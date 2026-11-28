@@ -14,7 +14,7 @@ Base path: `/api/plans/{planId}`.
 | DELETE | /orders/{orderId}/items/{itemId}            | —                                                                 |
 | PATCH  | /orders/{orderId}/ambiguities/{ambiguityId} | `one of `ADD`, `UPDATE`, `REMOVE`, `DISMISS` (see below)          |
 | POST   | /orders/{orderId}/regenerate                | —                                                                 |
-| POST   | /orders/{orderId}/confirm                   | `{expectedRevision}`                                                                 |
+| POST   | /orders/{orderId}/confirm                   | `{expectedRevision}`                                              |
 | GET    | /orders/{orderId}/merchant-view             | —                                                                 |
 
 ## Local synthetic chat preview

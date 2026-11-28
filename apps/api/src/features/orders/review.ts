@@ -308,7 +308,11 @@ export function validateReview(data: OrderInput, raw: unknown): Output {
     if (represented.has(message.id)) continue;
     const entries = ledger.get(message.id);
     const entry = entries?.length === 1 ? entries[0] : undefined;
-    if (entry?.disposition === 'NON_ORDER' && !isExplicitAddition(message.content) && !isExplicitUpdate(message.content)) {
+    if (
+      entry?.disposition === 'NON_ORDER' &&
+      !isExplicitAddition(message.content) &&
+      !isExplicitUpdate(message.content)
+    ) {
       if (entry.relatedMessageId === null) continue;
     }
     if (entry?.disposition === 'REMOVED' || entry?.disposition === 'CANCEL_OR_UPDATE') {

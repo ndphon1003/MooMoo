@@ -422,7 +422,9 @@ export async function updateItem(
     // Option replacement is a catalog mutation, never a rewrite of a stored selection.
     // Old options remain historical; all affected usable drafts are invalidated instead.
     const delta = BigInt(merged.basePrice) - item.basePrice;
-    const invalidate = patch.options !== undefined || !merged.isAvailable ||
+    const invalidate =
+      patch.options !== undefined ||
+      !merged.isAvailable ||
       draftLines.some((line) => line.unitPrice + delta < 0n);
     const data = itemData(merged);
     if (patch.options) {
@@ -457,17 +459,30 @@ export async function updateItem(
       const orderIds = [...new Set(draftLines.map((line) => line.orderId))];
       if (invalidate) {
         await tx.order.updateMany({
-          where: { id: { in: orderIds }, status: 'DRAFT', bills: { none: {} }, processingStatus: { in: ['READY', 'PENDING'] } },
+          where: {
+            id: { in: orderIds },
+            status: 'DRAFT',
+            bills: { none: {} },
+            processingStatus: { in: ['READY', 'PENDING'] },
+          },
           data: { processingStatus: 'PENDING' },
         });
       } else {
         await tx.orderItem.updateMany({
-          where: { id: { in: draftLines.map((line) => line.id) }, order: { status: 'DRAFT', bills: { none: {} } } },
+          where: {
+            id: { in: draftLines.map((line) => line.id) },
+            order: { status: 'DRAFT', bills: { none: {} } },
+          },
           data: { unitPrice: { increment: delta }, itemName: merged.name, isChanged: true },
         });
         // A parent touch also makes repricing visible to Plan polling.
         await tx.order.updateMany({
-          where: { id: { in: orderIds }, status: 'DRAFT', bills: { none: {} }, processingStatus: { in: ['READY', 'PENDING'] } },
+          where: {
+            id: { in: orderIds },
+            status: 'DRAFT',
+            bills: { none: {} },
+            processingStatus: { in: ['READY', 'PENDING'] },
+          },
           data: { updatedAt: new Date() },
         });
       }

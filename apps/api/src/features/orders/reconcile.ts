@@ -48,7 +48,9 @@ function candidates(catalog: CatalogItem[], raw: string) {
   // Only an explicit, exact merchant qualifier may narrow same-name catalog entries.
   const qualified = /^(.+?) (?:o|tai|cua) (.+)$/.exec(name);
   if (qualified) {
-    const merchant = catalog.filter((item) => item.merchantName && normalizeName(item.merchantName) === qualified[2]);
+    const merchant = catalog.filter(
+      (item) => item.merchantName && normalizeName(item.merchantName) === qualified[2],
+    );
     if (merchant.length) return candidates(merchant, qualified[1]);
   }
   const compact = (s: string) => normalizeName(s).replace(/ /g, '');
@@ -297,13 +299,18 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
   // Explicit cancel-all covers single, compound and otherwise unparsed earlier requests.
   for (const [index, message] of data.messages.entries()) {
     if (compoundChange(message)?.kind !== 'CANCEL_ALL') continue;
-    const prior = (line: Line) => line.memberId === message.memberId &&
+    const prior = (line: Line) =>
+      line.memberId === message.memberId &&
       ownSources(line).some((source) => (indexes.get(source.messageId) ?? Infinity) < index);
-    const mixed = output.lines.filter((line) => prior(line) &&
-      ownSources(line).some((source) => (indexes.get(source.messageId) ?? -1) > index));
+    const mixed = output.lines.filter(
+      (line) =>
+        prior(line) && ownSources(line).some((source) => (indexes.get(source.messageId) ?? -1) > index),
+    );
     output.lines = output.lines.filter((line) => !prior(line) || mixed.includes(line));
-    output.needsChoice = output.needsChoice.filter((entry) =>
-      entry.memberId !== message.memberId || (indexes.get(entry.sourceMessageId) ?? index) >= index);
+    output.needsChoice = output.needsChoice.filter(
+      (entry) =>
+        entry.memberId !== message.memberId || (indexes.get(entry.sourceMessageId) ?? index) >= index,
+    );
     if (mixed.length) unresolvedCancels.add(message.id);
     else verifiedCancels.add(message.id);
   }
@@ -316,8 +323,13 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
       const change = compoundChange(entry);
       return change?.kind === 'CANCEL' || change?.kind === 'CANCEL_ALL';
     });
-    if (!clauses.length || (clauses.length === 1 && !hasCancellation) ||
-        classifyAction(message.content) === 'REMOVE' || classifyAction(message.content) === 'UPDATE') continue;
+    if (
+      !clauses.length ||
+      (clauses.length === 1 && !hasCancellation) ||
+      classifyAction(message.content) === 'REMOVE' ||
+      classifyAction(message.content) === 'UPDATE'
+    )
+      continue;
     const originalLines = output.lines.filter(
       (line) =>
         line.memberId === message.memberId &&
@@ -325,8 +337,13 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
     );
     const used = new Set<Line>();
     const missing: {
-      clause: Clause; ids: string[]; source: Message; changed: boolean;
-      originalIds?: string[]; uncertain?: boolean; cancelled?: boolean;
+      clause: Clause;
+      ids: string[];
+      source: Message;
+      changed: boolean;
+      originalIds?: string[];
+      uncertain?: boolean;
+      cancelled?: boolean;
     }[] = [];
     // Named requests are matched first so a copy cannot consume an unrelated named line.
     for (const clause of [...clauses].sort((a, b) => Number(Boolean(a.copy)) - Number(Boolean(b.copy)))) {
@@ -436,11 +453,20 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
         // No remaining line from the cancelled request is correct. A stale one must be removed,
         // not turned into another ADD choice. Ignore a new, independently sourced order of it.
         const stale = originalLines.filter(
-          (line) => !used.has(line) && output.lines.includes(line) &&
+          (line) =>
+            !used.has(line) &&
+            output.lines.includes(line) &&
             (ids.includes(line.menuItemId) || (clause.copy && !ids.length)),
         );
-        if (stale.length && clauses.length === 1 && stale.every((line) =>
-          ownSources(line).every((entry) => (indexes.get(entry.messageId) ?? Infinity) <= (indexes.get(source.id) ?? -1)))) {
+        if (
+          stale.length &&
+          clauses.length === 1 &&
+          stale.every((line) =>
+            ownSources(line).every(
+              (entry) => (indexes.get(entry.messageId) ?? Infinity) <= (indexes.get(source.id) ?? -1),
+            ),
+          )
+        ) {
           // A single, unambiguous cancellation removes only the earlier attributable line.
           output.lines = output.lines.filter((line) => !stale.includes(line));
         } else if (stale.length) {
@@ -504,32 +530,57 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
     }
     for (const { clause, ids, source, changed, originalIds = [], uncertain, cancelled } of missing) {
       const relatedIds = [...new Set([...ids, ...originalIds])];
-      const related = output.lines.filter((line) => !used.has(line) && line.memberId === message.memberId &&
-        (originalLines.includes(line) || (changed && ownSources(line).some((entry) =>
-          entry.sourceType === 'CHANGE' && entry.messageId === source.id))) &&
-        relatedIds.includes(line.menuItemId));
+      const related = output.lines.filter(
+        (line) =>
+          !used.has(line) &&
+          line.memberId === message.memberId &&
+          (originalLines.includes(line) ||
+            (changed &&
+              ownSources(line).some(
+                (entry) => entry.sourceType === 'CHANGE' && entry.messageId === source.id,
+              ))) &&
+          relatedIds.includes(line.menuItemId),
+      );
       // A wrong item can be attributed only when exactly one unmatched named clause and
       // exactly one exclusively sourced leftover line remain.
       const leftovers = originalLines.filter((line) => !used.has(line) && output.lines.includes(line));
-      const target = related.length === 1 ? related[0] :
-        related.length === 0 && missing.length === 1 && leftovers.length === 1 &&
-          ownSources(leftovers[0]).every((entry) => [message.id, source.id].includes(entry.messageId))
-          ? leftovers[0] : undefined;
+      const target =
+        related.length === 1
+          ? related[0]
+          : related.length === 0 &&
+              missing.length === 1 &&
+              leftovers.length === 1 &&
+              ownSources(leftovers[0]).every((entry) => [message.id, source.id].includes(entry.messageId))
+            ? leftovers[0]
+            : undefined;
       let repair: Output['needsChoice'][number]['repair'];
       if (target) {
         used.add(target);
         const catalogItem = data.catalog.find((item) => item.id === target.menuItemId);
-        const priceable = catalogItem && (!requiresSize(catalogItem) ||
-          catalogItem.options.some((option) => option.optionType === 'SIZE' && target.optionIds.includes(option.id)));
+        const priceable =
+          catalogItem &&
+          (!requiresSize(catalogItem) ||
+            catalogItem.options.some(
+              (option) => option.optionType === 'SIZE' && target.optionIds.includes(option.id),
+            ));
         const targetIds = [...new Set([...relatedIds, target.menuItemId])];
-        if (!cancelled && !uncertain && ids.length > 0 && (ids.length > 1 || !priceable) &&
-          ownSources(target).every((entry) => [message.id, source.id].includes(entry.messageId))) {
+        if (
+          !cancelled &&
+          !uncertain &&
+          ids.length > 0 &&
+          (ids.length > 1 || !priceable) &&
+          ownSources(target).every((entry) => [message.id, source.id].includes(entry.messageId))
+        ) {
           // Unresolved duplicate merchant/size must not contribute a guessed payable line.
           output.lines = output.lines.filter((line) => line !== target);
           repair = { mode: 'RECOVER', originalMessageId: message.id, relatedMenuItemIds: targetIds };
         } else {
-          repair = { mode: 'UPDATE', originalMessageId: message.id, targetMenuItemId: target.menuItemId,
-            relatedMenuItemIds: targetIds };
+          repair = {
+            mode: 'UPDATE',
+            originalMessageId: message.id,
+            targetMenuItemId: target.menuItemId,
+            relatedMenuItemIds: targetIds,
+          };
         }
       } else if (related.length || uncertain || cancelled || (leftovers.length && ids.length)) {
         repair = { mode: 'REVIEW', originalMessageId: message.id, relatedMenuItemIds: relatedIds };
@@ -537,13 +588,18 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
         repair = { mode: 'RECOVER', originalMessageId: message.id, relatedMenuItemIds: relatedIds };
       }
       // Replace a prior AI choice for this same clause; do not leave a second independent ADD.
-      const existing = output.needsChoice.find((entry) =>
-        entry.sourceMessageId === source.id && !entry.repair &&
-        ((ids.length === 0 && changed && entry.candidateMenuItemIds.length === 0) ||
-          (ids.length > 0 && entry.candidateMenuItemIds.some((id) => ids.includes(id)))));
-      const question = (changed
-        ? 'Vui lòng đối soát thay đổi của yêu cầu trước đó; không thêm lại món cũ: ' + clause.text
-        : 'Vui lòng đối soát yêu cầu chưa được xác minh: ' + clause.text).slice(0, 500);
+      const existing = output.needsChoice.find(
+        (entry) =>
+          entry.sourceMessageId === source.id &&
+          !entry.repair &&
+          ((ids.length === 0 && changed && entry.candidateMenuItemIds.length === 0) ||
+            (ids.length > 0 && entry.candidateMenuItemIds.some((id) => ids.includes(id)))),
+      );
+      const question = (
+        changed
+          ? 'Vui lòng đối soát thay đổi của yêu cầu trước đó; không thêm lại món cũ: ' + clause.text
+          : 'Vui lòng đối soát yêu cầu chưa được xác minh: ' + clause.text
+      ).slice(0, 500);
       if (existing) {
         if (repair) {
           existing.repair = repair;
@@ -551,20 +607,27 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
         }
         continue;
       }
-      const same = output.needsChoice.find((entry) => entry.sourceMessageId === source.id && entry.question === question);
+      const same = output.needsChoice.find(
+        (entry) => entry.sourceMessageId === source.id && entry.question === question,
+      );
       if (same) {
         if (repair) same.repair = repair;
         continue;
       }
       // A generic AI ambiguity on a later mutation would otherwise leave a duplicate recovery choice.
       if (changed && repair && ids.length) {
-        output.needsChoice = output.needsChoice.filter((entry) =>
-          entry.sourceMessageId !== source.id || entry.candidateMenuItemIds.length !== 0 || entry.repair);
+        output.needsChoice = output.needsChoice.filter(
+          (entry) =>
+            entry.sourceMessageId !== source.id || entry.candidateMenuItemIds.length !== 0 || entry.repair,
+        );
       }
       if (output.needsChoice.length >= MAX_ORDER_AMBIGUITIES) capacityExceeded();
       output.needsChoice.push({
-        memberId: message.memberId, sourceMessageId: source.id, question,
-        candidateMenuItemIds: ids.slice(0, 20), ...(repair ? { repair } : {}),
+        memberId: message.memberId,
+        sourceMessageId: source.id,
+        question,
+        candidateMenuItemIds: ids.slice(0, 20),
+        ...(repair ? { repair } : {}),
       });
     }
   }
@@ -572,13 +635,21 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
     const change = compoundChange(message);
     if (change?.kind !== 'CANCEL' && change?.kind !== 'CANCEL_ALL') continue;
     if (verifiedCancels.has(message.id) && !unresolvedCancels.has(message.id)) {
-      output.needsChoice = output.needsChoice.filter((entry) => entry.sourceMessageId !== message.id || entry.repair);
+      output.needsChoice = output.needsChoice.filter(
+        (entry) => entry.sourceMessageId !== message.id || entry.repair,
+      );
     } else if (!output.needsChoice.some((entry) => entry.sourceMessageId === message.id)) {
       if (output.needsChoice.length >= MAX_ORDER_AMBIGUITIES) capacityExceeded();
       output.needsChoice.push({
-        memberId: message.memberId, sourceMessageId: message.id,
+        memberId: message.memberId,
+        sourceMessageId: message.id,
         question: 'Vui lòng xác nhận món cần hủy; không thêm món mới.',
-        candidateMenuItemIds: change.kind === 'CANCEL' ? candidates(data.catalog, change.target).map((item) => item.id).slice(0, 20) : [],
+        candidateMenuItemIds:
+          change.kind === 'CANCEL'
+            ? candidates(data.catalog, change.target)
+                .map((item) => item.id)
+                .slice(0, 20)
+            : [],
       });
     }
   }

@@ -786,13 +786,25 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
       data: { planId, version: 2, processingStatus: 'PENDING', orderMenus: { create: { menuId } } },
     });
     const ctx = { params: Promise.resolve({ planId, orderId: old.id }) };
-    await expect(updateItem(owner, planId, old.id, old.items[0].id, { quantity: 2 })).rejects.toMatchObject({ code: 'stale_order_version' });
+    await expect(updateItem(owner, planId, old.id, old.items[0].id, { quantity: 2 })).rejects.toMatchObject({
+      code: 'stale_order_version',
+    });
     const stale = await confirmLatest(ctx);
     expect(stale.status).toBe(409);
     expect(await stale.json()).toMatchObject({ error: { code: 'stale_order_version' } });
-    expect(await (await getPlan(request('GET', owner), context)).json()).toMatchObject({ orderId: newer.id, orderProcessingStatus: 'PENDING', orderNeedsRegeneration: true });
+    expect(await (await getPlan(request('GET', owner), context)).json()).toMatchObject({
+      orderId: newer.id,
+      orderProcessingStatus: 'PENDING',
+      orderNeedsRegeneration: true,
+    });
     mockInference([first]);
-    expect((await regenerate(request('POST', owner, {}), { params: Promise.resolve({ planId, orderId: newer.id }) })).status).toBe(200);
+    expect(
+      (
+        await regenerate(request('POST', owner, {}), {
+          params: Promise.resolve({ planId, orderId: newer.id }),
+        })
+      ).status,
+    ).toBe(200);
   });
 
   it('allows replacing active sizes referenced by current and historical drafts without rewriting snapshots', async () => {
@@ -800,22 +812,49 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
     const first = await post(context, owner, 'Cho mình 1 Mì bò');
     await enableConsent();
     const tea = await db.menuItem.findFirstOrThrow({ where: { menuId, name: 'Trà' } });
-    const sized = await updateMenuItem(owner, planId, menuId, tea.id, { options: [{ optionType: 'SIZE', name: 'Vừa', additionalPrice: 5000 }] });
+    const sized = await updateMenuItem(owner, planId, menuId, tea.id, {
+      options: [{ optionType: 'SIZE', name: 'Vừa', additionalPrice: 5000 }],
+    });
     mockInference([first]);
     const { order: old } = await (await generate(request('POST', owner, {}), context)).json();
-    const fields = { memberId: buyerMemberId, menuItemId: tea.id, quantity: 1, optionIds: [sized.options[0].id] };
+    const fields = {
+      memberId: buyerMemberId,
+      menuItemId: tea.id,
+      quantity: 1,
+      optionIds: [sized.options[0].id],
+    };
     const a = await addItem(owner, planId, old.id, fields);
     mockInference([first]);
-    const { order: next } = await (await regenerate(request('POST', owner, {}), { params: Promise.resolve({ planId, orderId: old.id }) })).json();
+    const { order: next } = await (
+      await regenerate(request('POST', owner, {}), { params: Promise.resolve({ planId, orderId: old.id }) })
+    ).json();
     const b = await addItem(owner, planId, next.id, fields);
-    const ids = [a.items.find((line) => line.menuItemId === tea.id)!.id, b.items.find((line) => line.menuItemId === tea.id)!.id];
+    const ids = [
+      a.items.find((line) => line.menuItemId === tea.id)!.id,
+      b.items.find((line) => line.menuItemId === tea.id)!.id,
+    ];
     const before = await db.orderItem.findMany({ where: { id: { in: ids } }, orderBy: { id: 'asc' } });
     await updateMenuItem(owner, planId, menuId, tea.id, { options: [], basePrice: 30000 });
-    expect(await db.orderItem.findMany({ where: { id: { in: ids } }, orderBy: { id: 'asc' } })).toEqual(before);
-    expect(await db.menuItemOption.findUniqueOrThrow({ where: { id: sized.options[0].id } })).toMatchObject({ isAvailable: false });
-    expect(await db.order.findMany({ where: { id: { in: [old.id, next.id] } }, select: { processingStatus: true } })).toEqual([{ processingStatus: 'PENDING' }, { processingStatus: 'PENDING' }]);
+    expect(await db.orderItem.findMany({ where: { id: { in: ids } }, orderBy: { id: 'asc' } })).toEqual(
+      before,
+    );
+    expect(await db.menuItemOption.findUniqueOrThrow({ where: { id: sized.options[0].id } })).toMatchObject({
+      isAvailable: false,
+    });
+    expect(
+      await db.order.findMany({
+        where: { id: { in: [old.id, next.id] } },
+        select: { processingStatus: true },
+      }),
+    ).toEqual([{ processingStatus: 'PENDING' }, { processingStatus: 'PENDING' }]);
     mockInference([first]);
-    expect((await regenerate(request('POST', owner, {}), { params: Promise.resolve({ planId, orderId: next.id }) })).status).toBe(200);
+    expect(
+      (
+        await regenerate(request('POST', owner, {}), {
+          params: Promise.resolve({ planId, orderId: next.id }),
+        })
+      ).status,
+    ).toBe(200);
   });
 
   it('links incorrect compound lines and recovers a verified missing replacement atomically', async () => {
@@ -826,14 +865,26 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
     const first = await post(context, owner, 'Cho mình 2 trà và 1 mì bò');
     await enableConsent();
     const line = (menuItemId: string): Output['lines'][number] => ({
-      memberId: buyerMemberId, menuItemId, quantity: 1, optionIds: [], note: null, isChanged: false,
+      memberId: buyerMemberId,
+      menuItemId,
+      quantity: 1,
+      optionIds: [],
+      note: null,
+      isChanged: false,
       sources: [{ messageId: first, sourceType: 'REQUEST' }],
     });
     const propose = (output: Output, ids: string[]) => {
       send.mockReset();
-      send.mockResolvedValueOnce(toolReply('build_order', output)).mockResolvedValueOnce(toolReply('review_order', {
-        ...output, coverage: ids.map((messageId) => ({ messageId, disposition: 'REPRESENTED', relatedMessageId: null })),
-      }));
+      send.mockResolvedValueOnce(toolReply('build_order', output)).mockResolvedValueOnce(
+        toolReply('review_order', {
+          ...output,
+          coverage: ids.map((messageId) => ({
+            messageId,
+            disposition: 'REPRESENTED',
+            relatedMessageId: null,
+          })),
+        }),
+      );
     };
     propose({ lines: [line(tea.id), line(noodle.id)], needsChoice: [] }, [first]);
     const { order } = await (await generate(request('POST', owner, {}), context)).json();
@@ -841,27 +892,63 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
     const ambiguity = order.ambiguities[0];
     expect(ambiguity).toMatchObject({ orderItemId: target.id, requestDetails: { repairMode: 'UPDATE' } });
     const fields = { menuItemId: tea.id, quantity: 2, optionIds: [] };
-    await expect(resolveAmbiguity(owner, planId, order.id, ambiguity.id, { action: 'ADD', ...fields })).rejects.toMatchObject({ status: 400 });
-    await expect(resolveAmbiguity(owner, planId, order.id, ambiguity.id, { action: 'UPDATE', targetOrderItemId: order.items.find((entry: { menuItemId: string }) => entry.menuItemId === noodle.id).id, ...fields })).rejects.toMatchObject({ status: 400 });
-    const corrected = await resolveAmbiguity(owner, planId, order.id, ambiguity.id, { action: 'UPDATE', targetOrderItemId: target.id, ...fields });
+    await expect(
+      resolveAmbiguity(owner, planId, order.id, ambiguity.id, { action: 'ADD', ...fields }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      resolveAmbiguity(owner, planId, order.id, ambiguity.id, {
+        action: 'UPDATE',
+        targetOrderItemId: order.items.find((entry: { menuItemId: string }) => entry.menuItemId === noodle.id)
+          .id,
+        ...fields,
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    const corrected = await resolveAmbiguity(owner, planId, order.id, ambiguity.id, {
+      action: 'UPDATE',
+      targetOrderItemId: target.id,
+      ...fields,
+    });
     expect(corrected.items).toHaveLength(2);
     expect(corrected.subtotal).toBe('115000');
     const second = await post(context, owner, 'Đổi trà sang cacao');
     propose({ lines: [line(noodle.id)], needsChoice: [] }, [first, second]);
-    const response = await regenerate(request('POST', owner, {}), { params: Promise.resolve({ planId, orderId: order.id }) });
+    const response = await regenerate(request('POST', owner, {}), {
+      params: Promise.resolve({ planId, orderId: order.id }),
+    });
     expect(response.status).toBe(200);
     const { order: recovered } = await response.json();
-    const choice = recovered.ambiguities.find((entry: { sourceMessageId: string }) => entry.sourceMessageId === second);
-    expect(choice).toMatchObject({ orderItemId: null, requestDetails: { repairMode: 'RECOVER', originalMessageId: first } });
-    const result = await resolveAmbiguity(owner, planId, recovered.id, choice.id, { action: 'ADD', menuItemId: cacao.id, quantity: 2, optionIds: [] });
+    const choice = recovered.ambiguities.find(
+      (entry: { sourceMessageId: string }) => entry.sourceMessageId === second,
+    );
+    expect(choice).toMatchObject({
+      orderItemId: null,
+      requestDetails: { repairMode: 'RECOVER', originalMessageId: first },
+    });
+    const result = await resolveAmbiguity(owner, planId, recovered.id, choice.id, {
+      action: 'ADD',
+      menuItemId: cacao.id,
+      quantity: 2,
+      optionIds: [],
+    });
     expect(result.items).toHaveLength(2);
     expect(result.subtotal).toBe('125000');
-    expect(result.items.find((entry) => entry.menuItemId === cacao.id)?.sources).toEqual(expect.arrayContaining([
-      expect.objectContaining({ messageId: first, sourceType: 'REQUEST' }),
-      expect.objectContaining({ messageId: second, sourceType: 'CHANGE' }),
-    ]));
-    await expect(resolveAmbiguity(owner, planId, recovered.id, choice.id, { action: 'ADD', menuItemId: cacao.id, quantity: 2, optionIds: [] })).rejects.toMatchObject({ status: 409 });
-    expect((await confirmLatest({ params: Promise.resolve({ planId, orderId: recovered.id }) })).status).toBe(200);
+    expect(result.items.find((entry) => entry.menuItemId === cacao.id)?.sources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ messageId: first, sourceType: 'REQUEST' }),
+        expect.objectContaining({ messageId: second, sourceType: 'CHANGE' }),
+      ]),
+    );
+    await expect(
+      resolveAmbiguity(owner, planId, recovered.id, choice.id, {
+        action: 'ADD',
+        menuItemId: cacao.id,
+        quantity: 2,
+        optionIds: [],
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect((await confirmLatest({ params: Promise.resolve({ planId, orderId: recovered.id }) })).status).toBe(
+      200,
+    );
   });
 
   it('rejects a stale viewed revision after manual edits and menu repricing, then confirms refreshed content', async () => {
@@ -898,17 +985,24 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
     const reorder = await post(context, owner, 'Cho mình thêm 1 Trà');
     await enableConsent();
     const line = (messageId: string): Output['lines'][number] => ({
-      memberId: buyerMemberId, menuItemId: item.id, quantity: 1, optionIds: [], isChanged: false,
+      memberId: buyerMemberId,
+      menuItemId: item.id,
+      quantity: 1,
+      optionIds: [],
+      isChanged: false,
       sources: [{ messageId, sourceType: 'REQUEST' }],
     });
     const output = { lines: [line(first), line(reorder)], needsChoice: [] };
-    send.mockResolvedValueOnce(toolReply('build_order', output)).mockResolvedValueOnce(toolReply('review_order', {
-      ...output, coverage: [
-        { messageId: first, disposition: 'REPRESENTED', relatedMessageId: null },
-        { messageId: cancel, disposition: 'NON_ORDER', relatedMessageId: null },
-        { messageId: reorder, disposition: 'REPRESENTED', relatedMessageId: null },
-      ],
-    }));
+    send.mockResolvedValueOnce(toolReply('build_order', output)).mockResolvedValueOnce(
+      toolReply('review_order', {
+        ...output,
+        coverage: [
+          { messageId: first, disposition: 'REPRESENTED', relatedMessageId: null },
+          { messageId: cancel, disposition: 'NON_ORDER', relatedMessageId: null },
+          { messageId: reorder, disposition: 'REPRESENTED', relatedMessageId: null },
+        ],
+      }),
+    );
     const response = await generate(request('POST', owner, {}), context);
     expect(response.status).toBe(200);
     const { order } = await response.json();
@@ -917,7 +1011,11 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
     expect(order.subtotal).toBe('35000');
     expect(order.ambiguities).toEqual([]);
     await post(context, owner, 'Cho mình thêm 1 Mì bò');
-    expect(await (await getPlan(request('GET', owner), context)).json()).toMatchObject({ orderNeedsRegeneration: true });
-    expect((await confirmLatest({ params: Promise.resolve({ planId, orderId: order.id }) })).status).toBe(409);
+    expect(await (await getPlan(request('GET', owner), context)).json()).toMatchObject({
+      orderNeedsRegeneration: true,
+    });
+    expect((await confirmLatest({ params: Promise.resolve({ planId, orderId: order.id }) })).status).toBe(
+      409,
+    );
   });
 });

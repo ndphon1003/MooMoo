@@ -34,7 +34,14 @@ export const itemInput = z
 // Optional for existing clients; new clients reuse the same UUID for every retry.
 export const addItemInput = itemInput.extend({ clientRequestId: uuid.optional() });
 
-export const confirmInput = z.object({ expectedRevision: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict();
+export const confirmInput = z
+  .object({
+    expectedRevision: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+  })
+  .strict();
 
 export const generationInput = z.union([
   z.object({}).strict(),
@@ -86,14 +93,18 @@ export const outputSchema = z
   .strict();
 
 // Internal-only deterministic repair metadata. Neither Bedrock tool accepts these fields.
-const repairSchema = z.object({
-  mode: z.enum(['UPDATE', 'RECOVER', 'REVIEW']),
-  originalMessageId: z.string().min(1).max(80),
-  targetMenuItemId: uuid.optional(),
-  relatedMenuItemIds: z.array(uuid).max(500),
-}).strict();
+const repairSchema = z
+  .object({
+    mode: z.enum(['UPDATE', 'RECOVER', 'REVIEW']),
+    originalMessageId: z.string().min(1).max(80),
+    targetMenuItemId: uuid.optional(),
+    relatedMenuItemIds: z.array(uuid).max(500),
+  })
+  .strict();
 const finalOutputSchema = outputSchema.extend({
-  needsChoice: z.array(outputSchema.shape.needsChoice.element.extend({ repair: repairSchema.optional() })).max(MAX_ORDER_AMBIGUITIES),
+  needsChoice: z
+    .array(outputSchema.shape.needsChoice.element.extend({ repair: repairSchema.optional() }))
+    .max(MAX_ORDER_AMBIGUITIES),
 });
 
 export type ItemInput = z.infer<typeof itemInput>;

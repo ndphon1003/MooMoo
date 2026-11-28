@@ -504,51 +504,117 @@ describe('explicit catalog and temporal reconciliation', () => {
     const data = {
       catalog: [food(100, 'Trà sữa', 30000), food(101, 'Cà phê', 25000)],
       members: [{ id: members[0], name: 'Buyer' }],
-      messages: [{ id: 'm1', memberId: members[0], content: 'Cho mình 2 trà sữa và 1 cà phê', createdAt: new Date(0).toISOString() }],
+      messages: [
+        {
+          id: 'm1',
+          memberId: members[0],
+          content: 'Cho mình 2 trà sữa và 1 cà phê',
+          createdAt: new Date(0).toISOString(),
+        },
+      ],
     };
     const line = (menuItemId: string): Output['lines'][number] => ({
-      memberId: members[0], menuItemId, quantity: 1, optionIds: [], isChanged: false,
+      memberId: members[0],
+      menuItemId,
+      quantity: 1,
+      optionIds: [],
+      isChanged: false,
       sources: [{ messageId: 'm1', sourceType: 'REQUEST' }],
     });
-    const result = reconcileExplicitRequests(data, { lines: [line(id(100)), line(id(101))], needsChoice: [] });
-    expect(result.needsChoice).toMatchObject([{ sourceMessageId: 'm1', candidateMenuItemIds: [id(100)],
-      repair: { mode: 'UPDATE', originalMessageId: 'm1', targetMenuItemId: id(100) } }]);
+    const result = reconcileExplicitRequests(data, {
+      lines: [line(id(100)), line(id(101))],
+      needsChoice: [],
+    });
+    expect(result.needsChoice).toMatchObject([
+      {
+        sourceMessageId: 'm1',
+        candidateMenuItemIds: [id(100)],
+        repair: { mode: 'UPDATE', originalMessageId: 'm1', targetMenuItemId: id(100) },
+      },
+    ]);
     expect(result.lines).toHaveLength(2);
   });
 
   it('links a wrong size and a wrong replacement item instead of restoring the original request', () => {
-    const catalog = [drink(100, 'Trà sữa', [30000, 35000, 40000]), food(101, 'Cà phê', 25000), food(102, 'Cacao', 30000)];
+    const catalog = [
+      drink(100, 'Trà sữa', [30000, 35000, 40000]),
+      food(101, 'Cà phê', 25000),
+      food(102, 'Cacao', 30000),
+    ];
     const data = {
-      catalog, members: [{ id: members[0], name: 'Buyer' }],
-      messages: [{ id: 'm1', memberId: members[0], content: 'Cho mình 1 trà sữa size M và 1 cà phê', createdAt: new Date(0).toISOString() }],
+      catalog,
+      members: [{ id: members[0], name: 'Buyer' }],
+      messages: [
+        {
+          id: 'm1',
+          memberId: members[0],
+          content: 'Cho mình 1 trà sữa size M và 1 cà phê',
+          createdAt: new Date(0).toISOString(),
+        },
+      ],
     };
     const line = (menuItemId: string, optionIds: string[]): Output['lines'][number] => ({
-      memberId: members[0], menuItemId, quantity: 1, optionIds, isChanged: false,
+      memberId: members[0],
+      menuItemId,
+      quantity: 1,
+      optionIds,
+      isChanged: false,
       sources: [{ messageId: 'm1', sourceType: 'REQUEST' }],
     });
     const output = { lines: [line(id(100), [id(1000)]), line(id(101), [])], needsChoice: [] };
-    expect(reconcileExplicitRequests(data, output).needsChoice).toMatchObject([{ repair: { mode: 'UPDATE', targetMenuItemId: id(100) } }]);
-    data.messages.push({ id: 'm2', memberId: members[0], content: 'Đổi trà sữa sang cacao', createdAt: new Date(1000).toISOString() });
-    expect(reconcileExplicitRequests(data, output).needsChoice).toMatchObject([{ sourceMessageId: 'm2', candidateMenuItemIds: [id(102)], repair: { mode: 'UPDATE', targetMenuItemId: id(100) } }]);
-    expect(reconcileExplicitRequests(data, { lines: [line(id(101), [])], needsChoice: [] }).needsChoice).toMatchObject([
-      { sourceMessageId: 'm2', candidateMenuItemIds: [id(102)], repair: { mode: 'RECOVER', originalMessageId: 'm1' } },
+    expect(reconcileExplicitRequests(data, output).needsChoice).toMatchObject([
+      { repair: { mode: 'UPDATE', targetMenuItemId: id(100) } },
+    ]);
+    data.messages.push({
+      id: 'm2',
+      memberId: members[0],
+      content: 'Đổi trà sữa sang cacao',
+      createdAt: new Date(1000).toISOString(),
+    });
+    expect(reconcileExplicitRequests(data, output).needsChoice).toMatchObject([
+      {
+        sourceMessageId: 'm2',
+        candidateMenuItemIds: [id(102)],
+        repair: { mode: 'UPDATE', targetMenuItemId: id(100) },
+      },
+    ]);
+    expect(
+      reconcileExplicitRequests(data, { lines: [line(id(101), [])], needsChoice: [] }).needsChoice,
+    ).toMatchObject([
+      {
+        sourceMessageId: 'm2',
+        candidateMenuItemIds: [id(102)],
+        repair: { mode: 'RECOVER', originalMessageId: 'm1' },
+      },
     ]);
   });
 
   it.each(['Bỏ trà sữa', 'Bỏ hết'])('does not keep a cancelled single request: %s', (cancel) => {
     const data = {
-      catalog: [food(100, 'Trà sữa', 30000)], members: [{ id: members[0], name: 'Buyer' }],
+      catalog: [food(100, 'Trà sữa', 30000)],
+      members: [{ id: members[0], name: 'Buyer' }],
       messages: [
-        { id: 'm1', content: 'Cho mình 1 trà sữa' }, { id: 'm2', content: cancel },
+        { id: 'm1', content: 'Cho mình 1 trà sữa' },
+        { id: 'm2', content: cancel },
         { id: 'm3', content: 'Cho mình thêm 1 trà sữa' },
-      ].map((message, i) => ({ ...message, memberId: members[0], createdAt: new Date(i * 1000).toISOString() })),
+      ].map((message, i) => ({
+        ...message,
+        memberId: members[0],
+        createdAt: new Date(i * 1000).toISOString(),
+      })),
     };
     const line = (messageId: string): Output['lines'][number] => ({
-      memberId: members[0], menuItemId: id(100), quantity: 1, optionIds: [], isChanged: false,
+      memberId: members[0],
+      menuItemId: id(100),
+      quantity: 1,
+      optionIds: [],
+      isChanged: false,
       sources: [{ messageId, sourceType: 'REQUEST' }],
     });
     const result = reconcileExplicitRequests(data, { lines: [line('m1'), line('m3')], needsChoice: [] });
-    expect(result.lines).toEqual([expect.objectContaining({ sources: [{ messageId: 'm3', sourceType: 'REQUEST' }] })]);
+    expect(result.lines).toEqual([
+      expect.objectContaining({ sources: [{ messageId: 'm3', sourceType: 'REQUEST' }] }),
+    ]);
     expect(result.needsChoice).toEqual([]);
   });
 
@@ -559,17 +625,31 @@ describe('explicit catalog and temporal reconciliation', () => {
       food(102, 'Bánh', 20000),
     ];
     const data = {
-      catalog, members: [{ id: members[0], name: 'Buyer' }],
-      messages: [{ id: 'm1', memberId: members[0], content: 'Cho mình 1 cà phê và 1 bánh', createdAt: new Date(0).toISOString() }],
+      catalog,
+      members: [{ id: members[0], name: 'Buyer' }],
+      messages: [
+        {
+          id: 'm1',
+          memberId: members[0],
+          content: 'Cho mình 1 cà phê và 1 bánh',
+          createdAt: new Date(0).toISOString(),
+        },
+      ],
     };
     const line = (menuItemId: string): Output['lines'][number] => ({
-      memberId: members[0], menuItemId, quantity: 1, optionIds: [], isChanged: false,
+      memberId: members[0],
+      menuItemId,
+      quantity: 1,
+      optionIds: [],
+      isChanged: false,
       sources: [{ messageId: 'm1', sourceType: 'REQUEST' }],
     });
     const output = { lines: [line(id(100)), line(id(102))], needsChoice: [] };
     const unknown = reconcileExplicitRequests(data, output);
     expect(unknown.lines).toHaveLength(1);
-    expect(unknown.needsChoice).toMatchObject([{ candidateMenuItemIds: [id(100), id(101)], repair: { mode: 'RECOVER' } }]);
+    expect(unknown.needsChoice).toMatchObject([
+      { candidateMenuItemIds: [id(100), id(101)], repair: { mode: 'RECOVER' } },
+    ]);
     data.messages[0].content = 'Cho mình 1 cà phê ở Quán A và 1 bánh';
     expect(reconcileExplicitRequests(data, output)).toEqual(output);
   });

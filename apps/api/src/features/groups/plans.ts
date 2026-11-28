@@ -224,8 +224,15 @@ export async function getPlan(userId: string, planId: string) {
         tx.order.findFirst({
           where: { planId, status: { not: 'SUPERSEDED' } },
           orderBy: { version: 'desc' },
-          select: { id: true, version: true, status: true, processingStatus: true, updatedAt: true, lastProcessedMessageId: true,
-            orderMenus: { orderBy: { menuId: 'asc' }, select: { menuId: true } } },
+          select: {
+            id: true,
+            version: true,
+            status: true,
+            processingStatus: true,
+            updatedAt: true,
+            lastProcessedMessageId: true,
+            orderMenus: { orderBy: { menuId: 'asc' }, select: { menuId: true } },
+          },
         }),
         tx.order.findFirst({
           where: { planId, status: 'CONFIRMED' },
@@ -238,14 +245,24 @@ export async function getPlan(userId: string, planId: string) {
         order.processingStatus === 'PROCESSING' &&
         order.updatedAt.getTime() < Date.now() - ORDER_RESERVATION_TTL_MS;
       const [latestMessage, readyMenus] = await Promise.all([
-        tx.planMessage.findFirst({ where: { planId, type: 'USER' }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { id: true } }),
-        tx.menu.findMany({ where: { planId, processingStatus: 'READY' }, orderBy: { id: 'asc' }, select: { id: true } }),
+        tx.planMessage.findFirst({
+          where: { planId, type: 'USER' },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          select: { id: true },
+        }),
+        tx.menu.findMany({
+          where: { planId, processingStatus: 'READY' },
+          orderBy: { id: 'asc' },
+          select: { id: true },
+        }),
       ]);
-      const needsRegeneration = order?.status === 'DRAFT' && (
-        order.processingStatus === 'PENDING' || (order.processingStatus === 'READY' &&
-          (order.lastProcessedMessageId !== (latestMessage?.id ?? null) ||
-            JSON.stringify(order.orderMenus.map((entry) => entry.menuId)) !== JSON.stringify(readyMenus.map((menu) => menu.id))))
-      );
+      const needsRegeneration =
+        order?.status === 'DRAFT' &&
+        (order.processingStatus === 'PENDING' ||
+          (order.processingStatus === 'READY' &&
+            (order.lastProcessedMessageId !== (latestMessage?.id ?? null) ||
+              JSON.stringify(order.orderMenus.map((entry) => entry.menuId)) !==
+                JSON.stringify(readyMenus.map((menu) => menu.id)))));
       return {
         ...publicPlan(row, activity.get(row.id)),
         groupName: row.group.name,
