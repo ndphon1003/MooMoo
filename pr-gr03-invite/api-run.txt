@@ -1,0 +1,30 @@
+$ # Phôn (thành viên "Đi Đà Lạt") tạo link mời
+$ POST /api/groups/eeeeeeee-0000-4000-8000-000000000003/invitations
+{"code":"VP3J-9VKB","url":"http://localhost:3001/join/VP3J-9VKB","groupName":"Đi Đà Lạt","expiresAt":"2026-12-05T03:02:38.498Z"}  -> 201
+$ # Giám khảo (chưa ở trong nhóm) thử tạo link cho nhóm đó
+{"error":{"code":"group_not_found","message":"Group not found"}}  -> 404
+$ # Giám khảo xem lời mời, gõ mã chữ thường: GET /api/invitations/vp3j-9vkb
+{"code":"VP3J-9VKB","expiresAt":"2026-12-05T03:02:38.498Z","invitedBy":{"memberId":"eeeeeeee-0000-4000-8000-000000000302","userId":"00000000-0000-4000-8000-000000000a01","displayName":"Phôn","avatarKey":null,"role":"MEMBER"},"group":{"id":"eeeeeeee-0000-4000-8000-000000000003","name":"Đi Đà Lạt","avatarKey":null,"memberCount":2,"members":[{"memberId":"eeeeeeee-0000-4000-8000-000000000301","userId":"00000000-0000-4000-8000-000000000a02","displayName":"Vũ","avatarKey":null,"role":"OWNER"},{"memberId":"eeeeeeee-0000-4000-8000-000000000302","userId":"00000000-0000-4000-8000-000000000a01","displayName":"Phôn","avatarKey":null,"role":"MEMBER"}]},"alreadyMember":false}  -> 200
+$ # Giám khảo tham gia: POST /api/invitations/VP3J-9VKB/accept
+{"groupId":"eeeeeeee-0000-4000-8000-000000000003","groupName":"Đi Đà Lạt","joined":true,"alreadyMember":false}  -> 200
+$ # bấm lần nữa: không đổi gì
+{"groupId":"eeeeeeee-0000-4000-8000-000000000003","groupName":"Đi Đà Lạt","joined":false,"alreadyMember":true}  -> 200
+$ # GET /api/groups/eeeeeeee-0000-4000-8000-000000000003 (Giám khảo): thành viên và hoạt động mới nhất
+memberCount 3 ['Vũ', 'Phôn', 'Giám khảo']
+[('MEMBER_JOINED', 'Giám khảo'), ('PAYMENT', 'Phôn'), ('PLAN_CREATED', 'Vũ')]
+$ # mã không tồn tại
+{"error":{"code":"invitation_not_found","message":"Invitation not found"}}  -> 404
+$ # mã sai định dạng
+{"error":{"code":"invitation_not_found","message":"Invitation not found"}}  -> 404
+$ # không đăng nhập
+{"error":{"code":"unauthorized","message":"Invalid credentials or token"}}  -> 401
+$ # mã hết hạn (đặt expires_at về quá khứ trong DB)
+{"error":{"code":"invitation_expired","message":"This invitation has expired"}}  -> 410
+$ # Giám khảo rời nhóm (đặt status LEFT trong DB), rồi vào lại bằng link mới
+{"groupId":"eeeeeeee-0000-4000-8000-000000000003","groupName":"Đi Đà Lạt","joined":true,"alreadyMember":false}  -> 200
+1 dòng thành viên của Giám khảo, status ACTIVE
+$ # DB chỉ lưu hash của mã
+384222fd32fa65e7…|t
+$ # sau khi tham gia, tin nhắn cũ không tính là chưa đọc
+{"groupId":"eeeeeeee-0000-4000-8000-000000000001","groupName":"Hội ăn trưa","joined":true,"alreadyMember":false}  -> 200
+unreadCount 0 memberCount 4
