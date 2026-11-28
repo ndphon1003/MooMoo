@@ -131,10 +131,8 @@ export async function buildOrder(data: OrderInput) {
     }
 
     const draft = parseOutput(await infer('build_order', orderPrompt, outputSchema, data));
-    const reviewed = await infer('review_order', reviewPrompt, reviewSchema, {
-      ...data,
-      proposedOrder: draft,
-    });
+    const reviewPayload = { ...data, proposedOrder: draft };
+    const reviewed = await infer('review_order', reviewPrompt, reviewSchema, reviewPayload);
     try {
       return { output: validateReview(data, reviewed), provider };
     } catch (error) {
@@ -148,9 +146,13 @@ reference = nguồn tham chiếu thiếu/sai thời điểm; coverage = thiếu 
 size = size yêu cầu không khớp option. Đọc lại chat và catalog, sửa tất cả lỗi, trả toàn bộ kết quả.
 Nếu món/size không có trong catalog, chuyển yêu cầu sang needsChoice, không bỏ qua hay đoán.
 `;
+      const previous = reviewSchema.safeParse(reviewed);
+      const proposedOrder = previous.success
+        ? { lines: previous.data.lines, needsChoice: previous.data.needsChoice }
+        : draft;
       const repaired = await infer('review_order', repairPrompt, reviewSchema, {
         ...data,
-        proposedOrder: reviewSchema.safeParse(reviewed).success ? reviewed : draft,
+        proposedOrder,
         validationReason: error.reason,
       });
       return { output: validateReview(data, repaired), provider };

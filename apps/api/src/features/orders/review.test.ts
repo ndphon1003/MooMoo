@@ -57,6 +57,13 @@ function scenario() {
   return { data, expected, reviewed: { ...structuredClone(expected), coverage } };
 }
 
+function invalidCoverage(output: ReturnType<typeof mockHighlands>) {
+  return {
+    ...output,
+    coverage: [{ messageId: 'unknown', disposition: 'NON_ORDER', relatedMessageId: null }],
+  };
+}
+
 function response(name: string, input: unknown) {
   return { stopReason: 'tool_use', output: { message: { content: [{ toolUse: { name, input } }] } } };
 }
@@ -103,14 +110,31 @@ describe('Bedrock order review', () => {
     expect(destroy).toHaveBeenCalledOnce();
   });
 
-  it('rejects missing coverage or an explicitly added item classified as non-order', () => {
+  it('derives represented coverage without asking AI to repeat source metadata', () => {
+    const { data, expected, reviewed } = scenario();
+    reviewed.coverage = reviewed.coverage.filter((entry) => entry.disposition !== 'REPRESENTED');
+    expect(validateReview(data, reviewed)).toEqual(expected);
+  });
+
+  it('turns an omitted addition or missing disposition into a buyer confirmation', () => {
     const { data, reviewed } = scenario();
     reviewed.coverage.pop();
-    expect(() => validateReview(data, reviewed)).toThrow('Order AI review is incomplete');
-    const omitted = scenario();
-    omitted.reviewed.lines = omitted.reviewed.lines.filter((line) => line.menuItemId !== id(18));
-    omitted.reviewed.coverage.find((entry) => entry.messageId === 'highlands-9')!.disposition = 'NON_ORDER';
-    expect(() => validateReview(omitted.data, omitted.reviewed)).toThrow('Order AI review is incomplete');
+    reviewed.lines = reviewed.lines.filter((line) => line.menuItemId !== id(18));
+    reviewed.coverage.find((entry) => entry.messageId === 'highlands-9')!.disposition = 'NON_ORDER';
+    const output = validateReview(data, reviewed);
+    expect(output.lines.some((line) => line.menuItemId === id(18))).toBe(false);
+    expect(output.needsChoice).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sourceMessageId: 'highlands-9', candidateMenuItemIds: [] }),
+        expect.objectContaining({ sourceMessageId: 'highlands-11', candidateMenuItemIds: [] }),
+      ]),
+    );
+  });
+
+  it('rejects a ledger entry referencing an unknown message', () => {
+    const { data, reviewed } = scenario();
+    reviewed.coverage[0].messageId = 'not-in-chat';
+    expect(() => validateReview(data, reviewed)).toThrow('inconsistent: coverage');
   });
 
   it('rejects a named copy without the earlier reference and a combo missing its explicit size', () => {
@@ -145,7 +169,7 @@ describe('Bedrock order review', () => {
     vi.stubEnv('AI_PROVIDER', 'bedrock');
     const { data, expected, reviewed } = scenario();
     send.mockResolvedValueOnce(response('build_order', expected));
-    send.mockResolvedValueOnce(response('review_order', { ...expected, coverage: [] }));
+    send.mockResolvedValueOnce(response('review_order', invalidCoverage(expected)));
     send.mockResolvedValueOnce(response('review_order', reviewed));
     await expect(buildOrder(data)).resolves.toEqual({ provider: 'bedrock', output: expected });
     expect(send).toHaveBeenCalledTimes(3);
@@ -158,8 +182,8 @@ describe('Bedrock order review', () => {
     vi.stubEnv('AI_PROVIDER', 'bedrock');
     const { data, expected } = scenario();
     send.mockResolvedValueOnce(response('build_order', expected));
-    send.mockResolvedValueOnce(response('review_order', { ...expected, coverage: [] }));
-    send.mockResolvedValueOnce(response('review_order', { ...expected, coverage: [] }));
+    send.mockResolvedValueOnce(response('review_order', invalidCoverage(expected)));
+    send.mockResolvedValueOnce(response('review_order', invalidCoverage(expected)));
     await expect(buildOrder(data)).rejects.toMatchObject({ code: 'invalid_ai_review', reason: 'coverage' });
     expect(send).toHaveBeenCalledTimes(3);
     expect(destroy).toHaveBeenCalledOnce();
