@@ -84,7 +84,9 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
   beforeEach(async () => {
     send.mockReset();
     destroy.mockReset();
-    expect((await changeConsent(request('PATCH', owner, { aiConsent: false }), groupContext)).status).toBe(200);
+    expect((await changeConsent(request('PATCH', owner, { aiConsent: false }), groupContext)).status).toBe(
+      200,
+    );
   });
 
   afterAll(async () => {
@@ -123,7 +125,9 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
   }
 
   async function enableConsent() {
-    expect((await changeConsent(request('PATCH', owner, { aiConsent: true }), groupContext)).status).toBe(200);
+    expect((await changeConsent(request('PATCH', owner, { aiConsent: true }), groupContext)).status).toBe(
+      200,
+    );
   }
 
   // Exercise the real Bedrock-provider orchestration and schema validation with deterministic
@@ -228,7 +232,9 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
     expect(saved.items.flatMap((line) => line.sources.map((source) => source.messageId)).sort()).toEqual(
       [first, second].sort(),
     );
-    expect(saved.ambiguities).toMatchObject([{ memberId: otherMemberId, sourceMessageId: third, status: 'OPEN' }]);
+    expect(saved.ambiguities).toMatchObject([
+      { memberId: otherMemberId, sourceMessageId: third, status: 'OPEN' },
+    ]);
 
     const orderContext = { params: Promise.resolve({ planId, orderId: saved.id }) };
     expect((await confirm(request('POST', owner), orderContext)).status).toBe(409);
@@ -263,7 +269,9 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
     const first = await post(context, owner, 'Cho mình 1 Mì bò');
     await enableConsent();
     mockInference([first], async () => {
-      expect((await changeConsent(request('PATCH', owner, { aiConsent: false }), groupContext)).status).toBe(200);
+      expect((await changeConsent(request('PATCH', owner, { aiConsent: false }), groupContext)).status).toBe(
+        200,
+      );
     });
     const response = await generate(request('POST', owner, {}), context);
     expect(response.status).toBe(403);
