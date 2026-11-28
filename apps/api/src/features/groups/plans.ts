@@ -139,6 +139,26 @@ export async function listPlans(userId: string, groupId: string) {
   );
 }
 
+/**
+ * Active plans of several groups with their computed stage, for "Việc cần làm" on Home (DS-02).
+ * The caller has already checked membership of [groupIds].
+ */
+export async function activePlans(groupIds: string[]) {
+  if (!groupIds.length) return [];
+  const rows = await db.plan.findMany({
+    where: { groupId: { in: groupIds }, status: 'ACTIVE' },
+    select: planSelect,
+    orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+  });
+  return rows.map((row) => ({
+    id: row.id,
+    groupId: row.groupId,
+    title: row.title,
+    stage: publicPlan(row).stage,
+    updatedAt: row.updatedAt,
+  }));
+}
+
 export async function getPlan(userId: string, planId: string) {
   if (!uuid.test(planId)) throw notFound('Plan not found');
   return db.$transaction(

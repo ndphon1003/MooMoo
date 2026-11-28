@@ -106,12 +106,17 @@ fun AppNavHost(
                 if (session != null) {
                     try {
                         container.groups.refresh()
-                        // DS-02: each group's unfinished plans for "Việc cần làm"; a failed group is skipped.
-                        container.homeTasks.refreshPlans()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
                         groupsError = "Không tải được danh sách nhóm. Kiểm tra kết nối rồi mở lại."
+                    }
+                    try {
+                        container.homeTasks.refresh()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // DS-02: without tasks the "Việc cần làm" block just stays hidden.
                     }
                 }
             }

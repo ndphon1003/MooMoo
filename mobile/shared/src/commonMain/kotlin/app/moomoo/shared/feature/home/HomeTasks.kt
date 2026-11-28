@@ -4,38 +4,40 @@ import app.moomoo.shared.core.money.Vnd
 import app.moomoo.shared.core.money.formatVnd
 import app.moomoo.shared.core.network.ApiClient
 import app.moomoo.shared.feature.groups.GroupRepository
-import app.moomoo.shared.feature.groups.GroupSummary
 import app.moomoo.shared.feature.groups.GroupText
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import app.moomoo.shared.feature.groups.toVnd
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.serialization.Serializable
 
 /**
- * One row of "Việc cần làm" on 01 Trang chủ (DS-02 #186). Each kind opens its own screen:
- * [Collect] and [Pay] the group's 20 Công nợ, [OpenPlan] the plan.
+ * One row of "Việc cần làm" on 01 Trang chủ (DS-02 #186), from `GET /api/home/tasks` (#185).
+ * Each kind opens its own screen: [Collect] and [Pay] the group's 20 Công nợ, [OpenPlan] the plan.
  */
 sealed interface HomeTask {
     val groupId: String
     val groupName: String
 
-    /** Others in the group owe the member [amount]: "Nhắc thu 30.000 ₫". */
+    /** [person] owes the member [amount] in the group: "Nhắc Phôn trả 30.000 ₫". */
     data class Collect(
         override val groupId: String,
         override val groupName: String,
         val amount: Vnd,
+        val person: TaskPerson,
+        val billCount: Int,
+        val planTitles: List<String>,
     ) : HomeTask
 
-    /** The member owes [amount] in the group: "Trả 45.000 ₫". */
+    /** The member owes [person] [amount] in the group: "Trả Thảo 45.000 ₫". */
     data class Pay(
         override val groupId: String,
         override val groupName: String,
         val amount: Vnd,
+        val person: TaskPerson,
+        val billCount: Int,
+        val planTitles: List<String>,
     ) : HomeTask
 
     /** A plan still on its way to a confirmed bill: "Mì cay Sasin · Chưa có menu". */
@@ -48,86 +50,73 @@ sealed interface HomeTask {
     ) : HomeTask
 }
 
-/** A plan as `GET /api/groups/{id}/plans` lists it; only what the to-do block needs. */
+/** The other member of a debt, as the row names them. */
 @Serializable
-data class PlanBrief(
-    val id: String,
-    val title: String,
-    /** ACTIVE, COMPLETED or CANCELLED. */
-    val status: String,
-    /** NO_MENU, ORDERING, ORDER_CONFIRMED, BILL_ADDED or BILL_CONFIRMED. */
-    val stage: String,
+data class TaskPerson(
+    val memberId: String,
+    val userId: String,
+    val displayName: String,
+    val avatarKey: String? = null,
+)
+
+/** A task as the API sends it: [type] is COLLECT, PAY or PLAN; the other fields depend on it. */
+@Serializable
+internal data class TaskDto(
+    val type: String,
+    val groupId: String,
+    val groupName: String,
+    val amount: String? = null,
+    val counterpart: TaskPerson? = null,
+    val billCount: Int = 0,
+    val planTitles: List<String> = emptyList(),
+    val planId: String? = null,
+    val title: String? = null,
+    val stage: String? = null,
 ) {
-    /** Still needs someone to act before its bill is confirmed; after that the debts take over. */
-    val unfinished: Boolean get() = status == "ACTIVE" && stage != "BILL_CONFIRMED"
+    /** Null for a type this app version does not know, so a newer API never breaks Home. */
+    fun toTask(): HomeTask? =
+        when {
+            type == "COLLECT" && counterpart != null ->
+                HomeTask.Collect(groupId, groupName, amount.orEmpty().toVnd(), counterpart, billCount, planTitles)
+            type == "PAY" && counterpart != null ->
+                HomeTask.Pay(groupId, groupName, amount.orEmpty().toVnd(), counterpart, billCount, planTitles)
+            type == "PLAN" && planId != null ->
+                HomeTask.OpenPlan(groupId, groupName, planId, title.orEmpty(), stage.orEmpty())
+            else -> null
+        }
 }
 
 @Serializable
-internal data class PlanList(val plans: List<PlanBrief>)
+internal data class TaskList(val tasks: List<TaskDto>)
 
 /**
- * The to-do list, group by group in the home list's order (latest activity first): collect, then
- * the group's unfinished plans (latest first), then pay. Groups whose plans have not loaded yet
- * show their debts only.
- */
-fun homeTasks(
-    groups: List<GroupSummary>,
-    plansByGroup: Map<String, List<PlanBrief>>,
-): List<HomeTask> =
-    groups.flatMap { group ->
-        buildList {
-            if (group.receivableVnd > 0) add(HomeTask.Collect(group.id, group.name, group.receivableVnd))
-            plansByGroup[group.id].orEmpty().filter { it.unfinished }.forEach {
-                add(HomeTask.OpenPlan(group.id, group.name, it.id, it.title, it.stage))
-            }
-            if (group.payableVnd > 0) add(HomeTask.Pay(group.id, group.name, group.payableVnd))
-        }
-    }
-
-/**
- * "Việc cần làm" built from the APIs that exist today: the member's balance per group from
- * [GroupRepository.groups] and each group's plans. The DS-02 backend (#185) will add who owes
- * whom; then only this class has to change.
+ * "Việc cần làm" from `GET /api/home/tasks`. [tasks] is null until both the groups and the tasks
+ * have loaded, then follows the home list's group order (latest activity first); the API keeps
+ * collect, plans, pay in that order inside each group.
  */
 class HomeTaskRepository(
     private val api: ApiClient,
     private val groups: GroupRepository,
 ) {
-    private val plans = MutableStateFlow<Map<String, List<PlanBrief>>>(emptyMap())
+    private val loaded = MutableStateFlow<List<HomeTask>?>(null)
 
-    /** Null while the groups load; follows every change to the groups (a balance paid off on the group page). */
     val tasks: Flow<List<HomeTask>?> =
-        combine(groups.groups, plans) { list, byGroup -> list?.let { homeTasks(it, byGroup) } }
-
-    /**
-     * Loads the plans of every group in [GroupRepository.groups], all at once. A group whose plans
-     * fail to load keeps what it had, so one bad request never empties the block.
-     */
-    suspend fun refreshPlans() {
-        val ids = groups.groups.value.orEmpty().map { it.id }
-        val loaded =
-            coroutineScope {
-                ids
-                    .map { id ->
-                        async {
-                            try {
-                                id to api.get<PlanList>("api/groups/$id/plans").plans
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                null
-                            }
-                        }
-                    }.awaitAll()
-                    .filterNotNull()
-                    .toMap()
+        combine(groups.groups, loaded) { list, tasks ->
+            if (list == null || tasks == null) {
+                null
+            } else {
+                val order = list.mapIndexed { i, group -> group.id to i }.toMap()
+                tasks.sortedBy { order[it.groupId] ?: Int.MAX_VALUE }
             }
-        plans.update { old -> old.filterKeys { it in ids } + loaded }
-    }
+        }.distinctUntilChanged()
 
-    /** Forget the plans, e.g. when another member signs in on this phone. */
+    /** Reloads the tasks; on an error the old list stays and the error goes to the caller. */
+    suspend fun refresh(): List<HomeTask> =
+        api.get<TaskList>("api/home/tasks").tasks.mapNotNull { it.toTask() }.also { loaded.value = it }
+
+    /** Forget the tasks, e.g. when another member signs in on this phone. */
     fun clear() {
-        plans.value = emptyMap()
+        loaded.value = null
     }
 }
 
@@ -135,16 +124,21 @@ class HomeTaskRepository(
 object HomeTaskText {
     fun title(task: HomeTask): String =
         when (task) {
-            is HomeTask.Collect -> "Nhắc thu ${task.amount.formatVnd()}"
-            is HomeTask.Pay -> "Trả ${task.amount.formatVnd()}"
+            is HomeTask.Collect -> "Nhắc ${task.person.displayName} trả ${task.amount.formatVnd()}"
+            is HomeTask.Pay -> "Trả ${task.person.displayName} ${task.amount.formatVnd()}"
             is HomeTask.OpenPlan -> task.title
         }
 
+    /** "Hội ăn trưa · 1 hóa đơn"; paying names the plan when there is only one: "Team đồ án · Cafe làm đồ án". */
     fun subtitle(task: HomeTask): String =
         when (task) {
             is HomeTask.OpenPlan -> "${task.groupName} · ${GroupText.stageLabel(task.stage)}"
-            else -> task.groupName
+            is HomeTask.Collect -> "${task.groupName} · ${bills(task.billCount)}"
+            is HomeTask.Pay ->
+                "${task.groupName} · ${task.planTitles.singleOrNull() ?: bills(task.billCount)}"
         }
+
+    private fun bills(count: Int) = "${count.coerceAtLeast(1)} hóa đơn"
 
     fun action(task: HomeTask): String =
         when (task) {
