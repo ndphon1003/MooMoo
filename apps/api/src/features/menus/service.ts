@@ -404,7 +404,7 @@ export async function updateItem(
     const item = await tx.menuItem.findFirst({ where: { id: itemId, menuId }, include: { options: true } });
     if (!item) throw notFound('Menu item not found');
     const draftLines = await tx.orderItem.findMany({
-      where: { menuItemId: itemId, order: { planId, status: 'DRAFT' } },
+      where: { menuItemId: itemId, order: { planId, status: 'DRAFT', bills: { none: {} } } },
     });
     const oldOptions = item.options.map((o) => ({
       optionType: o.optionType as MenuItemInput['options'][number]['optionType'],
@@ -419,17 +419,11 @@ export async function updateItem(
       isAvailable: patch.isAvailable ?? item.isAvailable,
       options: patch.options ?? oldOptions,
     });
-    // A changed option set cannot silently change the meaning of a draft line's selectedOptions JSON.
-    if (
-      patch.options &&
-      draftLines.some((l) => !Array.isArray(l.selectedOptions) || l.selectedOptions.length)
-    ) {
-      throw conflict(
-        'Draft has selected options; clear or rebuild those selections before replacing options',
-      );
-    }
+    // Option replacement is a catalog mutation, never a rewrite of a stored selection.
+    // Old options remain historical; all affected usable drafts are invalidated instead.
     const delta = BigInt(merged.basePrice) - item.basePrice;
-    if (draftLines.some((l) => l.unitPrice + delta < 0n)) throw conflict('Draft price would be negative');
+    const invalidate = patch.options !== undefined || !merged.isAvailable ||
+      draftLines.some((line) => line.unitPrice + delta < 0n);
     const data = itemData(merged);
     if (patch.options) {
       // Retain option IDs referenced by historical order snapshots. Omitted options become unavailable.
@@ -460,18 +454,21 @@ export async function updateItem(
       include: { options: true },
     });
     if (delta !== 0n || patch.name !== undefined || patch.options || patch.isAvailable !== undefined) {
-      await tx.orderItem.updateMany({
-        where: { id: { in: draftLines.map((l) => l.id) }, order: { status: 'DRAFT' } },
-        data: { unitPrice: { increment: delta }, itemName: merged.name, isChanged: true },
-      });
-      if (!merged.isAvailable || patch.options) {
+      const orderIds = [...new Set(draftLines.map((line) => line.orderId))];
+      if (invalidate) {
         await tx.order.updateMany({
-          where: {
-            id: { in: draftLines.map((l) => l.orderId) },
-            status: 'DRAFT',
-            processingStatus: { in: ['READY', 'PENDING'] },
-          },
+          where: { id: { in: orderIds }, status: 'DRAFT', bills: { none: {} }, processingStatus: { in: ['READY', 'PENDING'] } },
           data: { processingStatus: 'PENDING' },
+        });
+      } else {
+        await tx.orderItem.updateMany({
+          where: { id: { in: draftLines.map((line) => line.id) }, order: { status: 'DRAFT', bills: { none: {} } } },
+          data: { unitPrice: { increment: delta }, itemName: merged.name, isChanged: true },
+        });
+        // A parent touch also makes repricing visible to Plan polling.
+        await tx.order.updateMany({
+          where: { id: { in: orderIds }, status: 'DRAFT', bills: { none: {} }, processingStatus: { in: ['READY', 'PENDING'] } },
+          data: { updatedAt: new Date() },
         });
       }
     }

@@ -14,7 +14,9 @@ fun PlanDetail.orderAction(requesting: Boolean = false): OrderAction {
     return when (orderProcessingStatus) {
         "PROCESSING" -> OrderAction.WAIT
         "PENDING" -> if (buyer) OrderAction.RETRY else OrderAction.NONE
-        "READY" -> OrderAction.REVIEW
+        "READY" -> if (orderNeedsRegeneration) {
+            if (buyer) OrderAction.RETRY else OrderAction.NONE
+        } else OrderAction.REVIEW
         "FAILED" -> if (buyer) OrderAction.RETRY else OrderAction.NONE
         // Missing/unknown status (including an older backend) is never proof of success.
         else -> OrderAction.CHECK
@@ -33,7 +35,7 @@ fun PlanDetail.orderObservationAfter(previousVersion: Int): OrderObservation {
     return when (orderProcessingStatus) {
         "PROCESSING" -> OrderObservation.PROCESSING
         "PENDING" -> OrderObservation.NEEDS_REGENERATION
-        "READY" -> OrderObservation.READY
+        "READY" -> if (orderNeedsRegeneration) OrderObservation.NEEDS_REGENERATION else OrderObservation.READY
         "FAILED" -> OrderObservation.FAILED
         else -> OrderObservation.UNKNOWN
     }

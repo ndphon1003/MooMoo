@@ -11,6 +11,7 @@ import { assertCredentialFree } from './credential-guard';
 import { ambiguityDetails, classifyAction } from './reconcile';
 import {
   addItemInput,
+  confirmInput,
   generationInput,
   input,
   itemInput,
@@ -22,7 +23,7 @@ import {
 type Tx = Omit<typeof db, '$connect' | '$disconnect' | '$on' | '$transaction' | '$extends'>;
 const include = {
   orderMenus: { orderBy: { menuId: 'asc' }, select: { menuId: true } },
-  items: { include: { sources: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+  items: { include: { sources: { orderBy: { messageId: 'asc' } } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
   ambiguities: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
 } as const satisfies Prisma.OrderInclude;
 type OrderRow = Prisma.OrderGetPayload<{ include: typeof include }>;
@@ -200,6 +201,13 @@ export function validateResult(data: OrderInput, output: Output) {
     ) {
       throw badRequest('Invalid order ambiguity');
     }
+    if (entry.repair) {
+      if (messages.get(entry.repair.originalMessageId)?.memberId !== entry.memberId ||
+          entry.repair.relatedMenuItemIds.some((id) => !catalogIds.has(id)) ||
+          (entry.repair.targetMenuItemId && !catalogIds.has(entry.repair.targetMenuItemId))) {
+        throw badRequest('Invalid deterministic repair');
+      }
+    }
     return entry;
   });
   return { lines, ambiguities };
@@ -309,10 +317,23 @@ export async function generateOrder(
       ) {
         throw conflict('Generation reservation expired');
       }
+      const persistedLines = [];
       for (const { sources, ...line } of result.lines) {
-        await tx.orderItem.create({ data: { ...line, orderId, sources: { create: sources } } });
+        const saved = await tx.orderItem.create({ data: { ...line, orderId, sources: { create: sources } } });
+        persistedLines.push({ ...saved, sources });
       }
       for (const entry of result.ambiguities) {
+        const repair = entry.repair;
+        const targets = repair?.targetMenuItemId ? persistedLines.filter((line) =>
+          line.memberId === entry.memberId && line.menuItemId === repair.targetMenuItemId &&
+          line.sources.some((source) => source.sourceType !== 'REFERENCE' &&
+            [repair.originalMessageId, entry.sourceMessageId].includes(source.messageId)),
+        ) : [];
+        const linked = targets.length === 1 ? targets[0].id : null;
+        // If a deterministic target is no longer uniquely identifiable, fail closed for ADD.
+        const details = { ...ambiguityDetails(prepared.data, entry),
+          ...(repair ? { repairMode: repair.mode === 'UPDATE' && !linked ? 'REVIEW' : repair.mode,
+            originalMessageId: repair.originalMessageId, relatedMenuItemIds: repair.relatedMenuItemIds } : {}) };
         await tx.orderAmbiguity.create({
           data: {
             orderId,
@@ -320,7 +341,8 @@ export async function generateOrder(
             sourceMessageId: entry.sourceMessageId,
             question: entry.question,
             candidates: entry.candidateMenuItemIds,
-            requestDetails: ambiguityDetails(prepared.data, entry),
+            orderItemId: linked,
+            requestDetails: details,
           },
         });
       }
@@ -354,11 +376,19 @@ async function findOrder(tx: Tx, planId: string, orderId: string) {
   return order;
 }
 
+// Hash all persisted order content, including line/source/choice changes and repricing.
+function orderRevision(order: OrderRow) {
+  return createHash('sha256')
+    .update(JSON.stringify(order, (_key, value) => typeof value === 'bigint' ? value.toString() : value))
+    .digest('hex');
+}
+
 function publicOrder(order: OrderRow, cursor: string | null) {
   assertCredentialFree(order);
   const { orderMenus, ...rest } = order;
   return {
     ...rest,
+    revision: orderRevision(order),
     menuIds: orderMenus.map((link) => link.menuId),
     hasNewMessages: cursor !== order.lastProcessedMessageId,
     items: order.items.map((line) => ({
@@ -398,7 +428,7 @@ async function requireCurrentDraft(tx: Tx, order: OrderRow) {
         {
           status: 'DRAFT',
           OR: [
-            { processingStatus: 'READY' },
+            { processingStatus: { in: ['READY', 'PENDING'] } },
             {
               processingStatus: 'PROCESSING',
               updatedAt: { gte: new Date(Date.now() - ORDER_RESERVATION_TTL_MS) },
@@ -584,12 +614,35 @@ export async function resolveAmbiguity(
       : null;
     if (ambiguity.sourceMessageId && !source) throw conflict('Ambiguity source is no longer valid');
     const actionHint = source ? classifyAction(source.content) : 'UNKNOWN';
-    if (choice.action === 'ADD' && (orderItemId || actionHint === 'UPDATE' || actionHint === 'REMOVE')) {
-      throw badRequest('This request changes an existing item; choose UPDATE, REMOVE or DISMISS');
+    const details = ambiguity.requestDetails && typeof ambiguity.requestDetails === 'object' &&
+      !Array.isArray(ambiguity.requestDetails) ? ambiguity.requestDetails : {};
+    const recovery = details.repairMode === 'RECOVER';
+    const repairRelated = Array.isArray(details.relatedMenuItemIds) ? details.relatedMenuItemIds : [];
+    const relatedIds = new Set([
+      ...repairRelated.filter((id): id is string => typeof id === 'string'),
+      ...(Array.isArray(ambiguity.candidates) ? ambiguity.candidates.filter((id): id is string => typeof id === 'string') : []),
+    ]);
+    if (choice.action === 'ADD') {
+      if (orderItemId || details.repairMode === 'UPDATE' || details.repairMode === 'REVIEW' ||
+          (!recovery && (actionHint === 'UPDATE' || actionHint === 'REMOVE'))) {
+        throw badRequest('This request changes an existing item; choose UPDATE, REMOVE or DISMISS');
+      }
+      if (recovery && (actionHint === 'REMOVE' || !relatedIds.size ||
+          order.items.some((line) => line.memberId === ambiguity.memberId && line.menuItemId && relatedIds.has(line.menuItemId)))) {
+        throw conflict('A related item exists; review it instead of adding a duplicate', 'order_recovery_conflict');
+      }
+      // A normal AI ambiguity with a matching payable line from the same message is not an independent ADD.
+      if (!recovery && order.items.some((line) =>
+        line.memberId === ambiguity.memberId && line.menuItemId && relatedIds.has(line.menuItemId) &&
+        line.sources.some((entry) => entry.sourceType !== 'REFERENCE' && entry.messageId === ambiguity.sourceMessageId))) {
+        throw conflict('A related item exists; update it instead', 'order_recovery_conflict');
+      }
     }
+    if (choice.action === 'UPDATE' && recovery) throw badRequest('No original target exists; use ADD or DISMISS');
     if (choice.action === 'UPDATE' || choice.action === 'REMOVE') {
       const target = order.items.find((line) => line.id === choice.targetOrderItemId);
-      if (!target || target.memberId !== ambiguity.memberId || (orderItemId && orderItemId !== target.id)) {
+      if (!target || target.memberId !== ambiguity.memberId || (orderItemId && orderItemId !== target.id) ||
+          (details.repairMode === 'REVIEW' && relatedIds.size && (!target.menuItemId || !relatedIds.has(target.menuItemId)))) {
         throw badRequest('Target must be an item of this member in this order');
       }
       if (
@@ -658,7 +711,15 @@ export async function resolveAmbiguity(
       orderItemId = line.id;
       if (ambiguity.sourceMessageId) {
         const messageId = ambiguity.sourceMessageId;
-        const sourceType = choice.action === 'UPDATE' ? 'CHANGE' : 'REQUEST';
+        const sourceType = choice.action === 'UPDATE' || (recovery && actionHint === 'UPDATE') ? 'CHANGE' : 'REQUEST';
+        if (recovery && typeof details.originalMessageId === 'string' && details.originalMessageId !== messageId) {
+          const original = await tx.planMessage.findFirst({
+            where: { id: details.originalMessageId, planId, type: 'USER', senderMemberId: ambiguity.memberId },
+            select: { id: true },
+          });
+          if (!original) throw conflict('Recovery source is no longer valid');
+          await tx.orderItemSource.create({ data: { orderItemId, messageId: original.id, sourceType: 'REQUEST' } });
+        }
         // One message may already be attached to this line; preserve the single composite key.
         await tx.orderItemSource.upsert({
           where: { orderItemId_messageId: { orderItemId, messageId } },
@@ -675,7 +736,8 @@ export async function resolveAmbiguity(
   });
 }
 
-export async function confirmOrder(userId: string, planId: string, orderId: string) {
+export async function confirmOrder(userId: string, planId: string, orderId: string, body: unknown = {}) {
+  const { expectedRevision } = input(confirmInput, body);
   return transaction(async (tx) => {
     const { plan, member } = await access(tx, userId, planId, true);
     const order = await findOrder(tx, planId, orderId);
@@ -683,6 +745,10 @@ export async function confirmOrder(userId: string, planId: string, orderId: stri
     if (order.status === 'CONFIRMED') return publicOrder(order, cursor);
     if (order.status !== 'DRAFT' || order.processingStatus !== 'READY') throw conflict('Order is not ready');
     await requireCurrentDraft(tx, order);
+    if (await tx.bill.count({ where: { orderId } })) throw conflict('Order already has a bill');
+    if (!expectedRevision || expectedRevision !== orderRevision(order)) {
+      throw conflict('Order revision changed or is missing; refresh before confirming', 'order_revision_conflict');
+    }
     assertCredentialFree(order);
     if (!order.items.length || order.ambiguities.some((a) => a.status === 'OPEN')) {
       throw conflict('Order is empty or has unresolved choices');

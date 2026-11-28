@@ -51,6 +51,7 @@ data class PlanDetail(
     val orderId: String? = null,
     val orderVersion: Int? = null,
     val orderProcessingStatus: String? = null,
+    val orderNeedsRegeneration: Boolean = false,
     val confirmedOrderId: String? = null,
     val confirmedOrderVersion: Int? = null,
 )

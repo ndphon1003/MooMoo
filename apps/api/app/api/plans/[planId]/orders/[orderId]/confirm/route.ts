@@ -1,5 +1,5 @@
 import { privateRoute as route } from '@/lib/http';
-import { requireUserId } from '@/features/users';
+import { readBody, requireUserId } from '@/features/users';
 import { confirmOrder } from '@/features/orders';
 
 export const dynamic = 'force-dynamic';
@@ -9,5 +9,5 @@ type Context = { params: Promise<{ planId: string; orderId: string }> };
 export const POST = route(async (req: Request, { params }: Context) => {
   const userId = requireUserId(req);
   const { planId, orderId } = await params;
-  return confirmOrder(userId, planId, orderId);
+  return confirmOrder(userId, planId, orderId, req.body ? await readBody(req) : {});
 });
