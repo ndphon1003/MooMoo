@@ -44,7 +44,7 @@ jobs:
       - name: Database migrations apply and match the schema
         working-directory: apps/api
         run: |
-          pnpm exec prisma migrate deploy
+          pnpm run db:deploy
           pnpm exec prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
           # Replay every migration on an empty shadow database, as `prisma migrate dev` does.
           psql "$DIRECT_URL" -qc 'CREATE DATABASE shadow'
@@ -66,7 +66,7 @@ jobs:
           export DATABASE_URL=postgresql://moomoo:moomoo@localhost:5432/moomoo_demo_ci
           export DIRECT_URL="$DATABASE_URL"
           export DEMO_DATABASE_NAME=moomoo_demo_ci DEMO_MODE=true RUN_USER_DB_TESTS=true
-          pnpm --filter api exec prisma migrate deploy
+          pnpm --filter api db:deploy
           pnpm exec vitest run apps/api/prisma/tests/users.integration.test.ts
       - name: Build API
         run: pnpm --filter api build

@@ -3,7 +3,7 @@ import { db } from '@/lib/db';
 import { notFound } from '@/lib/http';
 import { getProfile } from '@/features/users';
 import { memberSelect, publicMember } from './service';
-import { activityByPlan, planStage } from './plans';
+import { activityByPlan, planStage, stageOrderWhere } from './plans';
 import { balanceFields, groupStats, visibleGroup } from './stats';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -124,7 +124,7 @@ async function groupPlans(groupId: string) {
         take: 1,
       },
       orders: {
-        where: { status: { not: 'SUPERSEDED' } },
+        where: stageOrderWhere(),
         orderBy: { version: 'desc' },
         select: { status: true },
         take: 1,

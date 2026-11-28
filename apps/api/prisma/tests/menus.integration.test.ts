@@ -14,6 +14,8 @@ import {
   updateItem,
   uploadLocalImage,
 } from '@/features/menus';
+import { addItem as addOrderItem, confirmOrder, generateOrder } from '@/features/orders';
+import { POST as postGenerate } from '../../app/api/plans/[planId]/orders/generate/route';
 import { issueToken } from '../../src/features/users/auth';
 import { POST as createPlan, GET as listPlans } from '../../app/api/groups/[groupId]/plans/route';
 import { GET as getPlan } from '../../app/api/plans/[planId]/route';
@@ -212,11 +214,13 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
     expect(menu.itemCount).toBe(1);
     expect(menu.items[0].basePrice).toBe('35000');
     const itemId = menu.items[0].id;
-    const draft = await db.order.create({ data: { planId, menuId: menu.id, version: 1 } });
+    const draft = await db.order.create({
+      data: { planId, version: 1, orderMenus: { create: { menuId: menu.id } } },
+    });
     const confirmed = await db.order.create({
       data: {
         planId,
-        menuId: menu.id,
+        orderMenus: { create: { menuId: menu.id } },
         version: 2,
         status: 'CONFIRMED',
         confirmedByMemberId: memberId,
@@ -313,7 +317,9 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
 
   it('uses all non-superseded bills across independent revision chains', async () => {
     const menu = (await createTextMenu(actor, planId, { rawText: 'A - 1000' })).menu!;
-    const order = await db.order.create({ data: { planId, menuId: menu.id, version: 3 } });
+    const order = await db.order.create({
+      data: { planId, version: 3, orderMenus: { create: { menuId: menu.id } } },
+    });
     const common = { planId, orderId: order.id, paidByMemberId: memberId, sourceType: 'MANUAL' };
     const previous = await db.bill.create({ data: { ...common, status: 'SUPERSEDED' } });
     await db.bill.create({
@@ -545,5 +551,70 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
     await expect(extractMenu(actor, planId, { imageIds: [randomUUID()] })).rejects.toMatchObject({
       status: 404,
     });
+  });
+
+  it('uses every ready menu in a plan, without writing during preview or crossing plan boundaries', async () => {
+    const group = await db.group.create({ data: { name: 'Multi-menu test', createdById: actor } });
+    const buyer = await db.groupMember.create({
+      data: { groupId: group.id, userId: actor, role: 'OWNER' },
+    });
+    const other = await db.groupMember.create({ data: { groupId: group.id, userId: outsider } });
+    const plan = await db.plan.create({
+      data: {
+        groupId: group.id,
+        title: 'Two menus',
+        buyerMemberId: buyer.id,
+        createdByMemberId: buyer.id,
+      },
+    });
+    const first = (await createTextMenu(actor, plan.id, { rawText: 'Trà - 45000' })).menu!;
+    const second = (await createTextMenu(actor, plan.id, { rawText: 'Bánh - 19000' })).menu!;
+    const pending = await db.menu.create({
+      data: { planId: plan.id, uploadedByMemberId: buyer.id, sourceType: 'TEXT' },
+    });
+    await db.menuItem.create({ data: { menuId: pending.id, name: 'Pending', basePrice: 1000n } });
+    const foreign = (await createTextMenu(actor, planId, { rawText: 'Ngoài plan - 1000' })).menu!;
+    const menuIds = [first.id, second.id].sort();
+    vi.stubEnv('AI_ORDER_TEST_MODE', 'true');
+    try {
+      const response = await postGenerate(
+        new Request('http://localhost/api/test', {
+          method: 'POST',
+          headers: { authorization: 'Bearer ' + issueToken(actor).accessToken },
+        }),
+        { params: Promise.resolve({ planId: plan.id }) },
+      );
+      expect(response.status).toBe(200);
+      const preview = await response.json();
+      expect(preview).toMatchObject({ menuIds, persisted: false, subtotal: '64000' });
+      expect(preview.lines.map((line: { menuItemId: string }) => line.menuItemId).sort()).toEqual(
+        [first.items[0].id, second.items[0].id].sort(),
+      );
+      expect(await db.order.count({ where: { planId: plan.id } })).toBe(0);
+      expect(await db.planMessage.count({ where: { planId: plan.id } })).toBe(0);
+      await expect(generateOrder(outsider, plan.id)).rejects.toMatchObject({ code: 'buyer_required' });
+    } finally {
+      vi.stubEnv('AI_ORDER_TEST_MODE', 'false');
+    }
+
+    const draft = await db.order.create({
+      data: {
+        planId: plan.id,
+        version: 1,
+        processingStatus: 'READY',
+        orderMenus: { create: menuIds.map((menuId) => ({ menuId })) },
+      },
+    });
+    const line = { memberId: other.id, quantity: 1, optionIds: [] };
+    await addOrderItem(actor, plan.id, draft.id, { ...line, menuItemId: first.items[0].id });
+    const updated = await addOrderItem(actor, plan.id, draft.id, { ...line, menuItemId: second.items[0].id });
+    expect(updated).toMatchObject({ menuIds, subtotal: '64000' });
+    await expect(
+      addOrderItem(actor, plan.id, draft.id, { ...line, menuItemId: foreign.items[0].id }),
+    ).rejects.toMatchObject({ status: 400 });
+    await createTextMenu(actor, plan.id, { rawText: 'Menu mới - 5000' });
+    await expect(
+      confirmOrder(actor, plan.id, draft.id, { expectedRevision: updated.revision }),
+    ).rejects.toMatchObject({ status: 409 });
   });
 });

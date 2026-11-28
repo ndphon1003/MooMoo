@@ -53,8 +53,10 @@ import app.moomoo.app.ui.components.MooIconBadge
 import app.moomoo.app.ui.components.PlaceholderSheet
 import app.moomoo.shared.feature.menus.MenuRepository
 import app.moomoo.shared.feature.plans.Conversation
+import app.moomoo.shared.feature.plans.OrderAction
 import app.moomoo.shared.feature.plans.PlanDetail
 import app.moomoo.shared.feature.plans.PlanRepository
+import app.moomoo.shared.feature.plans.orderAction
 
 @Composable
 fun GroupChatScreen(
@@ -126,6 +128,10 @@ fun PlanScreen(
     var tab by rememberSaveable { mutableStateOf(initialTab) }
     var addingMenu by rememberSaveable { mutableStateOf(false) }
     var sheet by rememberSaveable { mutableStateOf<PocScreen?>(null) }
+    val orderAction = plan?.orderAction(state.requestingOrder) ?: OrderAction.NONE
+    LaunchedEffect(orderAction, plan?.orderId) {
+        if (sheet == PocScreen.DraftOrder && orderAction != OrderAction.REVIEW) sheet = null
+    }
     Column(Modifier.fillMaxSize()) {
         PlanHeader(
             plan?.title ?: "Plan",
@@ -162,31 +168,39 @@ fun PlanScreen(
             PlanTab.Chat -> {
                 val active = plan.status == "ACTIVE"
                 val noMenu = plan.stage == "NO_MENU"
-                val ordering = plan.stage == "ORDERING"
-                val buyer = plan.buyerMemberId == plan.myMemberId
-                val draft = ordering && plan.orderStatus == "DRAFT"
-                val canGenerate = ordering && buyer && !draft
                 val action = when {
                     !active -> null
                     noMenu -> "Thêm menu" to { addingMenu = true }
-                    draft -> "Duyệt đơn" to { sheet = PocScreen.DraftOrder }
-                    canGenerate -> (if (state.requestingOrder) "Đang lên đơn…" else "Lên đơn") to vm::requestOrder
+                    orderAction == OrderAction.REVIEW -> "Duyệt đơn" to { sheet = PocScreen.DraftOrder }
+                    orderAction == OrderAction.WAIT -> "Đang lên đơn…" to {}
+                    orderAction == OrderAction.GENERATE -> "Lên đơn" to vm::requestOrder
+                    orderAction == OrderAction.RETRY -> "Thử lại" to vm::requestOrder
+                    orderAction == OrderAction.CHECK -> "Kiểm tra trạng thái" to vm::refresh
                     plan.stage == "ORDER_CONFIRMED" -> "Thêm hóa đơn" to { tab = PlanTab.Bills }
                     else -> null
                 }
+                val actionEnabled = !state.requestingOrder && orderAction != OrderAction.WAIT
                 val actionIcon = when {
                     noMenu -> MooGlyph.Attach
-                    canGenerate -> MooGlyph.Sparkles
+                    orderAction in listOf(OrderAction.GENERATE, OrderAction.RETRY, OrderAction.WAIT) -> MooGlyph.Sparkles
                     else -> null
                 }
                 if (action != null) {
                     PlanActionBanner(
                         title = if (noMenu) "Chưa có menu quán" else stageLabel(plan.stage),
-                        subtitle = if (noMenu) "Thêm menu để trợ lý lên đơn." else null,
+                        subtitle = when {
+                            noMenu -> "Thêm menu để trợ lý lên đơn."
+                            orderAction == OrderAction.WAIT -> "Trợ lý đang xử lý, app sẽ tự cập nhật."
+                            orderAction == OrderAction.RETRY -> "Lần lên đơn trước chưa thành công."
+                            orderAction == OrderAction.CHECK -> "Chưa có trạng thái xử lý từ máy chủ."
+                            plan.stage == "ORDER_CONFIRMED" && plan.orderProcessingStatus == "FAILED" ->
+                                "Lần lên đơn mới chưa thành công. Đơn đã xác nhận vẫn được giữ."
+                            else -> null
+                        },
                         glyph = if (noMenu) MooGlyph.Menu else MooGlyph.Bowl,
                         actionLabel = action.first,
                         actionIcon = actionIcon,
-                        enabled = !state.requestingOrder,
+                        enabled = actionEnabled,
                         onAction = action.second,
                         error = state.orderError?.takeUnless { state.askingConsent },
                     )
@@ -202,7 +216,7 @@ fun PlanScreen(
                     ) {
                         if (active) ChatShortcuts(
                             *listOfNotNull(
-                                action?.takeUnless { state.requestingOrder }?.let {
+                                action?.takeIf { actionEnabled }?.let {
                                     ChatShortcut(it.first, if (noMenu) MooGlyph.Menu else actionIcon, it.second)
                                 },
                                 ChatShortcut("Nhắc trả tiền", MooGlyph.Bell) { sheet = PocScreen.RequestPayment },

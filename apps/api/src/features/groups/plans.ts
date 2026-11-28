@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { conflict, notFound } from '@/lib/http';
+import { ORDER_RESERVATION_TTL_MS } from '@/lib/order-processing';
 import { requireGroupMember } from '@/features/users';
 import { appendGroupMessage, lockGroupChat } from './chat';
 import { chatId, parseGroupInput, planInput } from './schema';
@@ -9,33 +10,52 @@ export function createPlanInput(body: Record<string, unknown>) {
   return parseGroupInput(planInput, body, 'Invalid plan');
 }
 
-const planSelect = {
-  id: true,
-  groupId: true,
-  createdByMemberId: true,
-  buyerMemberId: true,
-  title: true,
-  status: true,
-  createdAt: true,
-  updatedAt: true,
-  menus: {
-    where: { processingStatus: 'READY', items: { some: { isAvailable: true } } },
-    select: { id: true },
-    take: 1,
-  },
-  orders: {
-    where: { status: { not: 'SUPERSEDED' } },
-    orderBy: { version: 'desc' },
-    select: { status: true },
-    take: 1,
-  },
-  bills: {
-    where: { status: { in: ['DRAFT', 'CONFIRMED'] } },
-    select: { status: true },
-  },
-} satisfies Prisma.PlanSelect;
+// The active stage ignores failed/expired drafts; the latest attempt remains visible separately.
+export function stageOrderWhere(): Prisma.OrderWhereInput {
+  return {
+    OR: [
+      { status: 'CONFIRMED' },
+      {
+        status: 'DRAFT',
+        OR: [
+          { processingStatus: 'READY' },
+          {
+            processingStatus: 'PROCESSING',
+            updatedAt: { gte: new Date(Date.now() - ORDER_RESERVATION_TTL_MS) },
+          },
+        ],
+      },
+    ],
+  };
+}
+const planSelect = () =>
+  ({
+    id: true,
+    groupId: true,
+    createdByMemberId: true,
+    buyerMemberId: true,
+    title: true,
+    status: true,
+    createdAt: true,
+    updatedAt: true,
+    menus: {
+      where: { processingStatus: 'READY', items: { some: { isAvailable: true } } },
+      select: { id: true },
+      take: 1,
+    },
+    orders: {
+      where: stageOrderWhere(),
+      orderBy: { version: 'desc' },
+      select: { id: true, version: true, status: true, processingStatus: true, updatedAt: true },
+      take: 1,
+    },
+    bills: {
+      where: { status: { in: ['DRAFT', 'CONFIRMED'] } },
+      select: { status: true },
+    },
+  }) satisfies Prisma.PlanSelect;
 
-type PlanRow = Prisma.PlanGetPayload<{ select: typeof planSelect }>;
+type PlanRow = Prisma.PlanGetPayload<{ select: ReturnType<typeof planSelect> }>;
 type ActivityDb = {
   [Table in 'menu' | 'planMenuImage' | 'order' | 'bill' | 'paymentRequest' | 'planMessage']: Pick<
     Prisma.TransactionClient[Table],
@@ -103,7 +123,10 @@ export async function createPlan(userId: string, groupId: string, body: Record<s
     await lockGroupChat(tx, groupId);
     const member = await requireGroupMember(userId, groupId, tx);
     if (input.clientRequestId) {
-      const existing = await tx.plan.findUnique({ where: { id: input.clientRequestId }, select: planSelect });
+      const existing = await tx.plan.findUnique({
+        where: { id: input.clientRequestId },
+        select: planSelect(),
+      });
       if (existing) {
         if (
           existing.groupId !== member.groupId ||
@@ -124,7 +147,7 @@ export async function createPlan(userId: string, groupId: string, body: Record<s
         createdByMemberId: member.id,
         buyerMemberId: member.id,
       },
-      select: planSelect,
+      select: planSelect(),
     });
     await appendGroupMessage(tx, {
       groupId,
@@ -148,7 +171,7 @@ export async function listPlans(userId: string, groupId: string) {
       await requireGroupMember(userId, groupId, tx);
       const rows = await tx.plan.findMany({
         where: { groupId },
-        select: planSelect,
+        select: planSelect(),
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       });
       const activity = await activityByPlan(
@@ -170,7 +193,7 @@ export async function activePlans(groupIds: string[]) {
   if (!groupIds.length) return [];
   const rows = await db.plan.findMany({
     where: { groupId: { in: groupIds }, status: 'ACTIVE' },
-    select: planSelect,
+    select: planSelect(),
     orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
   });
   return rows.map((row) => ({
@@ -189,7 +212,7 @@ export async function getPlan(userId: string, planId: string) {
       const row = await tx.plan.findUnique({
         where: { id: planId },
         select: {
-          ...planSelect,
+          ...planSelect(),
           group: { select: { name: true, aiConsent: true } },
           _count: { select: { messages: { where: { type: 'USER' } } } },
         },
@@ -197,6 +220,49 @@ export async function getPlan(userId: string, planId: string) {
       if (!row) throw notFound('Plan not found');
       const member = await requireGroupMember(userId, row.groupId, tx);
       const activity = await activityByPlan(tx, [row.id]);
+      const [order, confirmed] = await Promise.all([
+        tx.order.findFirst({
+          where: { planId, status: { not: 'SUPERSEDED' } },
+          orderBy: { version: 'desc' },
+          select: {
+            id: true,
+            version: true,
+            status: true,
+            processingStatus: true,
+            updatedAt: true,
+            lastProcessedMessageId: true,
+            orderMenus: { orderBy: { menuId: 'asc' }, select: { menuId: true } },
+          },
+        }),
+        tx.order.findFirst({
+          where: { planId, status: 'CONFIRMED' },
+          orderBy: { version: 'desc' },
+          select: { id: true, version: true },
+        }),
+      ]);
+      const expired =
+        order?.status === 'DRAFT' &&
+        order.processingStatus === 'PROCESSING' &&
+        order.updatedAt.getTime() < Date.now() - ORDER_RESERVATION_TTL_MS;
+      const [latestMessage, readyMenus] = await Promise.all([
+        tx.planMessage.findFirst({
+          where: { planId, type: 'USER' },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          select: { id: true },
+        }),
+        tx.menu.findMany({
+          where: { planId, processingStatus: 'READY' },
+          orderBy: { id: 'asc' },
+          select: { id: true },
+        }),
+      ]);
+      const needsRegeneration =
+        order?.status === 'DRAFT' &&
+        (order.processingStatus === 'PENDING' ||
+          (order.processingStatus === 'READY' &&
+            (order.lastProcessedMessageId !== (latestMessage?.id ?? null) ||
+              JSON.stringify(order.orderMenus.map((entry) => entry.menuId)) !==
+                JSON.stringify(readyMenus.map((menu) => menu.id)))));
       return {
         ...publicPlan(row, activity.get(row.id)),
         groupName: row.group.name,
@@ -204,7 +270,13 @@ export async function getPlan(userId: string, planId: string) {
         canChangeAiConsent: member.role === 'OWNER',
         myMemberId: member.id,
         userMessageCount: row._count.messages,
-        orderStatus: row.orders[0]?.status ?? null,
+        confirmedOrderId: confirmed?.id ?? null,
+        confirmedOrderVersion: confirmed?.version ?? null,
+        orderId: order?.id ?? null,
+        orderVersion: order?.version ?? null,
+        orderStatus: order?.status ?? null,
+        orderNeedsRegeneration: Boolean(needsRegeneration),
+        orderProcessingStatus: expired ? 'FAILED' : (order?.processingStatus ?? null),
       };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },

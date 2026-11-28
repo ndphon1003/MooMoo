@@ -72,7 +72,7 @@ async function lockDemoDatabase(tx: DemoTx) {
   // Dedicated demo DB only. Serialize seed/reset and stop concurrent writes to identity and payment scope
   // while validating and updating it. No request values are interpolated into SQL.
   await tx.$executeRaw`LOCK TABLE "demo_fixture_runs", "users", "wallets", "groups", "group_members",
-    "group_invitations", "plans", "menus", "orders", "bills", "payment_requests",
+    "group_invitations", "plans", "menus", "orders", "order_menus", "bills", "payment_requests",
     "payment_transactions" IN SHARE ROW EXCLUSIVE MODE`;
 }
 
@@ -87,7 +87,7 @@ async function registerLegacyFixture(tx: DemoTx) {
     tx.groupMember.findMany({ where: { groupId: group.id }, select: { id: true, userId: true } }),
     tx.plan.findUnique({ where: { id: legacy(2) } }),
     tx.menu.findUnique({ where: { id: legacy(3) } }),
-    tx.order.findUnique({ where: { id: legacy(4) } }),
+    tx.order.findUnique({ where: { id: legacy(4) }, include: { orderMenus: true } }),
     tx.bill.findUnique({ where: { id: legacy(5) } }),
   ]);
   if (
@@ -101,7 +101,7 @@ async function registerLegacyFixture(tx: DemoTx) {
     plan.groupId !== group.id ||
     menu.planId !== plan.id ||
     order.planId !== plan.id ||
-    order.menuId !== menu.id ||
+    !order.orderMenus.some((link) => link.menuId === menu.id) ||
     bill.planId !== plan.id ||
     bill.orderId !== order.id ||
     ![plan.createdByMemberId, plan.buyerMemberId, menu.uploadedByMemberId, bill.paidByMemberId].every((id) =>
@@ -214,7 +214,9 @@ async function createFixture(tx: DemoTx, first: boolean) {
   const menuItem = await tx.menuItem.create({
     data: { id: id(7), menuId, name: 'Mì cay bò', basePrice: 45000n },
   });
-  await tx.order.create({ data: { id: orderId, planId, menuId, version: 1, processingStatus: 'READY' } });
+  await tx.order.create({
+    data: { id: orderId, planId, version: 1, processingStatus: 'READY', orderMenus: { create: { menuId } } },
+  });
   await tx.orderItem.create({
     data: {
       id: id(8),

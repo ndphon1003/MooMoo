@@ -34,4 +34,23 @@ POST accepts `content` (1–2,000 characters after trimming) and optional UUID `
 
 ## AI consent
 
-Group and plan detail expose `aiConsent`. It defaults to false for new and existing groups. The group owner may call `PATCH /api/groups/{groupId}/ai-consent` with `{ "aiConsent": true }` or `{ "aiConsent": false }`. Plan detail exposes `canChangeAiConsent` so Android can show the right prompt. AI Order's server-side consent check reads `groups.ai_consent` and reports `ai_consent_required` when access is disabled.
+Group and plan detail expose `aiConsent`. It defaults to false for new and existing groups. The group owner may call `PATCH /api/groups/{groupId}/ai-consent` with `{ "aiConsent": true }` or `{ "aiConsent": false }`. Plan detail exposes `canChangeAiConsent` so Android can show the right prompt. AI Order uses the shared `requireAiConsent` server-side check on Prisma `Group.aiConsent` (`groups.ai_consent`) and reports `ai_consent_required` when access is disabled. Order generation reads the plan's persisted USER messages directly, rather than the paginated chat endpoint.
+
+## Order generation state
+
+Plan detail also returns `orderId`, `orderVersion`, `orderStatus` and `orderProcessingStatus`
+for the latest non-superseded order (all null before generation). Only DRAFT/READY can be reviewed.
+PENDING means the menu invalidated a draft and the buyer can regenerate immediately; PROCESSING means wait; FAILED means retry. Only PROCESSING reservations expire. An expired draft reservation (five minutes) is
+reported as FAILED on read without a database write; the next generation reclaims it. Android
+polls Plan detail, including after uncertain POST outcomes, and does not automatically re-submit.
+The generation POST is still synchronous; Android uses a separate 180-second request/socket budget
+for it while normal requests retain the existing 15-second request timeout.
+
+The latest generation attempt is separate from the active plan stage. FAILED or expired drafts do
+not mask an earlier confirmed order. `confirmedOrderId` and `confirmedOrderVersion` identify the
+current official order, even while a newer attempt is running or has failed. The existing orderId,
+orderVersion, orderStatus and orderProcessingStatus still describe the latest attempt for polling.
+
+A PENDING draft is not reviewable, does not block regeneration or expire to FAILED, and does not mask an earlier confirmed order. The status projection still reports the latest attempt for polling.
+
+`orderNeedsRegeneration` is true for PENDING or READY drafts whose last USER-message cursor or ready-menu set no longer matches. Mobile must show retry/regenerate rather than review. PENDING blocks edit/confirm of older drafts, not generation. The official confirmed order still survives a failed or invalidated later attempt.

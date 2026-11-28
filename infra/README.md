@@ -137,7 +137,7 @@ Chạy migration từ máy lên Supabase (ví dụ lần đầu, trước khi Am
 
 ```bash
 cd apps/api
-DATABASE_URL='<pooler 6543>' DIRECT_URL='<pooler 5432>' pnpm exec prisma migrate deploy
+DATABASE_URL='<pooler 6543>' DIRECT_URL='<pooler 5432>' pnpm db:deploy
 ```
 
 Không ghi hai chuỗi này vào `apps/api/.env.local` khi code hằng ngày, vì local dùng Postgres trong Docker. Gõ thẳng như trên, hoặc đặt trong một file `.env.supabase` (đã bị `.gitignore` chặn).
@@ -170,3 +170,5 @@ Bucket ảnh được giữ lại (vài cent mỗi tháng), xóa tay trong conso
 ## JWT authentication
 
 Set `JWT_SECRET` (a randomly generated secret of at least 32 bytes) in the Amplify app environment before releasing authentication. The build copies it to the server-only runtime environment, not a `NEXT_PUBLIC_` variable. Do not log or commit its value. Set `DEMO_MODE=true` only for an isolated demo database; the seed password is supplied locally and is not copied into the runtime environment. Add rate limiting at the hosting edge before exposing registration/login to public traffic.
+
+For an existing legacy schema with `orders.menu_id`, coordinate downtime and a verified backup before migration 011. Temporarily set `ORDER_SCHEMA_CUTOVER_APPROVED=true` in the Amplify build environment or the operator's migration environment only after stopping incompatible API instances. Remove the flag after deployment. Do not use raw Prisma migration commands on shared databases. Amplify's build already runs the guarded `db:deploy`; do not bypass it. A guard cannot itself stop old processes or verify a backup.

@@ -4,5 +4,5 @@ export { createInvitation, previewInvitation, acceptInvitation } from './invitat
 export { formatCode, normalizeCode } from './invite-code';
 export { createPlan, listPlans, getPlan, activePlans } from './plans';
 export { listGroupMessages, sendGroupMessage, listPlanMessages, sendPlanMessage } from './chat';
-export { updateAiConsent } from './consent';
+export { requireAiConsent, updateAiConsent } from './consent';
 export { visibleGroup } from './stats';

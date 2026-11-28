@@ -240,6 +240,7 @@ model PlanMessage {
   sender GroupMember? @relation(fields: [senderMemberId], references: [id])
 
   ordersProcessedUpTo Order[]
+  ordersStartedAt     Order[] @relation("OrderHistoryStart")
   orderItemSources    OrderItemSource[]
   orderAmbiguities    OrderAmbiguity[]
 
@@ -287,7 +288,7 @@ model Menu {
   plan       Plan        @relation(fields: [planId], references: [id])
   uploadedBy GroupMember @relation(fields: [uploadedByMemberId], references: [id])
   items      MenuItem[]
-  orders     Order[]
+  orderMenus OrderMenu[]
 
   @@index([planId])
   @@index([uploadedByMemberId])
@@ -338,36 +339,64 @@ model MenuItemOption {
 model Order {
   id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   planId                 String    @map("plan_id") @db.Uuid
-  menuId                 String    @map("menu_id") @db.Uuid
   version                Int
   /// DRAFT | CONFIRMED | SUPERSEDED
   status                 String    @default("DRAFT")
   /// PENDING | PROCESSING | READY | FAILED
   processingStatus       String    @default("PENDING") @map("processing_status")
-  /// Last plan message the AI has read, so the next run only reads newer ones.
+  /// Last USER message in the generation snapshot; regeneration replays the selected history.
   lastProcessedMessageId String?   @map("last_processed_message_id") @db.Uuid
+  historyStartMessageId  String?   @map("history_start_message_id") @db.Uuid
   confirmedByMemberId    String?   @map("confirmed_by_member_id") @db.Uuid
   confirmedAt            DateTime? @map("confirmed_at") @db.Timestamptz(6)
   createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt              DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   plan                 Plan             @relation(fields: [planId], references: [id])
-  menu                 Menu             @relation(fields: [menuId], references: [id])
+  orderMenus           OrderMenu[]
   lastProcessedMessage PlanMessage?     @relation(fields: [lastProcessedMessageId], references: [id])
+  historyStartMessage   PlanMessage?     @relation("OrderHistoryStart", fields: [historyStartMessageId], references: [id], onDelete: Restrict)
   confirmedBy          GroupMember?     @relation(fields: [confirmedByMemberId], references: [id])
   items                OrderItem[]
   ambiguities          OrderAmbiguity[]
+  itemAddRequests      OrderItemAddRequest[]
   bills                Bill[]
 
   @@unique([planId, version])
   @@index([planId, status])
-  @@index([menuId])
   @@index([lastProcessedMessageId])
+  @@index([historyStartMessageId])
   @@index([confirmedByMemberId])
   @@map("orders")
 }
 
 /// What one member ordered, with price and options frozen at order time.
+// Catalog membership for each order version, including menus with no selected items.
+model OrderMenu {
+  orderId String @map("order_id") @db.Uuid
+  menuId  String @map("menu_id") @db.Uuid
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  menu  Menu  @relation(fields: [menuId], references: [id], onDelete: Restrict)
+
+  @@id([orderId, menuId])
+  @@index([menuId])
+  @@map("order_menus")
+}
+
+/// Durable retry keys survive edits and deletion of the added item.
+model OrderItemAddRequest {
+  orderId         String   @map("order_id") @db.Uuid
+  clientRequestId String   @map("client_request_id") @db.Uuid
+  requestHash     String   @map("request_hash")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@id([orderId, clientRequestId])
+  @@map("order_item_add_requests")
+}
+
 model OrderItem {
   id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   orderId         String   @map("order_id") @db.Uuid
@@ -421,6 +450,7 @@ model OrderAmbiguity {
   sourceMessageId String?   @map("source_message_id") @db.Uuid
   question        String
   candidates      Json
+  requestDetails  Json?     @map("request_details")
   resolution      Json?
   /// OPEN | RESOLVED
   status          String    @default("OPEN")
