@@ -5,8 +5,11 @@ const client = new pg.Client({ connectionString: process.env.DIRECT_URL, connect
 try {
   if (!process.env.DIRECT_URL) throw new Error('Missing DIRECT_URL');
   await client.connect();
+  // Prisma's schema URL parameter is not a PostgreSQL search_path setting in node-postgres.
+  const schema = new URL(process.env.DIRECT_URL).searchParams.get('schema') ?? 'public';
   const { rows } = await client.query(
-    "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'orders' AND column_name = 'menu_id') AS legacy",
+    "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'orders' AND column_name = 'menu_id') AS legacy",
+    [schema],
   );
   if (rows[0]?.legacy && process.env.ORDER_SCHEMA_CUTOVER_APPROVED !== 'true') {
     console.error(

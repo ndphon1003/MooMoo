@@ -9,10 +9,10 @@ Base path: `/api/plans/{planId}`.
 | POST   | /orders/generate                            | —                                                                   |
 | GET    | /orders                                     | —                                                                   |
 | GET    | /orders/{orderId}                           | —                                                                   |
-| POST   | /orders/{orderId}/items                     | `{memberId,menuItemId,quantity,optionIds,note?}`                    |
+| POST   | /orders/{orderId}/items                     | `{memberId,menuItemId,quantity,optionIds,note?,clientRequestId?}`                    |
 | PATCH  | /orders/{orderId}/items/{itemId}            | Partial item fields                                                 |
 | DELETE | /orders/{orderId}/items/{itemId}            | —                                                                   |
-| PATCH  | /orders/{orderId}/ambiguities/{ambiguityId} | `{menuItemId,optionIds?,quantity?,note?}` (null rejects the choice) |
+| PATCH  | /orders/{orderId}/ambiguities/{ambiguityId} | `one of `ADD`, `UPDATE`, `REMOVE`, `DISMISS` (see below) |
 | POST   | /orders/{orderId}/regenerate                | —                                                                   |
 | POST   | /orders/{orderId}/confirm                   | —                                                                   |
 | GET    | /orders/{orderId}/merchant-view             | —                                                                   |
@@ -69,7 +69,7 @@ Chat and consent use the integrated Chat/Group Management contract (migrations 0
 The versioned Vietnamese prompt in prompt.ts defines the input catalog, chronological chat interpretation,
 member attribution, quantity/options, combos, ambiguity, source types and the exact build_order tool schema.
 The root output contains only lines and needsChoice. Known details of unresolved requests are preserved in
-question under the current schema; there are no separate structured quantity/option fields for ambiguities.
+question and conservative structured hints in requestDetails. The buyer supplies explicit quantity and option IDs for ADD/UPDATE.
 Examples are synthetic. Zod and backend validation remain authoritative; the prompt does not guarantee
 semantic matching accuracy, which requires real Bedrock evaluation.
 
@@ -119,7 +119,7 @@ explicitly keeps the current quantity unchanged. Existing persisted menus are ne
 
 ### Real chat smoke test
 
-Apply migrations 011–013 if pending, set AI_ORDER_TEST_MODE=false and AI_PROVIDER=bedrock,
+Apply migrations 011–015 using the guarded db:deploy if pending, set AI_ORDER_TEST_MODE=false and AI_PROVIDER=bedrock,
 and restart the API. The group owner enables aiConsent; each member sends their own messages
 using their own access token to POST /api/plans/{planId}/messages with { content }.
 The buyer calls POST /api/plans/{planId}/orders/generate with an empty body or {}.
@@ -164,9 +164,15 @@ use it for a shared database during rollout. A fresh database and already-migrat
 Only the newest usable draft may be edited or confirmed; a failed/expired attempt does not block an
 older usable draft. Changing a line's member is a manual reassignment: old message sources are
 removed, resolved linked ambiguities detached, and open linked ambiguities must be resolved first.
-Confirmation validates existing source ownership and requires exactly one available SIZE for sized menu items, even if all of their sizes are currently disabled.
+Confirmation validates existing source ownership and requires exactly one available SIZE for sized menu items, when at least one SIZE option is active. Disabled options are historical and never selectable.
 AI lines missing a size after reconciliation become explicit choices; capacity exhaustion rejects
 generation with 422 order_capacity_exceeded instead of returning incomplete READY output.
 Merchant view includes menuGroups (menuId, merchantName, lines, subtotal) alongside the legacy flat
 lines and total. Group by stable menu ID, not unverified merchant labels; multiple menus from one shop
 remain separate sections. A missing menu association is rejected rather than guessed. No schema change.
+
+## Follow-up review fixes
+
+PENDING is an invalidated draft, not a live inference reservation; only non-expired PROCESSING blocks generation. PENDING does not expire or mask a confirmed order. Compound audits replay explicit named replacements, absolute quantity changes and cancellations before comparing final lines; unresolved mutations are anchored to the later request rather than offered as an ADD of the old item. Ambiguous natural-language references still require review.
+
+POST /orders/{orderId}/items accepts optional UUID `clientRequestId`. New clients should generate one key per independent addition, reuse it for retry, and keep the payload identical (option order is immaterial). A replay returns the current order without another write, even if the original line was edited/deleted. Reusing the key with a different payload returns 409 idempotency_conflict. Simultaneous serializable requests can return a retryable 409; retry with the same key. Legacy requests without a key are not idempotent. Migration 015 persists retry keys independently of order items (deleted with the parent order). It adds no data rewrite. Do not use raw Prisma CLI to deploy to a shared database.

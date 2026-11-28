@@ -46,7 +46,7 @@ Both `DATABASE_URL` and `DIRECT_URL` must point at that same database. The seed 
 reset services independently check `current_database()` before writes. Do not use
 Supabase's shared `postgres` database, the team database, or a public production DB.
 Set `DEMO_MODE=true`, `DEMO_DATABASE_NAME=<actual name>`, `DEMO_PASSWORD` and
-`JWT_SECRET` in `apps/api/.env.local`. Apply all migrations (`prisma migrate deploy`
+`JWT_SECRET` in `apps/api/.env.local`. Apply all migrations (`pnpm db:deploy`
 with the demo environment loaded), generate Prisma Client, then run `pnpm db:seed:demo`.
 
 To enable the reset endpoint, set `DEMO_RESET_ENABLED=true` and an independent random

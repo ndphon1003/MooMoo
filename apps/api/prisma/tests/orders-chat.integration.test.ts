@@ -10,7 +10,8 @@ import { GET as getPlan } from '../../app/api/plans/[planId]/route';
 import { POST as generate } from '../../app/api/plans/[planId]/orders/generate/route';
 import { POST as confirm } from '../../app/api/plans/[planId]/orders/[orderId]/confirm/route';
 import { POST as regenerate } from '../../app/api/plans/[planId]/orders/[orderId]/regenerate/route';
-import { addItem, updateItem, deleteItem, resolveAmbiguity, merchantView } from '@/features/orders';
+import { addItem, updateItem, deleteItem, resolveAmbiguity, merchantView, getOrder } from '@/features/orders';
+import { updateItem as updateMenuItem } from '@/features/menus';
 import type { OrderInput } from '@/features/orders/ai';
 import type { Output } from '@/features/orders/schema';
 
@@ -623,10 +624,12 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
     await expect(addItem(owner, planId, order.id, fields)).rejects.toMatchObject({
       code: 'order_size_required',
     });
+    // Active sizes are required; disabled historical sizes are not active choices.
     await db.menuItemOption.update({ where: { id: item.options[0].id }, data: { isAvailable: false } });
-    await expect(addItem(owner, planId, order.id, fields)).rejects.toMatchObject({
-      code: 'order_size_required',
-    });
+    const fixed = await addItem(owner, planId, order.id, fields);
+    const fixedLine = fixed.items.find((entry) => entry.menuItemId === item.id)!;
+    expect(fixedLine.unitPrice).toBe('30000');
+    await deleteItem(owner, planId, order.id, fixedLine.id);
     await db.menuItemOption.update({ where: { id: item.options[0].id }, data: { isAvailable: true } });
     const edited = await addItem(owner, planId, order.id, { ...fields, optionIds: [item.options[0].id] });
     const line = edited.items.find((entry) => entry.menuItemId === item.id)!;
@@ -662,5 +665,83 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
         }),
       ]),
     );
+  });
+
+  it('regenerates immediately after a menu mutation invalidates a draft, but blocks real concurrent inference', async () => {
+    const { planId, context, menuId } = await newPlan();
+    const first = await post(context, owner, 'Cho mình 1 Mì bò');
+    await enableConsent();
+    mockInference([first]);
+    const { order } = await (await generate(request('POST', owner, {}), context)).json();
+    const item = await db.menuItem.findFirstOrThrow({ where: { menuId, name: 'Mì bò' } });
+    await updateMenuItem(owner, planId, menuId, item.id, { options: [] });
+    expect(await db.order.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({ processingStatus: 'PENDING' });
+    const detail = await (await getPlan(request('GET', owner), context)).json();
+    expect(detail).toMatchObject({ stage: 'ORDERING', orderProcessingStatus: 'PENDING' });
+    const orderContext = { params: Promise.resolve({ planId, orderId: order.id }) };
+    await expect(updateItem(owner, planId, order.id, order.items[0].id, { quantity: 2 })).rejects.toMatchObject({ status: 409 });
+    mockInference([first], async () => {
+      const during = await regenerate(request('POST', owner, {}), orderContext);
+      expect(during.status).toBe(409);
+    });
+    const response = await regenerate(request('POST', owner, {}), orderContext);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ order: { version: 2, processingStatus: 'READY', subtotal: '45000' } });
+    expect(await db.order.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({ processingStatus: 'PENDING' });
+  });
+
+  it('allows a fixed-price menu after removing historical sizes without rewriting confirmed snapshots', async () => {
+    const { planId, context, menuId } = await newPlan();
+    const first = await post(context, owner, 'Cho mình 1 Mì bò');
+    await enableConsent();
+    mockInference([first]);
+    const { order } = await (await generate(request('POST', owner, {}), context)).json();
+    const tea = await db.menuItem.findFirstOrThrow({ where: { menuId, name: 'Trà' } });
+    const sized = await updateMenuItem(owner, planId, menuId, tea.id, {
+      options: [{ optionType: 'SIZE', name: 'Vừa', additionalPrice: 5000 }],
+    });
+    // Adding an available option changes the catalog but not the existing unrelated line.
+    const current = await addItem(owner, planId, order.id, {
+      memberId: buyerMemberId, menuItemId: tea.id, quantity: 1, optionIds: [sized.options[0].id],
+    });
+    const teaLine = current.items.find((line) => line.menuItemId === tea.id)!;
+    const ctx = { params: Promise.resolve({ planId, orderId: order.id }) };
+    expect((await confirm(request('POST', owner), ctx)).status).toBe(200);
+    const snapshot = await db.orderItem.findUniqueOrThrow({ where: { id: teaLine.id } });
+    await updateMenuItem(owner, planId, menuId, tea.id, { basePrice: 30000, options: [] });
+    expect(await db.menuItemOption.findUniqueOrThrow({ where: { id: sized.options[0].id } })).toMatchObject({ isAvailable: false });
+    expect(await db.orderItem.findUniqueOrThrow({ where: { id: teaLine.id } })).toEqual(snapshot);
+    expect((await getOrder(member, planId, order.id)).subtotal).toBe('85000');
+    const second = await post(context, owner, 'Cho mình 1 Trà');
+    mockInference([first, second]);
+    const response = await regenerate(request('POST', owner, {}), ctx);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ order: { subtotal: '75000', ambiguities: [] } });
+    expect(await db.orderItem.findUniqueOrThrow({ where: { id: teaLine.id } })).toEqual(snapshot);
+  });
+
+  it('deduplicates manual add retries, rejects a changed payload and does not re-add deleted lines', async () => {
+    const { planId, context, menuId } = await newPlan();
+    const first = await post(context, owner, 'Cho mình 1 Mì bò');
+    await enableConsent();
+    mockInference([first]);
+    const { order } = await (await generate(request('POST', owner, {}), context)).json();
+    const tea = await db.menuItem.findFirstOrThrow({ where: { menuId, name: 'Trà' } });
+    const fields = { clientRequestId: randomUUID(), memberId: buyerMemberId, menuItemId: tea.id, quantity: 1, optionIds: [] };
+    const added = await addItem(owner, planId, order.id, fields);
+    const retry = await addItem(owner, planId, order.id, fields);
+    expect(retry).toEqual(added);
+    expect(await db.orderItem.count({ where: { orderId: order.id } })).toBe(2);
+    await expect(addItem(owner, planId, order.id, { ...fields, quantity: 2 })).rejects.toMatchObject({ code: 'idempotency_conflict' });
+    await expect(addItem(member, planId, order.id, fields)).rejects.toMatchObject({ code: 'buyer_required' });
+    const separate = await addItem(owner, planId, order.id, { ...fields, clientRequestId: randomUUID() });
+    expect(separate.items).toHaveLength(3);
+    const addedLine = added.items.find((line) => line.menuItemId === tea.id)!;
+    await deleteItem(owner, planId, order.id, addedLine.id);
+    expect((await addItem(owner, planId, order.id, fields)).items).toHaveLength(2);
+    expect(await db.orderItemAddRequest.count({ where: { orderId: order.id } })).toBe(2);
+    const concurrent = { ...fields, clientRequestId: randomUUID() };
+    await Promise.allSettled([addItem(owner, planId, order.id, concurrent), addItem(owner, planId, order.id, concurrent)]);
+    expect((await addItem(owner, planId, order.id, concurrent)).items).toHaveLength(3);
   });
 });

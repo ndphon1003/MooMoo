@@ -40,7 +40,7 @@ Group and plan detail expose `aiConsent`. It defaults to false for new and exist
 
 Plan detail also returns `orderId`, `orderVersion`, `orderStatus` and `orderProcessingStatus`
 for the latest non-superseded order (all null before generation). Only DRAFT/READY can be reviewed.
-PENDING/PROCESSING means wait; FAILED means retry. An expired draft reservation (five minutes) is
+PENDING means the menu invalidated a draft and the buyer can regenerate immediately; PROCESSING means wait; FAILED means retry. Only PROCESSING reservations expire. An expired draft reservation (five minutes) is
 reported as FAILED on read without a database write; the next generation reclaims it. Android
 polls Plan detail, including after uncertain POST outcomes, and does not automatically re-submit.
 The generation POST is still synchronous; Android uses a separate 180-second request/socket budget
@@ -50,3 +50,5 @@ The latest generation attempt is separate from the active plan stage. FAILED or 
 not mask an earlier confirmed order. `confirmedOrderId` and `confirmedOrderVersion` identify the
 current official order, even while a newer attempt is running or has failed. The existing orderId,
 orderVersion, orderStatus and orderProcessingStatus still describe the latest attempt for polling.
+
+A PENDING draft is not reviewable, does not block regeneration or expire to FAILED, and does not mask an earlier confirmed order. The status projection still reports the latest attempt for polling.

@@ -24,7 +24,8 @@ class OrderProgressTest {
     @Test
     fun onlyReadyDraftsCanBeReviewed() {
         assertEquals(OrderAction.GENERATE, plan.orderAction())
-        assertEquals(OrderAction.WAIT, draft("PENDING").orderAction())
+        assertEquals(OrderAction.RETRY, draft("PENDING").orderAction())
+        assertEquals(OrderAction.NONE, draft("PENDING").copy(myMemberId = "other").orderAction())
         assertEquals(OrderAction.WAIT, draft("PROCESSING").orderAction())
         assertEquals(OrderAction.RETRY, draft("FAILED").orderAction())
         assertEquals(OrderAction.REVIEW, draft("READY").orderAction())
@@ -40,6 +41,7 @@ class OrderProgressTest {
         assertEquals(OrderObservation.NOT_OBSERVED, plan.orderObservationAfter(1))
         assertEquals(OrderObservation.NOT_OBSERVED, draft("READY", 1).orderObservationAfter(1))
         assertEquals(OrderObservation.PROCESSING, draft("PROCESSING").orderObservationAfter(1))
+        assertEquals(OrderObservation.NEEDS_REGENERATION, draft("PENDING").orderObservationAfter(1))
         assertEquals(OrderObservation.READY, draft("READY").orderObservationAfter(1))
         assertEquals(OrderObservation.FAILED, draft("FAILED").orderObservationAfter(1))
         assertEquals(OrderObservation.UNKNOWN, draft(null).orderObservationAfter(1))

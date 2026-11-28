@@ -81,3 +81,5 @@ Mỗi user có đúng một ví mô phỏng, tự tạo bằng trigger `AFTER IN
 Migration `011_order_menus`: một order version tham chiếu nhiều menu của cùng plan qua `order_menus`.
 Backfill menu cũ và menu được tham chiếu bởi các order item hiện có trước khi bỏ `orders.menu_id`.
 Bảng mới bật RLS, không có policy; API kiểm tra cùng plan. Không reset dữ liệu.
+
+Migration 015 adds `order_item_add_requests` (RLS; composite order/request key) without changing existing orders. Both `db:migrate` and `db:deploy` run the migration 011 cutover guard; for shared databases use only `db:deploy` with the correct environment. Before an existing legacy schema is upgraded, stop old API instances, verify a backup and set `ORDER_SCHEMA_CUTOVER_APPROVED=true` explicitly. Never use `db:reset` or `db push` on shared databases. Raw Prisma CLI bypasses the script and is reserved for isolated shadow-schema validation.

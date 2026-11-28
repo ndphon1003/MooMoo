@@ -290,6 +290,17 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
     );
     const used = new Set<Line>();
     const later = data.messages.slice(index + 1).filter((entry) => entry.memberId === message.memberId);
+    const cancelAll = later.find((entry) => compoundChange(entry)?.kind === 'CANCEL_ALL');
+    if (cancelAll) {
+      const boundary = indexes.get(cancelAll.id)!;
+      const cancelledLines = originalLines.filter((line) => ownSources(line).every((entry) =>
+        (indexes.get(entry.messageId) ?? Infinity) < boundary));
+      output.lines = output.lines.filter((line) => !cancelledLines.includes(line));
+      for (const line of cancelledLines) originalLines.splice(originalLines.indexOf(line), 1);
+      // Explicit cancel-all supersedes earlier requests and choices, not independent later additions.
+      output.needsChoice = output.needsChoice.filter((entry) =>
+        entry.memberId !== message.memberId || (indexes.get(entry.sourceMessageId) ?? boundary) >= boundary);
+    }
     const missing: { clause: Clause; ids: string[]; source: Message; changed: boolean }[] = [];
     // Named requests are matched first so a copy cannot consume an unrelated named line.
     for (const clause of [...clauses].sort((a, b) => Number(Boolean(a.copy)) - Number(Boolean(b.copy)))) {
@@ -307,6 +318,7 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
         entry.memberId === message.memberId && requestClauses(entry.content).some((other) =>
           other.name && candidates(data.catalog, other.name).some((item) => items.some((value) => value.id === item.id))));
       for (const entry of later) {
+        if (sizeChange(entry)) continue;
         const change = compoundChange(entry);
         if (change?.kind === 'CANCEL_ALL') {
           source = entry;
@@ -348,12 +360,19 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
       }
       const ids = items.map((item) => item.id);
       const changed = source.id !== message.id;
+      const originalIds = clause.name ? candidates(data.catalog, clause.name).map((item) => item.id) : [];
+      if (changed && !uncertain && originalIds.length === 1) {
+        // Remove only an old choice specifically about this superseded clause. Other clauses remain.
+        output.needsChoice = output.needsChoice.filter((entry) =>
+          entry.sourceMessageId !== message.id || entry.candidateMenuItemIds.length !== 1 ||
+          entry.candidateMenuItemIds[0] !== originalIds[0]);
+      }
       if (cancelled && !uncertain) {
         // No remaining line from the cancelled request is correct. A stale one must be removed,
         // not turned into another ADD choice. Ignore a new, independently sourced order of it.
         const stale = originalLines.some((line) => !used.has(line) &&
           (ids.includes(line.menuItemId) || (clause.copy && !ids.length)));
-        if (stale) missing.push({ clause, ids: [], source, changed: true });
+        if (stale) missing.push({ clause, ids, source, changed: true });
         continue;
       }
       if (clause.copy && !changed) {
@@ -394,7 +413,8 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
     }
     for (const { clause, ids, source, changed } of missing) {
       const existing = output.needsChoice.some((entry) => entry.sourceMessageId === source.id &&
-        (changed || (ids.length > 0 && entry.candidateMenuItemIds.some((id) => ids.includes(id)))));
+        ((ids.length === 0 && changed && entry.candidateMenuItemIds.length === 0) ||
+          (ids.length > 0 && entry.candidateMenuItemIds.some((id) => ids.includes(id)))));
       if (existing) continue;
       const question = (changed
         ? 'Vui lòng đối soát thay đổi của yêu cầu trước đó; không thêm lại món cũ: ' + clause.text
