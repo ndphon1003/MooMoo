@@ -122,7 +122,8 @@ data class GroupDetail(
 ) : GroupBalance
 
 /**
- * A plan on 02 Trang nhóm. [stage] is NO_MENU, ORDERING, ORDERED, BILLING, COLLECTING or DONE;
+ * A plan on 02 Trang nhóm. [stage] is the plans API value (NO_MENU, ORDERING, ORDER_CONFIRMED,
+ * BILL_ADDED, BILL_CONFIRMED); [paidOff] once a confirmed bill has nothing left to pay.
  * [progress] is how many of the five bar steps are filled.
  */
 @Serializable
@@ -131,6 +132,7 @@ data class GroupPlan(
     val title: String,
     val status: String,
     val stage: String,
+    val paidOff: Boolean = false,
     val progress: Int,
     val messageCount: Int,
     val createdAt: String,

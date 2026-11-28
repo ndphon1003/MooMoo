@@ -46,15 +46,18 @@ object GroupText {
         if (message.senderName == null) message.content else "${message.senderName}: ${message.content}"
 
     /** The chip on a plan row. */
-    fun stageLabel(stage: String): String =
-        when (stage) {
-            "NO_MENU" -> "Chưa có menu"
-            "ORDERING" -> "Đang gọi món"
-            "ORDERED" -> "Chờ hóa đơn"
-            "BILLING" -> "Chờ chốt hóa đơn"
-            "COLLECTING" -> "Chờ thu tiền"
-            "DONE" -> "Đã xong"
-            else -> stage
+    fun stageLabel(plan: GroupPlan): String =
+        if (plan.paidOff) {
+            "Đã xong"
+        } else {
+            when (plan.stage) {
+                "NO_MENU" -> "Chưa có menu"
+                "ORDERING" -> "Đang gọi món"
+                "ORDER_CONFIRMED" -> "Chờ hóa đơn"
+                "BILL_ADDED" -> "Chờ chốt hóa đơn"
+                "BILL_CONFIRMED" -> "Chờ thu tiền"
+                else -> plan.stage
+            }
         }
 
     /** One line of "Hoạt động gần đây". The signed-in member is "Bạn" / "bạn". */

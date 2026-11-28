@@ -3,6 +3,7 @@ import { db } from '@/lib/db';
 import { notFound } from '@/lib/http';
 import { getProfile } from '@/features/users';
 import { memberSelect, publicMember } from './service';
+import { planStage } from './plans';
 import { balanceFields, groupStats, visibleGroup } from './stats';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -11,32 +12,22 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const ACTIVITY_LIMIT = 15;
 
 /**
- * Where a plan is, as the five-step bar on 02 Trang nhóm draws it (progress = filled steps):
- * NO_MENU 0 → ORDERING 1 (menu ready) → ORDERED 2 (order confirmed) → BILLING 3 (bill added)
- * → COLLECTING 4 (bill confirmed, debts open) → DONE 5 (nothing left to pay, or plan completed).
+ * The five-step bar on 02 Trang nhóm. [stage] is the same value as the plans API (plans.ts:
+ * NO_MENU, ORDERING, ORDER_CONFIRMED, BILL_ADDED, BILL_CONFIRMED); the last step fills once a
+ * confirmed bill has nothing left to pay, or the plan is COMPLETED.
  */
-export type PlanStage = 'NO_MENU' | 'ORDERING' | 'ORDERED' | 'BILLING' | 'COLLECTING' | 'DONE';
-const PROGRESS: Record<PlanStage, number> = {
+const STEP: Record<string, number> = {
   NO_MENU: 0,
   ORDERING: 1,
-  ORDERED: 2,
-  BILLING: 3,
-  COLLECTING: 4,
-  DONE: 5,
+  ORDER_CONFIRMED: 2,
+  BILL_ADDED: 3,
+  BILL_CONFIRMED: 4,
 };
 
-export function planStage(plan: {
-  status: string;
-  hasMenu: boolean;
-  hasConfirmedOrder: boolean;
-  billStatuses: string[];
-  outstanding: bigint;
-}): PlanStage {
-  if (plan.status === 'COMPLETED') return 'DONE';
-  if (plan.billStatuses.includes('CONFIRMED')) return plan.outstanding > 0n ? 'COLLECTING' : 'DONE';
-  if (plan.billStatuses.length) return 'BILLING';
-  if (plan.hasConfirmedOrder) return 'ORDERED';
-  return plan.hasMenu ? 'ORDERING' : 'NO_MENU';
+/** "Chờ thu tiền" vs "Đã xong": a confirmed bill is paid off when nothing is outstanding. */
+export function planProgress(plan: { status: string; stage: string; outstanding: bigint }) {
+  const paidOff = plan.status === 'COMPLETED' || (plan.stage === 'BILL_CONFIRMED' && plan.outstanding === 0n);
+  return { paidOff, progress: paidOff ? 5 : (STEP[plan.stage] ?? 0) };
 }
 
 const personSelect = memberSelect;
@@ -110,9 +101,19 @@ async function groupPlans(groupId: string) {
       createdAt: true,
       _count: { select: { messages: true } },
       messages: { select: { createdAt: true }, orderBy: { createdAt: 'desc' }, take: 1 },
-      menus: { where: { processingStatus: 'READY' }, select: { id: true }, take: 1 },
-      orders: { where: { status: 'CONFIRMED' }, select: { id: true }, take: 1 },
-      bills: { where: { status: { not: 'SUPERSEDED' } }, select: { status: true } },
+      // Same rules as the plans API (plans.ts), so both report the same stage.
+      menus: {
+        where: { processingStatus: 'READY', items: { some: { isAvailable: true } } },
+        select: { id: true },
+        take: 1,
+      },
+      orders: {
+        where: { status: { not: 'SUPERSEDED' } },
+        orderBy: { version: 'desc' },
+        select: { status: true },
+        take: 1,
+      },
+      bills: { where: { status: { in: ['DRAFT', 'CONFIRMED'] } }, select: { status: true } },
     },
   });
   if (!plans.length) return [];
@@ -125,10 +126,13 @@ async function groupPlans(groupId: string) {
   return plans
     .map((plan) => {
       const stage = planStage({
-        status: plan.status,
         hasMenu: plan.menus.length > 0,
-        hasConfirmedOrder: plan.orders.length > 0,
+        orderStatus: plan.orders[0]?.status,
         billStatuses: plan.bills.map((b) => b.status),
+      });
+      const { paidOff, progress } = planProgress({
+        status: plan.status,
+        stage,
         outstanding: BigInt(outstanding.find((row) => row.plan_id === plan.id)?.amount ?? 0),
       });
       const lastMessageAt = plan.messages[0]?.createdAt ?? null;
@@ -137,7 +141,8 @@ async function groupPlans(groupId: string) {
         title: plan.title,
         status: plan.status,
         stage,
-        progress: PROGRESS[stage],
+        paidOff,
+        progress,
         messageCount: plan._count.messages,
         createdAt: plan.createdAt,
         lastMessageAt,

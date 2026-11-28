@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { getGroup, planStage } from './detail';
+import { getGroup, planProgress } from './detail';
 
 const { mockDb } = vi.hoisted(() => ({
   mockDb: {
@@ -65,23 +65,27 @@ describe('group detail', () => {
     mockDb.$queryRaw.mockResolvedValue([]);
   });
 
-  it('derives the plan stage from menu, order, bills and what is still owed', () => {
-    const base = {
-      status: 'ACTIVE',
-      hasMenu: false,
-      hasConfirmedOrder: false,
-      billStatuses: [],
-      outstanding: 0n,
-    };
-    expect(planStage(base)).toBe('NO_MENU');
-    expect(planStage({ ...base, hasMenu: true })).toBe('ORDERING');
-    expect(planStage({ ...base, hasMenu: true, hasConfirmedOrder: true })).toBe('ORDERED');
-    expect(planStage({ ...base, billStatuses: ['DRAFT'] })).toBe('BILLING');
-    expect(planStage({ ...base, billStatuses: ['DRAFT', 'CONFIRMED'], outstanding: 30000n })).toBe(
-      'COLLECTING',
-    );
-    expect(planStage({ ...base, billStatuses: ['CONFIRMED'] })).toBe('DONE');
-    expect(planStage({ ...base, status: 'COMPLETED' })).toBe('DONE');
+  it('fills the last bar step only when a confirmed bill is paid off', () => {
+    expect(planProgress({ status: 'ACTIVE', stage: 'NO_MENU', outstanding: 0n })).toEqual({
+      paidOff: false,
+      progress: 0,
+    });
+    expect(planProgress({ status: 'ACTIVE', stage: 'BILL_ADDED', outstanding: 0n })).toEqual({
+      paidOff: false,
+      progress: 3,
+    });
+    expect(planProgress({ status: 'ACTIVE', stage: 'BILL_CONFIRMED', outstanding: 30000n })).toEqual({
+      paidOff: false,
+      progress: 4,
+    });
+    expect(planProgress({ status: 'ACTIVE', stage: 'BILL_CONFIRMED', outstanding: 0n })).toEqual({
+      paidOff: true,
+      progress: 5,
+    });
+    expect(planProgress({ status: 'COMPLETED', stage: 'ORDERING', outstanding: 0n })).toEqual({
+      paidOff: true,
+      progress: 5,
+    });
   });
 
   it('returns 404 for a malformed id or a group the user is not in', async () => {
@@ -135,7 +139,7 @@ describe('group detail', () => {
               _count: { messages: 1 },
               messages: [{ createdAt: at('09:05') }],
               menus: [{ id: 'menu' }],
-              orders: [{ id: 'order' }],
+              orders: [{ status: 'CONFIRMED' }],
               bills: [{ status: 'CONFIRMED' }],
             }),
             plan('p-mi-cay', 'Mì cay Sasin', '10:00', {
@@ -194,8 +198,22 @@ describe('group detail', () => {
       lastMessage: { senderName: 'Phôn', content: 'Ok để mình tạo plan' },
     });
     expect(group.plans).toMatchObject([
-      { id: 'p-mi-cay', stage: 'NO_MENU', progress: 0, messageCount: 8, lastMessageAt: at('11:41') },
-      { id: 'p-banh-mi', stage: 'COLLECTING', progress: 4, messageCount: 1, lastMessageAt: at('09:05') },
+      {
+        id: 'p-mi-cay',
+        stage: 'NO_MENU',
+        paidOff: false,
+        progress: 0,
+        messageCount: 8,
+        lastMessageAt: at('11:41'),
+      },
+      {
+        id: 'p-banh-mi',
+        stage: 'BILL_CONFIRMED',
+        paidOff: false,
+        progress: 4,
+        messageCount: 1,
+        lastMessageAt: at('09:05'),
+      },
     ]);
     expect(group.activity.map((a) => a.type)).toEqual([
       'REMINDER',

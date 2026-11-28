@@ -370,7 +370,7 @@ private fun PlanRow(
     plan: GroupPlan,
     onClick: () -> Unit,
 ) {
-    val done = plan.stage == "DONE"
+    val done = plan.paidOff
     val waiting = plan.stage == "NO_MENU"
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp),
@@ -399,7 +399,7 @@ private fun PlanRow(
                         else -> MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.primaryContainer
                     }
                 Text(
-                    GroupText.stageLabel(plan.stage),
+                    GroupText.stageLabel(plan),
                     color = fg,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,

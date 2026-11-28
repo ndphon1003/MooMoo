@@ -29,8 +29,9 @@ the same fields so the app can put the new group straight into the list.
 
 `GET /api/groups/:id` returns the same balance fields plus `myMemberId`, every active member,
 `plans` and `activity`. 404 `group_not_found` for a bad id, an archived demo group or a group the
-caller is not in. Plans hide cancelled ones and carry `stage` / `progress` (0–5) for the bar:
-`NO_MENU` → `ORDERING` (menu ready) → `ORDERED` (order confirmed) → `BILLING` (bill added) →
-`COLLECTING` (bill confirmed, debts open) → `DONE`. `activity` is derived, newest first, max 15:
+caller is not in. Plans hide cancelled ones. `stage` is the same value as the plans API
+([PLANS.md](PLANS.md): `NO_MENU` → `ORDERING` → `ORDER_CONFIRMED` → `BILL_ADDED` →
+`BILL_CONFIRMED`); `paidOff` is true once a confirmed bill has nothing outstanding (or the plan is
+COMPLETED), and `progress` (0–5) is the bar. `activity` is derived, newest first, max 15:
 `GROUP_CREATED`, `PLAN_CREATED`, `BILL_CONFIRMED` (amount = bill total), `PAYMENT` (actor paid
 counterpart) and `REMINDER` (actor reminded counterpart).

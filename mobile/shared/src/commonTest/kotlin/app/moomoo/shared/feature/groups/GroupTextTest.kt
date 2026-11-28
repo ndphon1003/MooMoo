@@ -25,9 +25,14 @@ class GroupTextTest {
 
     @Test
     fun stageLabelsMatchTheDesign() {
-        assertEquals("Chưa có menu", GroupText.stageLabel("NO_MENU"))
-        assertEquals("Chờ thu tiền", GroupText.stageLabel("COLLECTING"))
-        assertEquals("Đã xong", GroupText.stageLabel("DONE"))
+        fun plan(
+            stage: String,
+            paidOff: Boolean = false,
+        ) = GroupPlan("p", "Bánh mì", "ACTIVE", stage, paidOff, progress = 0, messageCount = 0, createdAt = "2026-11-25T00:00:00Z")
+        assertEquals("Chưa có menu", GroupText.stageLabel(plan("NO_MENU")))
+        assertEquals("Chờ chốt hóa đơn", GroupText.stageLabel(plan("BILL_ADDED")))
+        assertEquals("Chờ thu tiền", GroupText.stageLabel(plan("BILL_CONFIRMED")))
+        assertEquals("Đã xong", GroupText.stageLabel(plan("BILL_CONFIRMED", paidOff = true)))
     }
 
     private fun person(

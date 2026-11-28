@@ -149,7 +149,7 @@ class GroupRepositoryTest {
                 {"memberId":"m2","userId":"u2","displayName":"Vũ","role":"MEMBER"},
                 {"memberId":"m3","userId":"u3","displayName":"Thảo","role":"MEMBER"}],
                 "receivable":"30000","payable":"0","settled":false,"unreadCount":2,"lastMessage":null,
-                "plans":[{"id":"p1","title":"Bánh mì","status":"ACTIVE","stage":"COLLECTING","progress":4,"messageCount":1,
+                "plans":[{"id":"p1","title":"Bánh mì","status":"ACTIVE","stage":"BILL_CONFIRMED","paidOff":false,"progress":4,"messageCount":1,
                 "createdAt":"2026-11-24T00:00:00.000Z","lastMessageAt":null,"lastActivityAt":"2026-11-24T00:00:00.000Z"}],
                 "activity":[{"id":"payment:t1","type":"PAYMENT","at":"2026-11-25T00:00:00.000Z",
                 "actor":{"memberId":"m3","userId":"u3","displayName":"Thảo","avatarKey":null},
@@ -168,7 +168,7 @@ class GroupRepositoryTest {
             repo.groups.test {
                 assertEquals("0", awaitItem()!!.first().receivable)
                 val group = repo.group("g1")
-                assertEquals("COLLECTING", group.plans.single().stage)
+                assertEquals("Chờ thu tiền", GroupText.stageLabel(group.plans.single()))
                 assertEquals("Thảo đã trả bạn 30.000 ₫ · Bánh mì", GroupText.activity(group.activity.single(), group.myMemberId))
                 val rows = awaitItem()!!
                 assertEquals("30000", rows.first().receivable)
