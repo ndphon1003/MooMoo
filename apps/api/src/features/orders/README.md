@@ -1,0 +1,52 @@
+# AI Order Management (OR-01–08, backend)
+
+All endpoints require a Bearer JWT, active group membership and plan-scoped resource IDs.
+Only the buyer may generate, edit, resolve or confirm; reads are available to active members.
+Base path: `/api/plans/{planId}`.
+
+| Method | Path | Body |
+| --- | --- | --- |
+| POST | /orders/generate | `{menuId}` |
+| GET | /orders | — |
+| GET | /orders/{orderId} | — |
+| POST | /orders/{orderId}/items | `{memberId,menuItemId,quantity,optionIds,note?}` |
+| PATCH | /orders/{orderId}/items/{itemId} | Partial item fields |
+| DELETE | /orders/{orderId}/items/{itemId} | — |
+| PATCH | /orders/{orderId}/ambiguities/{ambiguityId} | `{menuItemId,optionIds?,quantity?,note?}` (null rejects the choice) |
+| POST | /orders/{orderId}/regenerate | `{menuId}` |
+| POST | /orders/{orderId}/confirm | — |
+| GET | /orders/{orderId}/merchant-view | — |
+
+## Local synthetic chat preview
+
+Set `AI_ORDER_TEST_MODE=true` in apps/api/.env.local, restart the development API.
+The generate/regenerate endpoints use up to four active members of the selected plan, buyer first,
+with stable aliases (Thành viên 1–4) and deterministic chat templates from the selected READY menu.
+No hard-coded database UUIDs, no real chat, no fake plan messages, no database writes.
+The result contains testMode:true, persisted:false, messages, lines, ambiguities and subtotal.
+Synthetic IDs are not foreign keys; they are only returned in the preview.
+With AI_PROVIDER=mock the fixture runs without AWS; bedrock calls the configured model.
+Test mode is rejected in NODE_ENV=production. It does not make the other endpoints fake:
+those still use real persisted orders and ordinary authorization.
+
+## Normal generation
+
+Unset the flag or set false. Only USER messages from the plan and active members are used.
+GR-06 is not merged in the base version: the temporary consent adapter reads groups.ai_consent
+via a JSON projection, fails closed when absent, and must be aligned with the final GR-06 contract.
+No real chat is sent to AI without explicit stored true consent.
+Generation makes a new draft version, not an in-place edit. Full history is replayed to preserve
+context; manual edits on earlier drafts are not automatically carried over. At most 200 messages,
+100k serialized characters and 20 reservations per plan per rolling day. Concurrent generation
+is rejected; stale reservations expire after five minutes. Menu and message snapshots plus
+authorization/consent are checked again before persisting. Source IDs must reference real messages.
+Prices and option snapshots come from the selected menu; money is returned as decimal VND strings.
+Only ready drafts without a linked bill may be edited. Confirmation rejects open ambiguities,
+empty orders, stale message cursors and invalid catalog prices. A newer confirmed order supersedes
+the previous confirmed version; replacing a billed order is deferred to the bill revision flow.
+Any new USER message conservatively marks the order stale. Merchant view groups identical item,
+options, note and unit price; no AI call.
+
+No new Order migration. The mock provider is intentionally a limited fixture helper, not a
+production natural-language model. Real Bedrock quality must be measured using issue #11 fixtures.
+Chat system messages and GR-06 integration must be coordinated with Chat/Group Management.

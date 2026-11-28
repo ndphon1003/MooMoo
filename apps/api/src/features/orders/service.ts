@@ -1,0 +1,486 @@
+import { Prisma } from '@prisma/client';
+import { db } from '@/lib/db';
+import { badRequest, conflict, HttpError, notFound } from '@/lib/http';
+import { requireGroupMember } from '@/features/users';
+import { buildOrder, fixtureChat, type OrderInput } from './ai';
+import { priceItem, type CatalogItem } from './pricing';
+import { generationInput, input, itemInput, resolutionInput, uuid, type Output } from './schema';
+
+type Tx = Omit<typeof db, '$connect' | '$disconnect' | '$on' | '$transaction' | '$extends'>;
+const include = {
+  items: { include: { sources: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+  ambiguities: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+} as const satisfies Prisma.OrderInclude;
+type OrderRow = Prisma.OrderGetPayload<{ include: typeof include }>;
+
+function validId(id: string) {
+  if (!uuid.safeParse(id).success) throw notFound('Resource not found');
+}
+
+async function transaction<T>(fn: (tx: Tx) => Promise<T>) {
+  try {
+    return await db.$transaction(fn, {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      maxWait: 5000,
+      timeout: 20000,
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2034', 'P2002'].includes(error.code)) {
+      throw conflict('Order changed concurrently; retry');
+    }
+    throw error;
+  }
+}
+
+async function access(tx: Tx, userId: string, planId: string, write = false) {
+  validId(planId);
+  const plan = await tx.plan.findUnique({ where: { id: planId } });
+  if (!plan) throw notFound('Plan not found');
+  const member = await requireGroupMember(userId, plan.groupId, tx);
+  if (write && member.id !== plan.buyerMemberId) {
+    throw new HttpError(403, 'buyer_required', 'Only the buyer can change the order');
+  }
+  if (write && plan.status !== 'ACTIVE') throw conflict('Plan is not active');
+  return { plan, member };
+}
+
+// Temporary fail-closed adapter until GR-06 owns the consent contract. Missing column means false.
+// JSON projection allows this code to run before that migration without inventing consent.
+async function requireConsent(tx: Tx, groupId: string) {
+  const rows = await tx.$queryRaw<{ allowed: boolean | null }[]>`
+    SELECT (to_jsonb(g)->>'ai_consent') = 'true' AS allowed
+    FROM groups g WHERE g.id = ${groupId}::uuid
+  `;
+  if (rows[0]?.allowed !== true) {
+    throw new HttpError(403, 'ai_consent_required', 'AI chat access is not granted');
+  }
+}
+
+async function catalogFor(tx: Tx, planId: string, menuId: string): Promise<CatalogItem[]> {
+  validId(menuId);
+  const menu = await tx.menu.findFirst({
+    where: { id: menuId, planId, processingStatus: 'READY' },
+    include: {
+      items: {
+        where: { isAvailable: true },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        include: { options: { where: { isAvailable: true }, orderBy: { id: 'asc' } } },
+      },
+    },
+  });
+  if (!menu) throw notFound('Ready menu not found');
+  return menu.items.map((item) => ({
+    id: item.id,
+    name: item.name,
+    basePrice: item.basePrice.toString(),
+    options: item.options.map((option) => ({
+      id: option.id,
+      name: option.name,
+      optionType: option.optionType,
+      additionalPrice: option.additionalPrice.toString(),
+    })),
+  }));
+}
+
+async function activeMembers(tx: Tx, groupId: string) {
+  return tx.groupMember.findMany({
+    where: { groupId, status: 'ACTIVE' },
+    orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
+    select: { id: true, user: { select: { displayName: true } } },
+  });
+}
+
+async function latestMessage(tx: Tx, planId: string) {
+  return tx.planMessage.findFirst({
+    where: { planId, type: 'USER' },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    select: { id: true },
+  });
+}
+
+async function prepare(tx: Tx, userId: string, planId: string, menuId: string, testMode: boolean) {
+  const { plan } = await access(tx, userId, planId, true);
+  if (!testMode) await requireConsent(tx, plan.groupId);
+  const catalog = await catalogFor(tx, planId, menuId);
+  if (!catalog.length) throw badRequest('Menu has no available items');
+  const members = await activeMembers(tx, plan.groupId);
+  if (testMode) {
+    const ids = [plan.buyerMemberId, ...members.filter((m) => m.id !== plan.buyerMemberId).map((m) => m.id)];
+    return { data: fixtureChat(catalog, ids), cursor: null };
+  }
+  const messages = await tx.planMessage.findMany({
+    where: { planId, type: 'USER' },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    take: 201,
+    select: { id: true, senderMemberId: true, content: true, createdAt: true },
+  });
+  if (messages.length > 200) throw badRequest('Too many plan messages for one order');
+  const memberIds = new Set(members.map((m) => m.id));
+  const data: OrderInput = {
+    catalog,
+    members: members.map((m) => ({ id: m.id, name: m.user.displayName })),
+    messages: messages.flatMap((m) =>
+      m.senderMemberId && memberIds.has(m.senderMemberId)
+        ? [{ id: m.id, memberId: m.senderMemberId, content: m.content, createdAt: m.createdAt.toISOString() }]
+        : [],
+    ),
+  };
+  if (!data.messages.length) throw badRequest('No eligible plan messages');
+  if (JSON.stringify(data).length > 100000) throw badRequest('Order AI input is too large');
+  return { data, cursor: messages.at(-1)?.id ?? null };
+}
+
+export function validateResult(data: OrderInput, output: Output) {
+  const members = data.members.map((m) => m.id);
+  const messages = new Map(data.messages.map((m) => [m.id, m]));
+  const catalogIds = new Set(data.catalog.map((item) => item.id));
+  const lines = output.lines.map((line) => {
+    const seen = new Set<string>();
+    for (const source of line.sources) {
+      const message = messages.get(source.messageId);
+      if (!message || seen.has(source.messageId)) throw badRequest('Invalid source message');
+      if (source.sourceType !== 'REFERENCE' && message.memberId !== line.memberId) {
+        throw badRequest('Invalid source member');
+      }
+      seen.add(source.messageId);
+    }
+    if (!line.sources.some((source) => messages.get(source.messageId)?.memberId === line.memberId)) {
+      throw badRequest('Missing member source');
+    }
+    return { ...priceItem(line, data.catalog, members), isChanged: line.isChanged, sources: line.sources };
+  });
+  const ambiguities = output.needsChoice.map((entry) => {
+    if (
+      messages.get(entry.sourceMessageId)?.memberId !== entry.memberId ||
+      !members.includes(entry.memberId) ||
+      new Set(entry.candidateMenuItemIds).size !== entry.candidateMenuItemIds.length ||
+      entry.candidateMenuItemIds.some((id) => !catalogIds.has(id))
+    ) {
+      throw badRequest('Invalid order ambiguity');
+    }
+    return entry;
+  });
+  return { lines, ambiguities };
+}
+
+function testModeEnabled() {
+  if (process.env.AI_ORDER_TEST_MODE !== 'true') return false;
+  if (process.env.NODE_ENV === 'production') {
+    throw new HttpError(503, 'test_mode_disabled', 'Order test mode is local only');
+  }
+  return true;
+}
+
+export async function generateOrder(userId: string, planId: string, body: unknown, previousId?: string) {
+  const { menuId } = input(generationInput, body);
+  const testMode = testModeEnabled();
+  const prepared = await transaction(async (tx) => {
+    const snapshot = await prepare(tx, userId, planId, menuId, testMode);
+    if (previousId) await findOrder(tx, planId, previousId);
+    if (testMode) return { ...snapshot, orderId: null };
+    const now = Date.now();
+    await tx.order.updateMany({
+      where: { planId, status: 'DRAFT', processingStatus: 'PROCESSING', updatedAt: { lt: new Date(now - 300000) } },
+      data: { processingStatus: 'FAILED' },
+    });
+    const running = await tx.order.findFirst({ where: { planId, status: 'DRAFT', processingStatus: 'PROCESSING' } });
+    if (running) throw conflict('Order generation already running');
+    const attempts = await tx.order.count({ where: { planId, createdAt: { gte: new Date(now - 86400000) } } });
+    if (attempts >= 20) throw new HttpError(429, 'order_rate_limit', 'Daily order generation limit reached');
+    const last = await tx.order.findFirst({ where: { planId }, orderBy: { version: 'desc' } });
+    const order = await tx.order.create({
+      data: { planId, menuId, version: (last?.version ?? 0) + 1, processingStatus: 'PROCESSING' },
+    });
+    return { ...snapshot, orderId: order.id };
+  });
+  try {
+    const { output, provider } = await buildOrder(prepared.data);
+    const result = validateResult(prepared.data, output);
+    if (!prepared.orderId) {
+      return {
+        testMode: true,
+        persisted: false,
+        provider,
+        messages: prepared.data.messages,
+        lines: result.lines.map((line) => ({ ...line, unitPrice: line.unitPrice.toString() })),
+        ambiguities: result.ambiguities,
+        subtotal: result.lines.reduce((sum, line) => sum + line.unitPrice * BigInt(line.quantity), 0n).toString(),
+      };
+    }
+    const orderId = prepared.orderId;
+    return await transaction(async (tx) => {
+      const current = await prepare(tx, userId, planId, menuId, false);
+      if (JSON.stringify(current) !== JSON.stringify({ data: prepared.data, cursor: prepared.cursor })) {
+        throw conflict('Plan messages or menu changed during generation; retry');
+      }
+      const reserved = await findOrder(tx, planId, orderId);
+      if (reserved.status !== 'DRAFT' || reserved.processingStatus !== 'PROCESSING') {
+        throw conflict('Generation reservation expired');
+      }
+      for (const { sources, ...line } of result.lines) {
+        await tx.orderItem.create({ data: { ...line, orderId, sources: { create: sources } } });
+      }
+      for (const entry of result.ambiguities) {
+        await tx.orderAmbiguity.create({
+          data: {
+            orderId,
+            memberId: entry.memberId,
+            sourceMessageId: entry.sourceMessageId,
+            question: entry.question,
+            candidates: entry.candidateMenuItemIds,
+          },
+        });
+      }
+      const order = await tx.order.update({
+        where: { id: orderId },
+        data: { processingStatus: 'READY', lastProcessedMessageId: prepared.cursor },
+        include,
+      });
+      return { testMode: false, persisted: true, provider, order: publicOrder(order, prepared.cursor) };
+    });
+  } catch (error) {
+    if (prepared.orderId) {
+      await db.order.updateMany({
+        where: { id: prepared.orderId, status: 'DRAFT', processingStatus: 'PROCESSING' },
+        data: { processingStatus: 'FAILED' },
+      });
+    }
+    throw error;
+  }
+}
+
+async function findOrder(tx: Tx, planId: string, orderId: string) {
+  validId(orderId);
+  const order = await tx.order.findFirst({ where: { id: orderId, planId }, include });
+  if (!order) throw notFound('Order not found');
+  return order;
+}
+
+function publicOrder(order: OrderRow, cursor: string | null) {
+  return {
+    ...order,
+    hasNewMessages: cursor !== null && cursor !== order.lastProcessedMessageId,
+    items: order.items.map((line) => ({
+      ...line,
+      unitPrice: line.unitPrice.toString(),
+      totalPrice: (line.unitPrice * BigInt(line.quantity)).toString(),
+      sourceMessageIds: line.sources.map((source) => source.messageId),
+    })),
+    subtotal: order.items.reduce((sum, line) => sum + line.unitPrice * BigInt(line.quantity), 0n).toString(),
+  };
+}
+
+export async function listOrders(userId: string, planId: string) {
+  return transaction(async (tx) => {
+    await access(tx, userId, planId);
+    const cursor = (await latestMessage(tx, planId))?.id ?? null;
+    const orders = await tx.order.findMany({ where: { planId }, include, orderBy: { version: 'desc' } });
+    return { orders: orders.map((order) => publicOrder(order, cursor)) };
+  });
+}
+
+export async function getOrder(userId: string, planId: string, orderId: string) {
+  return transaction(async (tx) => {
+    await access(tx, userId, planId);
+    const order = await findOrder(tx, planId, orderId);
+    return publicOrder(order, (await latestMessage(tx, planId))?.id ?? null);
+  });
+}
+
+async function editable(tx: Tx, userId: string, planId: string, orderId: string) {
+  const { plan } = await access(tx, userId, planId, true);
+  const order = await findOrder(tx, planId, orderId);
+  if (order.status !== 'DRAFT' || order.processingStatus !== 'READY') throw conflict('Order is not editable');
+  if (await tx.bill.count({ where: { orderId } })) throw conflict('Order already has a bill');
+  return { plan, order };
+}
+
+function optionIds(value: Prisma.JsonValue): string[] {
+  if (!Array.isArray(value)) throw conflict('Invalid stored options');
+  return value.map((option) => {
+    if (typeof option !== 'object' || !option || Array.isArray(option) || typeof option.id !== 'string') {
+      throw conflict('Invalid stored option');
+    }
+    return option.id;
+  });
+}
+
+async function refresh(tx: Tx, planId: string, orderId: string) {
+  await tx.order.update({ where: { id: orderId }, data: { updatedAt: new Date() } });
+  return publicOrder(await findOrder(tx, planId, orderId), (await latestMessage(tx, planId))?.id ?? null);
+}
+
+export async function addItem(userId: string, planId: string, orderId: string, body: unknown) {
+  const line = input(itemInput, body);
+  return transaction(async (tx) => {
+    const { plan, order } = await editable(tx, userId, planId, orderId);
+    const catalog = await catalogFor(tx, planId, order.menuId);
+    const members = await activeMembers(tx, plan.groupId);
+    const data = priceItem(line, catalog, members.map((m) => m.id));
+    await tx.orderItem.create({ data: { ...data, orderId, isChanged: true } });
+    return refresh(tx, planId, orderId);
+  });
+}
+
+export async function updateItem(userId: string, planId: string, orderId: string, itemId: string, body: unknown) {
+  validId(itemId);
+  const patch = input(itemInput.partial(), body);
+  if (!Object.keys(patch).length) throw badRequest('No item fields supplied');
+  return transaction(async (tx) => {
+    const { plan, order } = await editable(tx, userId, planId, orderId);
+    const old = order.items.find((line) => line.id === itemId);
+    if (!old) throw notFound('Order item not found');
+    const line = input(itemInput, {
+      memberId: old.memberId,
+      menuItemId: old.menuItemId,
+      quantity: old.quantity,
+      optionIds: patch.menuItemId && patch.menuItemId !== old.menuItemId ? [] : optionIds(old.selectedOptions),
+      note: old.note,
+      ...patch,
+    });
+    const catalog = await catalogFor(tx, planId, order.menuId);
+    const members = await activeMembers(tx, plan.groupId);
+    const data = priceItem(line, catalog, members.map((m) => m.id));
+    await tx.orderItem.update({ where: { id: itemId }, data: { ...data, isChanged: true } });
+    return refresh(tx, planId, orderId);
+  });
+}
+
+export async function deleteItem(userId: string, planId: string, orderId: string, itemId: string) {
+  validId(itemId);
+  return transaction(async (tx) => {
+    const { order } = await editable(tx, userId, planId, orderId);
+    if (!order.items.some((line) => line.id === itemId)) throw notFound('Order item not found');
+    if (order.ambiguities.some((a) => a.orderItemId === itemId && a.status === 'OPEN')) {
+      throw conflict('Resolve the ambiguity first');
+    }
+    await tx.orderItemSource.deleteMany({ where: { orderItemId: itemId } });
+    await tx.orderItem.delete({ where: { id: itemId } });
+    return refresh(tx, planId, orderId);
+  });
+}
+
+export async function resolveAmbiguity(
+  userId: string, planId: string, orderId: string, ambiguityId: string, body: unknown,
+) {
+  validId(ambiguityId);
+  const choice = input(resolutionInput, body);
+  return transaction(async (tx) => {
+    const { plan, order } = await editable(tx, userId, planId, orderId);
+    const ambiguity = order.ambiguities.find((a) => a.id === ambiguityId);
+    if (!ambiguity) throw notFound('Order ambiguity not found');
+    if (ambiguity.status !== 'OPEN') throw conflict('Ambiguity already resolved');
+    let orderItemId = ambiguity.orderItemId;
+    if (orderItemId) throw conflict('Linked ambiguity requires regeneration');
+    if (choice.menuItemId) {
+      if (
+        Array.isArray(ambiguity.candidates) &&
+        ambiguity.candidates.length &&
+        !ambiguity.candidates.includes(choice.menuItemId)
+      ) throw badRequest('Select a candidate menu item');
+      const catalog = await catalogFor(tx, planId, order.menuId);
+      const members = await activeMembers(tx, plan.groupId);
+      const data = priceItem(
+        { ...choice, memberId: ambiguity.memberId, menuItemId: choice.menuItemId },
+        catalog,
+        members.map((m) => m.id),
+      );
+      const line = await tx.orderItem.create({
+        data: { ...data, orderId, isChanged: true },
+      });
+      orderItemId = line.id;
+      if (ambiguity.sourceMessageId) {
+        await tx.orderItemSource.create({
+          data: { orderItemId, messageId: ambiguity.sourceMessageId, sourceType: 'REQUEST' },
+        });
+      }
+    }
+    await tx.orderAmbiguity.update({
+      where: { id: ambiguityId },
+      data: { orderItemId, status: 'RESOLVED', resolvedAt: new Date(), resolution: choice },
+    });
+    return refresh(tx, planId, orderId);
+  });
+}
+
+export async function confirmOrder(userId: string, planId: string, orderId: string) {
+  return transaction(async (tx) => {
+    const { plan, member } = await access(tx, userId, planId, true);
+    const order = await findOrder(tx, planId, orderId);
+    const cursor = (await latestMessage(tx, planId))?.id ?? null;
+    if (order.status === 'CONFIRMED') return publicOrder(order, cursor);
+    if (order.status !== 'DRAFT' || order.processingStatus !== 'READY') throw conflict('Order is not ready');
+    if (!order.items.length || order.ambiguities.some((a) => a.status === 'OPEN')) {
+      throw conflict('Order is empty or has unresolved choices');
+    }
+    if (cursor !== order.lastProcessedMessageId) throw conflict('New messages exist; regenerate the order');
+    const catalog = await catalogFor(tx, planId, order.menuId);
+    const members = (await activeMembers(tx, plan.groupId)).map((m) => m.id);
+    for (const line of order.items) {
+      const current = priceItem(
+        input(itemInput, {
+          memberId: line.memberId, menuItemId: line.menuItemId, quantity: line.quantity,
+          optionIds: optionIds(line.selectedOptions), note: line.note,
+        }),
+        catalog,
+        members,
+      );
+      if (current.unitPrice !== line.unitPrice || current.itemName !== line.itemName) {
+        throw conflict('Menu changed; regenerate the order');
+      }
+    }
+    const latest = await tx.order.findFirst({
+      where: { planId, status: 'CONFIRMED' }, orderBy: { version: 'desc' },
+    });
+    if (latest && latest.version >= order.version) throw conflict('A newer order is already confirmed');
+    if (latest && await tx.bill.count({ where: { orderId: latest.id } })) {
+      throw conflict('Confirmed order has a bill; use the bill revision workflow');
+    }
+    if (latest) await tx.order.update({ where: { id: latest.id }, data: { status: 'SUPERSEDED' } });
+    await tx.order.updateMany({
+      where: { planId, status: 'DRAFT', version: { lt: order.version } },
+      data: { status: 'SUPERSEDED' },
+    });
+    const confirmed = await tx.order.update({
+      where: { id: orderId },
+      data: { status: 'CONFIRMED', confirmedByMemberId: member.id, confirmedAt: new Date() },
+      include,
+    });
+    return publicOrder(confirmed, cursor);
+  });
+}
+
+export function merchantLines(items: OrderRow['items']) {
+  const groups = new Map<string, {
+    menuItemId: string | null; itemName: string; quantity: number; selectedOptions: Prisma.JsonValue;
+    note: string | null; unitPrice: string; totalPrice: string;
+  }>();
+  for (const item of items) {
+    const key = JSON.stringify([item.menuItemId, item.itemName, optionIds(item.selectedOptions).sort(), item.note, item.unitPrice.toString()]);
+    const previous = groups.get(key);
+    const quantity = (previous?.quantity ?? 0) + item.quantity;
+    groups.set(key, {
+      menuItemId: item.menuItemId,
+      itemName: item.itemName,
+      quantity,
+      selectedOptions: item.selectedOptions,
+      note: item.note,
+      unitPrice: item.unitPrice.toString(),
+      totalPrice: (item.unitPrice * BigInt(quantity)).toString(),
+    });
+  }
+  return [...groups.values()];
+}
+
+export async function merchantView(userId: string, planId: string, orderId: string) {
+  return transaction(async (tx) => {
+    await access(tx, userId, planId);
+    const order = await findOrder(tx, planId, orderId);
+    if (order.status !== 'CONFIRMED') throw conflict('Only confirmed orders have a merchant view');
+    return {
+      orderId,
+      lines: merchantLines(order.items),
+      subtotal: order.items.reduce((sum, line) => sum + line.unitPrice * BigInt(line.quantity), 0n).toString(),
+    };
+  });
+}
