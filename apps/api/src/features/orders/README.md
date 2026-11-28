@@ -62,6 +62,15 @@ Migration 011 backfills order_menus from existing orders before dropping orders.
 production natural-language model. Real Bedrock quality must be measured using issue #11 fixtures.
 Chat system messages and GR-06 integration must be coordinated with Chat/Group Management.
 
+## AI structured output
+
+The versioned Vietnamese prompt in prompt.ts defines the input catalog, chronological chat interpretation,
+member attribution, quantity/options, combos, ambiguity, source types and the exact build_order tool schema.
+The root output contains only lines and needsChoice. Known details of unresolved requests are preserved in
+question under the current schema; there are no separate structured quantity/option fields for ambiguities.
+Examples are synthetic. Zod and backend validation remain authoritative; the prompt does not guarantee
+semantic matching accuracy, which requires real Bedrock evaluation.
+
 ## Credential handling
 
 Order generation rejects configured secret values and recognized credential formats in chat, menu,

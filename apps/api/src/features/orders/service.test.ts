@@ -112,7 +112,7 @@ describe('order dry run and consent', () => {
     setup();
     vi.stubEnv('AI_ORDER_TEST_MODE', 'true');
     mocks.requireGroupMember.mockResolvedValue({ id: otherId });
-    await expect(generateOrder(otherId, planId, { menuId })).rejects.toMatchObject({
+    await expect(generateOrder(otherId, planId)).rejects.toMatchObject({
       code: 'buyer_required',
     });
   });
