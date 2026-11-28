@@ -42,7 +42,10 @@ export function assertCredentialFree(value: unknown): void {
   const blocked = () => new HttpError(422, 'sensitive_order_data', 'Remove sensitive data from order input');
   function inspect(candidate: unknown): void {
     if (typeof candidate === 'string') {
-      if (patterns.some((pattern) => pattern.test(candidate)) || secrets.some((secret) => candidate.includes(secret))) {
+      if (
+        patterns.some((pattern) => pattern.test(candidate)) ||
+        secrets.some((secret) => candidate.includes(secret))
+      ) {
         throw blocked();
       }
     } else if (candidate && typeof candidate === 'object') {

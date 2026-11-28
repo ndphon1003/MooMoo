@@ -26,7 +26,10 @@ export function priceItem(line: ItemInput, catalog: CatalogItem[], memberIds: st
   if (options.filter((option) => option.optionType === 'SIZE').length > 1) {
     throw badRequest('Select at most one size');
   }
-  const unitPrice = options.reduce((sum, option) => sum + BigInt(option.additionalPrice), BigInt(item.basePrice));
+  const unitPrice = options.reduce(
+    (sum, option) => sum + BigInt(option.additionalPrice),
+    BigInt(item.basePrice),
+  );
   if (unitPrice < 0n || unitPrice > 9223372036854775807n) throw badRequest('Invalid unit price');
   assertCredentialFree({ item, line, options });
   return {

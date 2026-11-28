@@ -13,15 +13,16 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/db', () => ({
   db: {
-    $transaction: (fn: (tx: unknown) => unknown) => fn({
-      plan: mocks.plan,
-      menu: mocks.menu,
-      groupMember: mocks.groupMember,
-      planMessage: mocks.planMessage,
-      order: mocks.order,
-      orderItem: mocks.orderItem,
-      $queryRaw: mocks.queryRaw,
-    }),
+    $transaction: (fn: (tx: unknown) => unknown) =>
+      fn({
+        plan: mocks.plan,
+        menu: mocks.menu,
+        groupMember: mocks.groupMember,
+        planMessage: mocks.planMessage,
+        order: mocks.order,
+        orderItem: mocks.orderItem,
+        $queryRaw: mocks.queryRaw,
+      }),
   },
 }));
 vi.mock('@/features/users', () => ({ requireGroupMember: mocks.requireGroupMember }));
@@ -88,16 +89,20 @@ describe('order dry run and consent', () => {
 
   it('rejects synthetic source IDs not present in the input', () => {
     const data = fixtureChat([{ id: itemId, name: 'Mì bò', basePrice: '45000', options: [] }], [buyerId]);
-    expect(() => validateResult(data, {
-      lines: [{
-        memberId: buyerId,
-        menuItemId: itemId,
-        optionIds: [],
-        quantity: 1,
-        isChanged: false,
-        sources: [{ messageId: 'untrusted', sourceType: 'REQUEST' }],
-      }],
-      needsChoice: [],
-    })).toThrow('Invalid source message');
+    expect(() =>
+      validateResult(data, {
+        lines: [
+          {
+            memberId: buyerId,
+            menuItemId: itemId,
+            optionIds: [],
+            quantity: 1,
+            isChanged: false,
+            sources: [{ messageId: 'untrusted', sourceType: 'REQUEST' }],
+          },
+        ],
+        needsChoice: [],
+      }),
+    ).toThrow('Invalid source message');
   });
 });

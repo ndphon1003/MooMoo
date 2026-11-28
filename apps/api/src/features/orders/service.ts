@@ -191,12 +191,21 @@ export async function generateOrder(userId: string, planId: string, body: unknow
     if (testMode) return { ...snapshot, orderId: null };
     const now = Date.now();
     await tx.order.updateMany({
-      where: { planId, status: 'DRAFT', processingStatus: 'PROCESSING', updatedAt: { lt: new Date(now - 300000) } },
+      where: {
+        planId,
+        status: 'DRAFT',
+        processingStatus: 'PROCESSING',
+        updatedAt: { lt: new Date(now - 300000) },
+      },
       data: { processingStatus: 'FAILED' },
     });
-    const running = await tx.order.findFirst({ where: { planId, status: 'DRAFT', processingStatus: 'PROCESSING' } });
+    const running = await tx.order.findFirst({
+      where: { planId, status: 'DRAFT', processingStatus: 'PROCESSING' },
+    });
     if (running) throw conflict('Order generation already running');
-    const attempts = await tx.order.count({ where: { planId, createdAt: { gte: new Date(now - 86400000) } } });
+    const attempts = await tx.order.count({
+      where: { planId, createdAt: { gte: new Date(now - 86400000) } },
+    });
     if (attempts >= 20) throw new HttpError(429, 'order_rate_limit', 'Daily order generation limit reached');
     const last = await tx.order.findFirst({ where: { planId }, orderBy: { version: 'desc' } });
     const order = await tx.order.create({
@@ -215,7 +224,9 @@ export async function generateOrder(userId: string, planId: string, body: unknow
         messages: prepared.data.messages,
         lines: result.lines.map((line) => ({ ...line, unitPrice: line.unitPrice.toString() })),
         ambiguities: result.ambiguities,
-        subtotal: result.lines.reduce((sum, line) => sum + line.unitPrice * BigInt(line.quantity), 0n).toString(),
+        subtotal: result.lines
+          .reduce((sum, line) => sum + line.unitPrice * BigInt(line.quantity), 0n)
+          .toString(),
       };
     }
     const orderId = prepared.orderId;
@@ -251,12 +262,14 @@ export async function generateOrder(userId: string, planId: string, body: unknow
     });
   } catch (error) {
     if (prepared.orderId) {
-      await db.order.updateMany({
-        where: { id: prepared.orderId, status: 'DRAFT', processingStatus: 'PROCESSING' },
-        data: { processingStatus: 'FAILED' },
-      }).catch(() => {
-        // Preserve the original error; stale reservations are reclaimed on the next attempt.
-      });
+      await db.order
+        .updateMany({
+          where: { id: prepared.orderId, status: 'DRAFT', processingStatus: 'PROCESSING' },
+          data: { processingStatus: 'FAILED' },
+        })
+        .catch(() => {
+          // Preserve the original error; stale reservations are reclaimed on the next attempt.
+        });
     }
     throw error;
   }
@@ -322,14 +335,15 @@ function optionIds(value: Prisma.JsonValue): string[] {
 function sameOptions(expected: CatalogItem['options'], value: Prisma.JsonValue) {
   if (!Array.isArray(value) || value.length !== expected.length) return false;
   return expected.every((option) =>
-    value.some((stored) =>
-      stored !== null &&
-      typeof stored === 'object' &&
-      !Array.isArray(stored) &&
-      stored.id === option.id &&
-      stored.name === option.name &&
-      stored.optionType === option.optionType &&
-      stored.additionalPrice === option.additionalPrice,
+    value.some(
+      (stored) =>
+        stored !== null &&
+        typeof stored === 'object' &&
+        !Array.isArray(stored) &&
+        stored.id === option.id &&
+        stored.name === option.name &&
+        stored.optionType === option.optionType &&
+        stored.additionalPrice === option.additionalPrice,
     ),
   );
 }
@@ -345,13 +359,23 @@ export async function addItem(userId: string, planId: string, orderId: string, b
     const { plan, order } = await editable(tx, userId, planId, orderId);
     const catalog = await catalogFor(tx, planId, order.menuId);
     const members = await activeMembers(tx, plan.groupId);
-    const data = priceItem(line, catalog, members.map((m) => m.id));
+    const data = priceItem(
+      line,
+      catalog,
+      members.map((m) => m.id),
+    );
     await tx.orderItem.create({ data: { ...data, orderId, isChanged: true } });
     return refresh(tx, planId, orderId);
   });
 }
 
-export async function updateItem(userId: string, planId: string, orderId: string, itemId: string, body: unknown) {
+export async function updateItem(
+  userId: string,
+  planId: string,
+  orderId: string,
+  itemId: string,
+  body: unknown,
+) {
   validId(itemId);
   const patch = input(itemInput.partial(), body);
   if (!Object.keys(patch).length) throw badRequest('No item fields supplied');
@@ -363,13 +387,18 @@ export async function updateItem(userId: string, planId: string, orderId: string
       memberId: old.memberId,
       menuItemId: old.menuItemId,
       quantity: old.quantity,
-      optionIds: patch.menuItemId && patch.menuItemId !== old.menuItemId ? [] : optionIds(old.selectedOptions),
+      optionIds:
+        patch.menuItemId && patch.menuItemId !== old.menuItemId ? [] : optionIds(old.selectedOptions),
       note: old.note,
       ...patch,
     });
     const catalog = await catalogFor(tx, planId, order.menuId);
     const members = await activeMembers(tx, plan.groupId);
-    const data = priceItem(line, catalog, members.map((m) => m.id));
+    const data = priceItem(
+      line,
+      catalog,
+      members.map((m) => m.id),
+    );
     await tx.orderItem.update({ where: { id: itemId }, data: { ...data, isChanged: true } });
     return refresh(tx, planId, orderId);
   });
@@ -390,7 +419,11 @@ export async function deleteItem(userId: string, planId: string, orderId: string
 }
 
 export async function resolveAmbiguity(
-  userId: string, planId: string, orderId: string, ambiguityId: string, body: unknown,
+  userId: string,
+  planId: string,
+  orderId: string,
+  ambiguityId: string,
+  body: unknown,
 ) {
   validId(ambiguityId);
   const choice = input(resolutionInput, body);
@@ -406,7 +439,8 @@ export async function resolveAmbiguity(
         Array.isArray(ambiguity.candidates) &&
         ambiguity.candidates.length &&
         !ambiguity.candidates.includes(choice.menuItemId)
-      ) throw badRequest('Select a candidate menu item');
+      )
+        throw badRequest('Select a candidate menu item');
       const catalog = await catalogFor(tx, planId, order.menuId);
       const members = await activeMembers(tx, plan.groupId);
       const data = priceItem(
@@ -449,8 +483,11 @@ export async function confirmOrder(userId: string, planId: string, orderId: stri
     for (const line of order.items) {
       const current = priceItem(
         input(itemInput, {
-          memberId: line.memberId, menuItemId: line.menuItemId, quantity: line.quantity,
-          optionIds: optionIds(line.selectedOptions), note: line.note,
+          memberId: line.memberId,
+          menuItemId: line.menuItemId,
+          quantity: line.quantity,
+          optionIds: optionIds(line.selectedOptions),
+          note: line.note,
         }),
         catalog,
         members,
@@ -464,10 +501,11 @@ export async function confirmOrder(userId: string, planId: string, orderId: stri
       }
     }
     const latest = await tx.order.findFirst({
-      where: { planId, status: 'CONFIRMED' }, orderBy: { version: 'desc' },
+      where: { planId, status: 'CONFIRMED' },
+      orderBy: { version: 'desc' },
     });
     if (latest && latest.version >= order.version) throw conflict('A newer order is already confirmed');
-    if (latest && await tx.bill.count({ where: { orderId: latest.id } })) {
+    if (latest && (await tx.bill.count({ where: { orderId: latest.id } }))) {
       throw conflict('Confirmed order has a bill; use the bill revision workflow');
     }
     if (latest) await tx.order.update({ where: { id: latest.id }, data: { status: 'SUPERSEDED' } });
@@ -485,12 +523,26 @@ export async function confirmOrder(userId: string, planId: string, orderId: stri
 }
 
 export function merchantLines(items: OrderRow['items']) {
-  const groups = new Map<string, {
-    menuItemId: string | null; itemName: string; quantity: number; selectedOptions: Prisma.JsonValue;
-    note: string | null; unitPrice: string; totalPrice: string;
-  }>();
+  const groups = new Map<
+    string,
+    {
+      menuItemId: string | null;
+      itemName: string;
+      quantity: number;
+      selectedOptions: Prisma.JsonValue;
+      note: string | null;
+      unitPrice: string;
+      totalPrice: string;
+    }
+  >();
   for (const item of items) {
-    const key = JSON.stringify([item.menuItemId, item.itemName, optionIds(item.selectedOptions).sort(), item.note, item.unitPrice.toString()]);
+    const key = JSON.stringify([
+      item.menuItemId,
+      item.itemName,
+      optionIds(item.selectedOptions).sort(),
+      item.note,
+      item.unitPrice.toString(),
+    ]);
     const previous = groups.get(key);
     const quantity = (previous?.quantity ?? 0) + item.quantity;
     groups.set(key, {
@@ -515,7 +567,9 @@ export async function merchantView(userId: string, planId: string, orderId: stri
     return {
       orderId,
       lines: merchantLines(order.items),
-      subtotal: order.items.reduce((sum, line) => sum + line.unitPrice * BigInt(line.quantity), 0n).toString(),
+      subtotal: order.items
+        .reduce((sum, line) => sum + line.unitPrice * BigInt(line.quantity), 0n)
+        .toString(),
     };
   });
 }

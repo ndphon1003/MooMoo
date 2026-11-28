@@ -64,7 +64,9 @@ function mockOrder(data: OrderInput): Output {
       isChanged: changed,
       sources: [
         ...(changed && previous ? previous.sources : []),
-        ...(referenced ? referenced.sources.map((entry) => ({ ...entry, sourceType: 'REFERENCE' as const })) : []),
+        ...(referenced
+          ? referenced.sources.map((entry) => ({ ...entry, sourceType: 'REFERENCE' as const }))
+          : []),
         { messageId: message.id, sourceType: changed ? 'CHANGE' : 'REQUEST' },
       ],
     };
@@ -84,7 +86,10 @@ export async function buildOrder(data: OrderInput) {
     return { output, provider };
   }
   if (provider !== 'bedrock') throw new HttpError(503, 'ai_unavailable', 'Order AI is not configured');
-  const client = new BedrockRuntimeClient({ region: process.env.APP_REGION ?? 'ap-southeast-1', maxAttempts: 1 });
+  const client = new BedrockRuntimeClient({
+    region: process.env.APP_REGION ?? 'ap-southeast-1',
+    maxAttempts: 1,
+  });
   try {
     const response = await client.send(
       new ConverseCommand({
@@ -93,13 +98,15 @@ export async function buildOrder(data: OrderInput) {
         messages: [{ role: 'user', content: [{ text: JSON.stringify(data) }] }],
         inferenceConfig: { maxTokens: 10000, temperature: 0.1 },
         toolConfig: {
-          tools: [{
-            toolSpec: {
-              name: 'build_order',
-              description: 'Match plan messages to menu items and report ambiguities',
-              inputSchema: { json: JSON.parse(JSON.stringify(z.toJSONSchema(outputSchema))) },
+          tools: [
+            {
+              toolSpec: {
+                name: 'build_order',
+                description: 'Match plan messages to menu items and report ambiguities',
+                inputSchema: { json: JSON.parse(JSON.stringify(z.toJSONSchema(outputSchema))) },
+              },
             },
-          }],
+          ],
           toolChoice: { tool: { name: 'build_order' } },
         },
       }),

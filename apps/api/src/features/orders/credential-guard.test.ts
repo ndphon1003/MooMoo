@@ -32,10 +32,14 @@ describe('order credentials', () => {
       buildOrder({
         catalog: [],
         members: [],
-        messages: [{ id: 'test', memberId: 'test', content: 'synthetic-demo-password-value', createdAt: 'test' }],
+        messages: [
+          { id: 'test', memberId: 'test', content: 'synthetic-demo-password-value', createdAt: 'test' },
+        ],
       }),
     ).rejects.toMatchObject({ code: 'sensitive_order_data' });
-    expect(() => parseOutput({ lines: [], needsChoice: [], password: 'test' })).toThrow('Remove sensitive data');
+    expect(() => parseOutput({ lines: [], needsChoice: [], password: 'test' })).toThrow(
+      'Remove sensitive data',
+    );
   });
 
   it('allows ordinary order data', () => {
