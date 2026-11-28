@@ -506,9 +506,7 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
     mockInference([first]);
     const recovered = await generate(request('POST', owner, {}), context);
     expect(recovered.status).toBe(200);
-    expect((await db.order.findUniqueOrThrow({ where: { id: expired.id } })).processingStatus).toBe(
-      'FAILED',
-    );
+    expect((await db.order.findUniqueOrThrow({ where: { id: expired.id } })).processingStatus).toBe('FAILED');
     expect(await detail()).toMatchObject({ orderVersion: 4, orderProcessingStatus: 'READY' });
   });
 });
