@@ -104,3 +104,13 @@ raw provider exception, authorization header or environment dump is logged by th
 The shared HTTP error logger only emits allowlisted diagnostic metadata. Do not enable SDK HTTP
 logging, Prisma query logging, Bedrock invocation logging or unredacted proxy logs. Detection of
 arbitrary unknown secrets is not guaranteed; do not paste credentials into chat, menu or notes.
+
+## Explicit request reconciliation
+
+After a valid Bedrock review, a conservative deterministic pass normalizes accents and spacing,
+resolves exact or unique word-prefix catalog names, checks shared name families, and reconstructs
+simple named copies from a single earlier explicit request. Unknown earlier turns or later changes
+prevent automatic reconstruction. The pass does not implement a general natural-language replay.
+Ambiguous variants and missing sizes remain buyer confirmations; no catalog prices or IDs are invented.
+It also removes a CHANGE source from a narrowly recognized cancellation of a different item that
+explicitly keeps the current quantity unchanged. Existing persisted menus are never changed by this pass.
