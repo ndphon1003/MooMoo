@@ -282,6 +282,8 @@ fun AppNavHost(
         }
         composable<Route.Plan> { entry ->
             val route = entry.toRoute<Route.Plan>()
+            var switching by rememberSaveable { mutableStateOf(false) }
+            val canSwitch = session?.isDemo == true
             PlanScreen(
                 planId = route.planId,
                 plans = container.plans,
@@ -289,11 +291,32 @@ fun AppNavHost(
                 setAiConsent = container.groups::setAiConsent,
                 formatTime = { GroupText.shortTime(it) },
                 stageLabel = GroupText::stageLabel,
+                currentMember = session?.let { member ->
+                    ChatMember(member.userId, member.displayName, profile?.takeIf { it.id == member.userId }?.avatarKey)
+                },
+                onSwitchAccount = if (canSwitch) { { switching = true } } else null,
                 onBack = { nav.popBackStack() },
                 billsTab = { groupId ->
                     BillsTab(planId = route.planId, onOpenDebts = { nav.navigate(Route.Debts(groupId)) })
                 },
             )
+            if (switching && canSwitch) {
+                SwitchAccountSheet(
+                    auth = container.auth,
+                    demoPassword = container.demoPassword,
+                    currentUserId = session?.userId,
+                    onSwitched = {
+                        switching = false
+                        container.groups.clear()
+                        container.homeTasks.clear()
+                        // Restart plan and chat with the new account's membership and cursors.
+                        nav.navigate(Route.Home) { popUpTo(nav.graph.id) { inclusive = true } }
+                        nav.navigate(route)
+                    },
+                    onSignOut = { container.auth.signOut() },
+                    onDismiss = { switching = false },
+                )
+            }
         }
         composable<Route.Debts> { entry ->
             DebtsScreen(

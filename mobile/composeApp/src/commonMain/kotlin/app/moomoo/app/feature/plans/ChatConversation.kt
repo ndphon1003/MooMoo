@@ -45,6 +45,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import app.moomoo.app.ui.components.MooGlyph
+import app.moomoo.app.ui.components.MooIcon
 import app.moomoo.app.ui.components.MemberAvatar
 import app.moomoo.shared.feature.plans.ChatMessage
 
@@ -55,6 +57,8 @@ internal fun ChatConversation(
     onOpenPlan: ((String) -> Unit)? = null,
     canWrite: Boolean = true,
     group: GroupChatDetails? = null,
+    currentMember: ChatMember? = null,
+    showAttachment: Boolean = false,
     chatDay: ((String) -> String?)? = null,
     onSwitchAccount: (() -> Unit)? = null,
     onNewPlanCard: (() -> Unit)? = null,
@@ -127,15 +131,15 @@ internal fun ChatConversation(
                     state.sendError?.let {
                         Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
                     }
-                    val member = state.myMemberId?.let { group?.members?.get(it) }
-                    ChatComposer(state, member, vm::editDraft, vm::send, onSwitchAccount)
+                    val member = group?.members?.get(state.myMemberId) ?: currentMember
+                    ChatComposer(state, member, vm::editDraft, vm::send, onSwitchAccount, showAttachment)
                 }
             }
         }
     }
 }
 
-internal data class ChatShortcut(val label: String, val glyph: ChatGlyph?, val action: () -> Unit)
+internal data class ChatShortcut(val label: String, val glyph: MooGlyph?, val action: () -> Unit)
 
 @Composable
 internal fun ChatShortcuts(vararg actions: ChatShortcut) {
@@ -145,7 +149,7 @@ internal fun ChatShortcuts(vararg actions: ChatShortcut) {
     ) {
         actions.forEach { (label, glyph, action) ->
             val icon: (@Composable () -> Unit)? =
-                if (glyph == null) null else { { ChatIcon(glyph, MaterialTheme.colorScheme.primary, 15.dp) } }
+                if (glyph == null) null else { { MooIcon(glyph, MaterialTheme.colorScheme.primary, 15.dp) } }
             AssistChip(
                 onClick = action,
                 label = {
@@ -179,6 +183,7 @@ private fun ChatComposer(
     onEdit: (String) -> Unit,
     onSend: () -> Unit,
     onSwitchAccount: (() -> Unit)?,
+    showAttachment: Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
     val canSend = !state.sending && state.draft.isNotBlank()
@@ -188,6 +193,15 @@ private fun ChatComposer(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
+        if (showAttachment) {
+            IconButton(
+                onClick = {},
+                modifier = Modifier.size(36.dp).semantics { contentDescription = "Đính kèm chưa hỗ trợ" },
+                enabled = false,
+            ) {
+                MooIcon(MooGlyph.Attach, colors.onSurfaceVariant, 20.dp)
+            }
+        }
         if (member != null) ChatAccount(member, onSwitchAccount)
         BasicTextField(
             value = state.draft,
@@ -223,7 +237,7 @@ private fun ChatComposer(
                 contentAlignment = Alignment.Center,
             ) {
                 if (state.sending) CircularProgressIndicator(Modifier.size(17.dp), color = colors.onPrimary, strokeWidth = 2.dp)
-                else ChatIcon(ChatGlyph.Send, colors.onPrimary, 19.dp)
+                else MooIcon(MooGlyph.Send, colors.onPrimary, 19.dp)
             }
         }
     }
@@ -271,7 +285,12 @@ private fun ChatBubble(
         verticalAlignment = Alignment.Bottom,
     ) {
         if (!ownBubble && name != null) {
-            MemberAvatar(name, member?.avatarKey, seed = member?.userId ?: message.senderMemberId.orEmpty(), size = 25)
+            MemberAvatar(
+                name,
+                avatarKey = member?.avatarKey ?: message.senderAvatarKey,
+                seed = member?.userId ?: message.senderUserId ?: message.senderMemberId.orEmpty(),
+                size = 25,
+            )
         }
         val bubbleWidth = if (plan == null) 0.88f else 0.87f
         Column(

@@ -3,7 +3,6 @@ package app.moomoo.app.feature.groups
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +20,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,9 +28,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -41,9 +43,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.moomoo.app.ui.components.MemberAvatar
 import app.moomoo.app.ui.components.MooCard
+import app.moomoo.app.ui.components.MooGlyph
+import app.moomoo.app.ui.components.MooIcon
+import app.moomoo.app.ui.components.MooIconBadge
 import app.moomoo.app.ui.components.MooTopBar
 import app.moomoo.app.ui.components.RoundButton
 import app.moomoo.app.ui.components.SectionHeader
+import app.moomoo.app.ui.theme.MooMooTheme
+import app.moomoo.shared.core.money.Vnd
+import app.moomoo.shared.core.money.formatVnd
 import app.moomoo.shared.feature.groups.GroupDetail
 import app.moomoo.shared.feature.groups.GroupInvite
 import app.moomoo.shared.feature.groups.GroupMember
@@ -94,7 +102,11 @@ fun GroupInfoScreen(
             MooCard {
                 group.members.forEachIndexed { i, member ->
                     if (i > 0) HorizontalDivider()
-                    MemberRow(member, isMe = member.memberId == group.myMemberId)
+                    MemberRow(
+                        member,
+                        isMe = member.memberId == group.myMemberId,
+                        debt = group.debtWith(member.memberId),
+                    )
                 }
             }
             SectionHeader("Trợ lý chia bill")
@@ -104,10 +116,15 @@ fun GroupInfoScreen(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    MooIconBadge(MooGlyph.Shield)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Cho phép đọc chat trong plan", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            if (group.role == "OWNER") "Trợ lý dùng tin nhắn trong từng plan để lên đơn."
+                            "Cho phép đọc chat trong plan",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            if (group.role == "OWNER") "Trợ lý đọc tin nhắn trong plan để lên đơn. Không đọc chat nhóm ngoài plan."
                             else "Chủ nhóm quản lý quyền đọc chat.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -117,6 +134,12 @@ fun GroupInfoScreen(
                         checked = group.aiConsent,
                         onCheckedChange = vm::setAiConsent,
                         enabled = group.role == "OWNER" && !state.loading && !state.savingAiConsent,
+                        modifier = Modifier.scale(0.86f),
+                        colors = SwitchDefaults.colors(
+                            uncheckedThumbColor = MaterialTheme.colorScheme.surface,
+                            uncheckedTrackColor = MaterialTheme.colorScheme.outlineVariant,
+                            uncheckedBorderColor = Color.Transparent,
+                        ),
                     )
                 }
                 state.consentError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -128,20 +151,35 @@ fun GroupInfoScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Box(
-                        Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("🔗", fontSize = 20.sp)
-                    }
+                    MooIconBadge(MooGlyph.Link)
                     Text("Sao chép link mời", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                     if (invite.creating) {
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     } else {
-                        Text("›", fontSize = 22.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        MooIcon(MooGlyph.Right, MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 invite.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                HorizontalDivider()
+                val money = MooMooTheme.money
+                Row(
+                    Modifier.fillMaxWidth().semantics { disabled() }.padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    MooIconBadge(MooGlyph.Leave, color = money.pay, background = money.paySoft)
+                    Text(
+                        "Rời nhóm",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = money.pay,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "Chưa hỗ trợ",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
@@ -190,6 +228,7 @@ private fun InfoHeader(
 private fun MemberRow(
     member: GroupMember,
     isMe: Boolean,
+    debt: Vnd?,
 ) {
     Row(
         Modifier.fillMaxWidth().padding(vertical = 6.dp),
@@ -210,7 +249,24 @@ private fun MemberRow(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        if (isMe) Text("Bạn", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        if (isMe) {
+            Text("Bạn", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        } else if (debt != null) {
+            val colors = MaterialTheme.colorScheme
+            val money = MooMooTheme.money
+            val (label, foreground, background) = when {
+                debt > 0 -> Triple("Nợ bạn ${debt.formatVnd()}", money.receive, money.receiveSoft)
+                debt < 0 -> Triple("Bạn nợ ${(-debt).formatVnd()}", money.pay, money.paySoft)
+                else -> Triple("Không nợ", colors.onSurfaceVariant, colors.surfaceVariant)
+            }
+            Text(
+                label,
+                color = foreground,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.background(background, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
     }
 }
 
