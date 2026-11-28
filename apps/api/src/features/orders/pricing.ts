@@ -4,6 +4,8 @@ import type { ItemInput } from './schema';
 
 export type CatalogItem = {
   id: string;
+  menuId?: string;
+  merchantName?: string | null;
   name: string;
   basePrice: string;
   options: {

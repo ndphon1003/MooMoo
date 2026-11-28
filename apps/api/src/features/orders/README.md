@@ -6,14 +6,14 @@ Base path: `/api/plans/{planId}`.
 
 | Method | Path                                        | Body                                                                |
 | ------ | ------------------------------------------- | ------------------------------------------------------------------- |
-| POST   | /orders/generate                            | `{menuId}`                                                          |
+| POST   | /orders/generate                            | —                                                          |
 | GET    | /orders                                     | —                                                                   |
 | GET    | /orders/{orderId}                           | —                                                                   |
 | POST   | /orders/{orderId}/items                     | `{memberId,menuItemId,quantity,optionIds,note?}`                    |
 | PATCH  | /orders/{orderId}/items/{itemId}            | Partial item fields                                                 |
 | DELETE | /orders/{orderId}/items/{itemId}            | —                                                                   |
 | PATCH  | /orders/{orderId}/ambiguities/{ambiguityId} | `{menuItemId,optionIds?,quantity?,note?}` (null rejects the choice) |
-| POST   | /orders/{orderId}/regenerate                | `{menuId}`                                                          |
+| POST   | /orders/{orderId}/regenerate                | —                                                          |
 | POST   | /orders/{orderId}/confirm                   | —                                                                   |
 | GET    | /orders/{orderId}/merchant-view             | —                                                                   |
 
@@ -21,7 +21,7 @@ Base path: `/api/plans/{planId}`.
 
 Set `AI_ORDER_TEST_MODE=true` in apps/api/.env.local, restart the development API.
 The generate/regenerate endpoints use up to four active members of the selected plan, buyer first,
-with stable aliases (Thành viên 1–4) and deterministic chat templates from the selected READY menu.
+with stable aliases (Thành viên 1–4) and deterministic chat templates from the combined READY menus of the plan.
 For a Highlands catalog (at least two of Phin Sữa Đá, Trà Sen Vàng and Freeze Trà Xanh), the fixed
 11-message scenario tests shorthand, S/M/L, copying another member, changing a drink, cancelling a
 cake without cancelling drinks, ordering multiple items, combo, ambiguity and unrelated chat.
@@ -47,14 +47,18 @@ context; manual edits on earlier drafts are not automatically carried over. At m
 100k serialized characters and 20 reservations per plan per rolling day. Concurrent generation
 is rejected; stale reservations expire after five minutes. Menu and message snapshots plus
 authorization/consent are checked again before persisting. Source IDs must reference real messages.
-Prices and option snapshots come from the selected menu; money is returned as decimal VND strings.
+Generation/regeneration automatically loads every READY menu in the plan; request body is empty (or {}).
+Every order version records its menu IDs in order_menus. Editing uses the linked menus; confirmation
+requires that the current READY menu set still matches the generated version. Duplicate names across
+menus require an explicit choice if the intended item is unclear. Prices and option snapshots come
+from the matching menu item; money is returned as decimal VND strings.
 Only ready drafts without a linked bill may be edited. Confirmation rejects open ambiguities,
 empty orders, stale message cursors and invalid catalog prices. A newer confirmed order supersedes
 the previous confirmed version; replacing a billed order is deferred to the bill revision flow.
 Any new USER message conservatively marks the order stale. Merchant view groups identical item,
 options, note and unit price; no AI call.
 
-No new Order migration. The mock provider is intentionally a limited fixture helper, not a
+Migration 011 backfills order_menus from existing orders before dropping orders.menu_id. The mock provider is intentionally a limited fixture helper, not a
 production natural-language model. Real Bedrock quality must be measured using issue #11 fixtures.
 Chat system messages and GR-06 integration must be coordinated with Chat/Group Management.
 

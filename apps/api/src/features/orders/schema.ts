@@ -20,7 +20,7 @@ export const itemInput = z
   })
   .strict();
 
-export const generationInput = z.object({ menuId: uuid }).strict();
+export const generationInput = z.object({}).strict();
 export const resolutionInput = z
   .object({
     menuItemId: uuid.nullable(),

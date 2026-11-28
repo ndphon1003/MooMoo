@@ -47,13 +47,15 @@ function mockOrder(data: OrderInput): Output {
     const reference = data.members.find((member) => text.includes('giống ' + member.name.toLowerCase()));
     const referenced = reference && lines.find((line) => line.memberId === reference.id);
     const matches = data.catalog.filter((item) => text.includes(item.name.toLocaleLowerCase('vi')));
-    const item = matches.sort((a, b) => b.name.length - a.name.length)[0];
-    if (!item && !referenced) {
+    matches.sort((a, b) => b.name.length - a.name.length);
+    const best = matches.filter((item) => item.name.length === matches[0]?.name.length);
+    const item = best[0];
+    if ((!item || best.length > 1) && !referenced) {
       needsChoice.push({
         memberId: message.memberId,
         sourceMessageId: message.id,
         question: 'Cần xác nhận món',
-        candidateMenuItemIds: data.catalog.slice(0, 20).map((entry) => entry.id),
+        candidateMenuItemIds: (best.length ? best : data.catalog).slice(0, 20).map((entry) => entry.id),
       });
       continue;
     }

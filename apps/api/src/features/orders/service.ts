@@ -9,6 +9,7 @@ import { generationInput, input, itemInput, resolutionInput, uuid, type Output }
 
 type Tx = Omit<typeof db, '$connect' | '$disconnect' | '$on' | '$transaction' | '$extends'>;
 const include = {
+  orderMenus: { orderBy: { menuId: 'asc' }, select: { menuId: true } },
   items: { include: { sources: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
   ambiguities: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
 } as const satisfies Prisma.OrderInclude;
@@ -57,10 +58,11 @@ async function requireConsent(tx: Tx, groupId: string) {
   }
 }
 
-async function catalogFor(tx: Tx, planId: string, menuId: string): Promise<CatalogItem[]> {
-  validId(menuId);
-  const menu = await tx.menu.findFirst({
-    where: { id: menuId, planId, processingStatus: 'READY' },
+// Deterministic ordering is needed for the post-inference snapshot comparison.
+async function catalogFor(tx: Tx, planId: string, linkedMenuIds?: string[]) {
+  const menus = await tx.menu.findMany({
+    where: { planId, processingStatus: 'READY', ...(linkedMenuIds ? { id: { in: linkedMenuIds } } : {}) },
+    orderBy: { id: 'asc' },
     include: {
       items: {
         where: { isAvailable: true },
@@ -69,18 +71,31 @@ async function catalogFor(tx: Tx, planId: string, menuId: string): Promise<Catal
       },
     },
   });
-  if (!menu) throw notFound('Ready menu not found');
-  return menu.items.map((item) => ({
-    id: item.id,
-    name: item.name,
-    basePrice: item.basePrice.toString(),
-    options: item.options.map((option) => ({
-      id: option.id,
-      name: option.name,
-      optionType: option.optionType,
-      additionalPrice: option.additionalPrice.toString(),
+  if (!menus.length) throw notFound('No ready menus in plan');
+  const menuIds = menus.map((menu) => menu.id);
+  if (linkedMenuIds && linkedMenuIds.length !== menuIds.length) {
+    throw conflict('Order menu is no longer ready; regenerate the order');
+  }
+  const catalog: CatalogItem[] = menus.flatMap((menu) =>
+    menu.items.map((item) => ({
+      id: item.id,
+      menuId: menu.id,
+      merchantName: menu.merchantName,
+      name: item.name,
+      basePrice: item.basePrice.toString(),
+      options: item.options.map((option) => ({
+        id: option.id,
+        name: option.name,
+        optionType: option.optionType,
+        additionalPrice: option.additionalPrice.toString(),
+      })),
     })),
-  }));
+  );
+  return { menuIds, catalog };
+}
+
+function linkedMenus(order: OrderRow) {
+  return order.orderMenus.map((link) => link.menuId);
 }
 
 async function activeMembers(tx: Tx, groupId: string) {
@@ -99,19 +114,19 @@ async function latestMessage(tx: Tx, planId: string) {
   });
 }
 
-async function prepare(tx: Tx, userId: string, planId: string, menuId: string, testMode: boolean) {
+async function prepare(tx: Tx, userId: string, planId: string, testMode: boolean) {
   const { plan } = await access(tx, userId, planId, true);
   if (!testMode) await requireConsent(tx, plan.groupId);
-  const catalog = await catalogFor(tx, planId, menuId);
-  if (!catalog.length) throw badRequest('Menu has no available items');
+  const { menuIds, catalog } = await catalogFor(tx, planId);
+  if (!catalog.length) throw badRequest('Menus have no available items');
+  if (catalog.length > 500) throw badRequest('Too many available menu items for one order');
   const members = await activeMembers(tx, plan.groupId);
   if (testMode) {
-    if (catalog.length > 200) throw badRequest('Too many menu items for preview');
     const ids = [plan.buyerMemberId, ...members.filter((m) => m.id !== plan.buyerMemberId).map((m) => m.id)];
     const data = fixtureChat(catalog, ids);
     if (JSON.stringify(data).length > 100000) throw badRequest('Order AI input is too large');
     assertCredentialFree(data);
-    return { data, cursor: null };
+    return { data, menuIds, cursor: null };
   }
   const messages = await tx.planMessage.findMany({
     where: { planId, type: 'USER' },
@@ -133,7 +148,7 @@ async function prepare(tx: Tx, userId: string, planId: string, menuId: string, t
   if (!data.messages.length) throw badRequest('No eligible plan messages');
   if (JSON.stringify(data).length > 100000) throw badRequest('Order AI input is too large');
   assertCredentialFree(data);
-  return { data, cursor: messages.at(-1)?.id ?? null };
+  return { data, menuIds, cursor: messages.at(-1)?.id ?? null };
 }
 
 export function validateResult(data: OrderInput, output: Output) {
@@ -179,11 +194,11 @@ function testModeEnabled() {
   return true;
 }
 
-export async function generateOrder(userId: string, planId: string, body: unknown, previousId?: string) {
-  const { menuId } = input(generationInput, body);
+export async function generateOrder(userId: string, planId: string, body: unknown = {}, previousId?: string) {
+  input(generationInput, body);
   const testMode = testModeEnabled();
   const prepared = await transaction(async (tx) => {
-    const snapshot = await prepare(tx, userId, planId, menuId, testMode);
+    const snapshot = await prepare(tx, userId, planId, testMode);
     if (previousId) {
       const previous = await findOrder(tx, planId, previousId);
       if (previous.status === 'SUPERSEDED') throw conflict('Order is superseded');
@@ -209,7 +224,12 @@ export async function generateOrder(userId: string, planId: string, body: unknow
     if (attempts >= 20) throw new HttpError(429, 'order_rate_limit', 'Daily order generation limit reached');
     const last = await tx.order.findFirst({ where: { planId }, orderBy: { version: 'desc' } });
     const order = await tx.order.create({
-      data: { planId, menuId, version: (last?.version ?? 0) + 1, processingStatus: 'PROCESSING' },
+      data: {
+        planId,
+        version: (last?.version ?? 0) + 1,
+        processingStatus: 'PROCESSING',
+        orderMenus: { create: snapshot.menuIds.map((menuId) => ({ menuId })) },
+      },
     });
     return { ...snapshot, orderId: order.id };
   });
@@ -221,6 +241,7 @@ export async function generateOrder(userId: string, planId: string, body: unknow
         testMode: true,
         persisted: false,
         provider,
+        menuIds: prepared.menuIds,
         messages: prepared.data.messages,
         lines: result.lines.map((line) => ({ ...line, unitPrice: line.unitPrice.toString() })),
         ambiguities: result.ambiguities,
@@ -231,8 +252,9 @@ export async function generateOrder(userId: string, planId: string, body: unknow
     }
     const orderId = prepared.orderId;
     return await transaction(async (tx) => {
-      const current = await prepare(tx, userId, planId, menuId, false);
-      if (JSON.stringify(current) !== JSON.stringify({ data: prepared.data, cursor: prepared.cursor })) {
+      const current = await prepare(tx, userId, planId, false);
+      const snapshot = { data: prepared.data, menuIds: prepared.menuIds, cursor: prepared.cursor };
+      if (JSON.stringify(current) !== JSON.stringify(snapshot)) {
         throw conflict('Plan messages or menu changed during generation; retry');
       }
       const reserved = await findOrder(tx, planId, orderId);
@@ -284,8 +306,10 @@ async function findOrder(tx: Tx, planId: string, orderId: string) {
 
 function publicOrder(order: OrderRow, cursor: string | null) {
   assertCredentialFree(order);
+  const { orderMenus, ...rest } = order;
   return {
-    ...order,
+    ...rest,
+    menuIds: orderMenus.map((link) => link.menuId),
     hasNewMessages: cursor !== order.lastProcessedMessageId,
     items: order.items.map((line) => ({
       ...line,
@@ -357,7 +381,7 @@ export async function addItem(userId: string, planId: string, orderId: string, b
   const line = input(itemInput, body);
   return transaction(async (tx) => {
     const { plan, order } = await editable(tx, userId, planId, orderId);
-    const catalog = await catalogFor(tx, planId, order.menuId);
+    const { catalog } = await catalogFor(tx, planId, linkedMenus(order));
     const members = await activeMembers(tx, plan.groupId);
     const data = priceItem(
       line,
@@ -392,7 +416,7 @@ export async function updateItem(
       note: old.note,
       ...patch,
     });
-    const catalog = await catalogFor(tx, planId, order.menuId);
+    const { catalog } = await catalogFor(tx, planId, linkedMenus(order));
     const members = await activeMembers(tx, plan.groupId);
     const data = priceItem(
       line,
@@ -441,7 +465,7 @@ export async function resolveAmbiguity(
         !ambiguity.candidates.includes(choice.menuItemId)
       )
         throw badRequest('Select a candidate menu item');
-      const catalog = await catalogFor(tx, planId, order.menuId);
+      const { catalog } = await catalogFor(tx, planId, linkedMenus(order));
       const members = await activeMembers(tx, plan.groupId);
       const data = priceItem(
         { ...choice, memberId: ambiguity.memberId, menuItemId: choice.menuItemId },
@@ -478,7 +502,10 @@ export async function confirmOrder(userId: string, planId: string, orderId: stri
       throw conflict('Order is empty or has unresolved choices');
     }
     if (cursor !== order.lastProcessedMessageId) throw conflict('New messages exist; regenerate the order');
-    const catalog = await catalogFor(tx, planId, order.menuId);
+    const { catalog, menuIds } = await catalogFor(tx, planId);
+    if (JSON.stringify(menuIds) !== JSON.stringify(linkedMenus(order))) {
+      throw conflict('Ready menus changed; regenerate the order');
+    }
     const members = (await activeMembers(tx, plan.groupId)).map((m) => m.id);
     for (const line of order.items) {
       const current = priceItem(

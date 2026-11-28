@@ -41,7 +41,7 @@ pnpm dev                          # API ở http://localhost:3000
 
 Kiểm tra: http://localhost:3000/api/health trả về `"database": true, "storage": "local", "ai": "mock"`.
 
-Schema (28 bảng + 3 view công nợ) và migration ở [apps/api/prisma](apps/api/prisma/README.md). Dữ liệu demo chưa có.
+Schema (31 bảng + 3 view công nợ) và migration ở [apps/api/prisma](apps/api/prisma/README.md).
 
 Sau đó chạy app Android trên emulator theo [mobile/README.md](mobile/README.md). Bản debug tự gọi API ở máy bạn.
 

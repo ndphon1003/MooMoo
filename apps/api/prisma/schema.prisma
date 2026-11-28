@@ -286,7 +286,7 @@ model Menu {
   plan       Plan        @relation(fields: [planId], references: [id])
   uploadedBy GroupMember @relation(fields: [uploadedByMemberId], references: [id])
   items      MenuItem[]
-  orders     Order[]
+  orderMenus OrderMenu[]
 
   @@index([planId])
   @@index([uploadedByMemberId])
@@ -337,7 +337,6 @@ model MenuItemOption {
 model Order {
   id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   planId                 String    @map("plan_id") @db.Uuid
-  menuId                 String    @map("menu_id") @db.Uuid
   version                Int
   /// DRAFT | CONFIRMED | SUPERSEDED
   status                 String    @default("DRAFT")
@@ -351,7 +350,7 @@ model Order {
   updatedAt              DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   plan                 Plan             @relation(fields: [planId], references: [id])
-  menu                 Menu             @relation(fields: [menuId], references: [id])
+  orderMenus           OrderMenu[]
   lastProcessedMessage PlanMessage?     @relation(fields: [lastProcessedMessageId], references: [id])
   confirmedBy          GroupMember?     @relation(fields: [confirmedByMemberId], references: [id])
   items                OrderItem[]
@@ -360,13 +359,25 @@ model Order {
 
   @@unique([planId, version])
   @@index([planId, status])
-  @@index([menuId])
   @@index([lastProcessedMessageId])
   @@index([confirmedByMemberId])
   @@map("orders")
 }
 
 /// What one member ordered, with price and options frozen at order time.
+// Catalog membership for each order version, including menus with no selected items.
+model OrderMenu {
+  orderId String @map("order_id") @db.Uuid
+  menuId  String @map("menu_id") @db.Uuid
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  menu  Menu  @relation(fields: [menuId], references: [id], onDelete: Restrict)
+
+  @@id([orderId, menuId])
+  @@index([menuId])
+  @@map("order_menus")
+}
+
 model OrderItem {
   id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   orderId         String   @map("order_id") @db.Uuid

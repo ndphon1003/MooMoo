@@ -404,7 +404,7 @@ export async function updateItem(
     const item = await tx.menuItem.findFirst({ where: { id: itemId, menuId }, include: { options: true } });
     if (!item) throw notFound('Menu item not found');
     const draftLines = await tx.orderItem.findMany({
-      where: { menuItemId: itemId, order: { planId, menuId, status: 'DRAFT' } },
+      where: { menuItemId: itemId, order: { planId, status: 'DRAFT' } },
     });
     const oldOptions = item.options.map((o) => ({
       optionType: o.optionType as MenuItemInput['options'][number]['optionType'],

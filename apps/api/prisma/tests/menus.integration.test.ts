@@ -210,11 +210,13 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
     expect(menu.itemCount).toBe(1);
     expect(menu.items[0].basePrice).toBe('35000');
     const itemId = menu.items[0].id;
-    const draft = await db.order.create({ data: { planId, menuId: menu.id, version: 1 } });
+    const draft = await db.order.create({
+      data: { planId, version: 1, orderMenus: { create: { menuId: menu.id } } },
+    });
     const confirmed = await db.order.create({
       data: {
         planId,
-        menuId: menu.id,
+        orderMenus: { create: { menuId: menu.id } },
         version: 2,
         status: 'CONFIRMED',
         confirmedByMemberId: memberId,
@@ -311,7 +313,9 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
 
   it('uses all non-superseded bills across independent revision chains', async () => {
     const menu = (await createTextMenu(actor, planId, { rawText: 'A - 1000' })).menu!;
-    const order = await db.order.create({ data: { planId, menuId: menu.id, version: 3 } });
+    const order = await db.order.create({
+      data: { planId, version: 3, orderMenus: { create: { menuId: menu.id } } },
+    });
     const common = { planId, orderId: order.id, paidByMemberId: memberId, sourceType: 'MANUAL' };
     const previous = await db.bill.create({ data: { ...common, status: 'SUPERSEDED' } });
     await db.bill.create({

@@ -1,10 +1,10 @@
 # Database
 
-Postgres trên **Supabase** (bản online) và Postgres 16 trong Docker (local, CI). Schema theo tab "schema" (Database Schema V1) trong tài liệu grooming: 30 bảng + 3 view công nợ.
+Postgres trên **Supabase** (bản online) và Postgres 16 trong Docker (local, CI). Schema theo tab "schema" (Database Schema V1) trong tài liệu grooming: 31 bảng + 3 view công nợ.
 
 | File                                                 | Nội dung                                                                                       |
 | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `schema.prisma`                                      | Model Prisma cho 30 bảng (tên bảng/cột snake_case trong DB, camelCase trong TypeScript)        |
+| `schema.prisma`                                      | Model Prisma cho 31 bảng (tên bảng/cột snake_case trong DB, camelCase trong TypeScript)        |
 | `migrations/…_001_users` → `…_010_demo_fixture_runs` | 10 migration theo đúng thứ tự đề xuất trong tài liệu                                           |
 | `tests/debt-views.sql`                               | Kiểm tra 3 view công nợ trên dữ liệu mẫu (chạy trong transaction rồi rollback), CI chạy mỗi PR |
 
@@ -77,3 +77,7 @@ Schema cũ (commit `5a73d6d`, đã gỡ khỏi `main` ở PR #86) khác nhiều:
 ## Wallet Management (migration 009)
 
 Mỗi user có đúng một ví mô phỏng, tự tạo bằng trigger `AFTER INSERT` trong cùng transaction. Migration backfill ví số dư 0 cho user cũ. Không tạo ví bằng nested Prisma create; đọc ví qua `user.wallet` sau khi tạo user. Prisma khai báo quan hệ phía User là optional vì FK nằm ở Wallet; trigger đảm bảo provisioning. Số điện thoại ví đồng bộ khi đổi số điện thoại user. Không xóa ví hoặc đổi chủ ví độc lập; FK RESTRICT cũng ngăn hard-delete user. Seed demo có thể cập nhật balance riêng (không tự cấp tiền thật). RLS không policy như các bảng khác. Test SQL `tests/wallets.sql` chạy trong CI. Chưa triển khai API chuyển tiền.
+
+Migration `011_order_menus`: một order version tham chiếu nhiều menu của cùng plan qua `order_menus`.
+Backfill menu cũ và menu được tham chiếu bởi các order item hiện có trước khi bỏ `orders.menu_id`.
+Bảng mới bật RLS, không có policy; API kiểm tra cùng plan. Không reset dữ liệu.
