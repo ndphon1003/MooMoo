@@ -38,7 +38,10 @@ export const resolutionInput = z.union([
     z.object({ action: z.literal('DISMISS') }).strict(),
   ]),
   // Backward-compatible explicit rejection only. Legacy implicit ADD is unsafe.
-  z.object({ menuItemId: z.null() }).strict().transform(() => ({ action: 'DISMISS' as const })),
+  z
+    .object({ menuItemId: z.null() })
+    .strict()
+    .transform(() => ({ action: 'DISMISS' as const })),
 ]);
 
 export const outputSchema = z

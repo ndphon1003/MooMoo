@@ -115,11 +115,21 @@ async function prepare(tx: Tx, userId: string, planId: string, testMode: boolean
     if (fromMessageId) throw badRequest('History selection is only available for real chat');
     const ids = [plan.buyerMemberId, ...members.filter((m) => m.id !== plan.buyerMemberId).map((m) => m.id)];
     const data = fixtureChat(catalog, ids);
-    if (JSON.stringify(data).length > 100000) throw badRequest('Order AI input exceeds 100000 characters; select a shorter history or use a new plan', 'order_input_limit');
+    if (JSON.stringify(data).length > 100000)
+      throw badRequest(
+        'Order AI input exceeds 100000 characters; select a shorter history or use a new plan',
+        'order_input_limit',
+      );
     assertCredentialFree(data);
     return { data, menuIds, cursor: null };
   }
-  if (fromMessageId && !(await tx.planMessage.findFirst({ where: { id: fromMessageId, planId, type: 'USER' }, select: { id: true } }))) {
+  if (
+    fromMessageId &&
+    !(await tx.planMessage.findFirst({
+      where: { id: fromMessageId, planId, type: 'USER' },
+      select: { id: true },
+    }))
+  ) {
     throw badRequest('History start must be a USER message in this plan', 'invalid_history_start');
   }
   const messages = await tx.planMessage.findMany({
@@ -129,7 +139,11 @@ async function prepare(tx: Tx, userId: string, planId: string, testMode: boolean
     take: 201,
     select: { id: true, senderMemberId: true, content: true, createdAt: true },
   });
-  if (messages.length > 200) throw badRequest('Select a history start and acknowledge excluded earlier messages, or use a new plan (maximum 200 messages)', 'order_history_limit');
+  if (messages.length > 200)
+    throw badRequest(
+      'Select a history start and acknowledge excluded earlier messages, or use a new plan (maximum 200 messages)',
+      'order_history_limit',
+    );
   const memberIds = new Set(members.map((m) => m.id));
   const data: OrderInput = {
     catalog,
@@ -458,7 +472,10 @@ export async function deleteItem(userId: string, planId: string, orderId: string
     if (order.ambiguities.some((a) => a.orderItemId === itemId && a.status === 'OPEN')) {
       throw conflict('Resolve the ambiguity first');
     }
-    await tx.orderAmbiguity.updateMany({ where: { orderId, orderItemId: itemId }, data: { orderItemId: null } });
+    await tx.orderAmbiguity.updateMany({
+      where: { orderId, orderItemId: itemId },
+      data: { orderItemId: null },
+    });
     await tx.orderItemSource.deleteMany({ where: { orderItemId: itemId } });
     await tx.orderItem.delete({ where: { id: itemId } });
     return refresh(tx, planId, orderId);
@@ -496,13 +513,20 @@ export async function resolveAmbiguity(
       if (!target || target.memberId !== ambiguity.memberId || (orderItemId && orderItemId !== target.id)) {
         throw badRequest('Target must be an item of this member in this order');
       }
-      if (order.ambiguities.some((entry) => entry.id !== ambiguityId && entry.orderItemId === target.id && entry.status === 'OPEN')) {
+      if (
+        order.ambiguities.some(
+          (entry) => entry.id !== ambiguityId && entry.orderItemId === target.id && entry.status === 'OPEN',
+        )
+      ) {
         throw conflict('Resolve other linked choices first');
       }
       orderItemId = target.id;
       if (choice.action === 'REMOVE') {
         // Preserve the resolution audit (including target ID and sourceMessageId), not a dangling FK.
-        await tx.orderAmbiguity.updateMany({ where: { orderId, orderItemId: target.id }, data: { orderItemId: null } });
+        await tx.orderAmbiguity.updateMany({
+          where: { orderId, orderItemId: target.id },
+          data: { orderItemId: null },
+        });
         await tx.orderItemSource.deleteMany({ where: { orderItemId: target.id } });
         await tx.orderItem.delete({ where: { id: target.id } });
         orderItemId = null;
@@ -519,16 +543,25 @@ export async function resolveAmbiguity(
       const { catalog } = await catalogFor(tx, planId, linkedMenus(order));
       const members = await activeMembers(tx, plan.groupId);
       const item = catalog.find((entry) => entry.id === choice.menuItemId);
-      const requestedSize = ambiguity.requestDetails && typeof ambiguity.requestDetails === 'object' &&
-        !Array.isArray(ambiguity.requestDetails) ? ambiguity.requestDetails.size : undefined;
+      const requestedSize =
+        ambiguity.requestDetails &&
+        typeof ambiguity.requestDetails === 'object' &&
+        !Array.isArray(ambiguity.requestDetails)
+          ? ambiguity.requestDetails.size
+          : undefined;
       if (requestedSize && item && !item.options.some((option) => option.optionType === 'SIZE')) {
         throw badRequest('Requested size is missing from the menu; correct the menu or dismiss the choice');
       }
-      if (item?.options.some((option) => option.optionType === 'SIZE') &&
-          !item.options.some((option) => option.optionType === 'SIZE' && choice.optionIds.includes(option.id))) {
+      if (
+        item?.options.some((option) => option.optionType === 'SIZE') &&
+        !item.options.some((option) => option.optionType === 'SIZE' && choice.optionIds.includes(option.id))
+      ) {
         throw badRequest('Explicitly select a size for this item');
       }
-      const target = choice.action === 'UPDATE' ? order.items.find((line) => line.id === choice.targetOrderItemId)! : undefined;
+      const target =
+        choice.action === 'UPDATE'
+          ? order.items.find((line) => line.id === choice.targetOrderItemId)!
+          : undefined;
       const data = priceItem(
         {
           memberId: ambiguity.memberId,
@@ -577,7 +610,10 @@ export async function confirmOrder(userId: string, planId: string, orderId: stri
         status: 'DRAFT',
         OR: [
           { processingStatus: 'READY' },
-          { processingStatus: { in: ['PENDING', 'PROCESSING'] }, updatedAt: { gte: new Date(Date.now() - 300000) } },
+          {
+            processingStatus: { in: ['PENDING', 'PROCESSING'] },
+            updatedAt: { gte: new Date(Date.now() - 300000) },
+          },
         ],
       },
       select: { id: true },

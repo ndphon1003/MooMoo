@@ -137,6 +137,7 @@ Multiple possible targets remain unresolved. The change is recorded as a real CH
 ## Safe ambiguity resolution and deployment
 
 Resolve via PATCH /orders/{orderId}/ambiguities/{ambiguityId} with one explicit action:
+
 - ADD: {action:"ADD",menuItemId,quantity,optionIds,note?}
 - UPDATE: {action:"UPDATE",targetOrderItemId,menuItemId,quantity,optionIds,note?}
 - REMOVE: {action:"REMOVE",targetOrderItemId}

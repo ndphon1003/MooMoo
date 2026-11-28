@@ -83,7 +83,11 @@ function mockOrder(data: OrderInput): Output {
   return { lines, needsChoice };
 }
 
-export async function buildOrder(data: OrderInput, beforeInference?: () => Promise<void>, signal?: AbortSignal) {
+export async function buildOrder(
+  data: OrderInput,
+  beforeInference?: () => Promise<void>,
+  signal?: AbortSignal,
+) {
   assertCredentialFree(data);
   if (signal?.aborted) throw new HttpError(408, 'order_request_cancelled', 'Order request was cancelled');
   const provider = process.env.AI_PROVIDER ?? 'bedrock';
@@ -99,7 +103,8 @@ export async function buildOrder(data: OrderInput, beforeInference?: () => Promi
     maxAttempts: 1,
   });
   const configured = Number(process.env.AI_ORDER_TIMEOUT_MS ?? 25000);
-  const timeoutMs = Number.isSafeInteger(configured) && configured >= 5000 && configured <= 120000 ? configured : 25000;
+  const timeoutMs =
+    Number.isSafeInteger(configured) && configured >= 5000 && configured <= 120000 ? configured : 25000;
   const deadline = AbortSignal.timeout(timeoutMs);
   const abort = signal ? AbortSignal.any([deadline, signal]) : deadline;
   function checkDeadline() {
