@@ -79,13 +79,18 @@ Correct semantic classification of those sources still depends on the model.
 If a line has a missing named reference, an unknown reference ID or a reference after the request,
 the line is excluded from pricing and replaced by a buyer confirmation with no guessed candidates.
 Other valid lines remain. An invalid own REQUEST/CHANGE source still fails closed.
+For a single explicitly requested S/M/L and an unambiguous catalog option, the backend selects that option
+from the same item. Missing or non-unique requested sizes, foreign options, unknown items, and overlapping
+duplicate lines become buyer confirmations. Identical repeated IDs are deduplicated; invalid suggested
+candidate IDs are removed. A malformed preliminary proposal is discarded, and the independent review
+reconstructs from the original chat. A malformed final review still fails closed. These checks do not prove
+semantic matching of every request, especially multiple requests in one message.
 Coverage of represented messages is derived from validated sources and needsChoice. Unrepresented messages
 without a valid disposition (including obvious additions marked NON_ORDER) become buyer confirmations with
 empty candidate lists instead of failing the entire generation. Unknown ledger IDs or exceeding the ambiguity
 limit still fail closed. A missing disposition for unrelated chat may produce an extra confirmation.
 Only the corrected lines and needsChoice reach normal validation/pricing/persistence. The internal ledger
-is not persisted or returned. An invalid review triggers one repair using a fixed reason code (schema, source, reference,
-coverage or size). If repair fails validation, the API returns 422 invalid_ai_review with
+is not persisted or returned. An invalid review triggers one repair using a fixed reason code (schema, source, coverage). If repair fails validation, the API returns 422 invalid_ai_review with
 only the fixed reason, not model data; there is no fallback to the unreviewed draft. The mock provider remains a deterministic fixture helper.
 The calls share a 170-second deadline and each has a 60-second timeout, with no SDK retries. This adds
 latency and token cost; semantic accuracy still needs real-provider evaluation.

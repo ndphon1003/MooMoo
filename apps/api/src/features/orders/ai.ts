@@ -130,7 +130,14 @@ export async function buildOrder(data: OrderInput) {
       return raw;
     }
 
-    const draft = parseOutput(await infer('build_order', orderPrompt, outputSchema, data));
+    let draft: Output;
+    try {
+      draft = parseOutput(await infer('build_order', orderPrompt, outputSchema, data));
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.code !== 'invalid_ai_output') throw error;
+      // A malformed proposal is not used. The independent review can reconstruct from the original input.
+      draft = { lines: [], needsChoice: [] };
+    }
     const reviewPayload = { ...data, proposedOrder: draft };
     const reviewed = await infer('review_order', reviewPrompt, reviewSchema, reviewPayload);
     try {

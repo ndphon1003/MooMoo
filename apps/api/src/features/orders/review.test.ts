@@ -167,10 +167,64 @@ describe('Bedrock order review', () => {
     );
   });
 
-  it('still rejects a combo missing its explicit size', () => {
+  it('fills a uniquely requested size using only the selected item catalog', () => {
     const { data, reviewed } = scenario();
     reviewed.lines.find((line) => line.menuItemId === id(13))!.optionIds = [];
-    expect(() => validateReview(data, reviewed)).toThrow('inconsistent: size');
+    const output = validateReview(data, reviewed);
+    expect(output.lines.find((line) => line.menuItemId === id(13))?.optionIds).toEqual([id(130)]);
+  });
+
+  it('moves an unavailable requested size to confirmation rather than pricing the base item', () => {
+    const { data, reviewed } = scenario();
+    data.catalog = data.catalog.map((item) => (item.id === id(13) ? { ...item, options: [] } : item));
+    reviewed.lines.find((line) => line.menuItemId === id(13))!.optionIds = [];
+    const output = validateReview(data, reviewed);
+    expect(output.lines.some((line) => line.menuItemId === id(13))).toBe(false);
+    expect(output.needsChoice).toEqual(
+      expect.arrayContaining([expect.objectContaining({ sourceMessageId: 'highlands-8' })]),
+    );
+  });
+
+  it('quarantines unknown items and foreign options and removes invalid ambiguity candidates', () => {
+    const { data, reviewed } = scenario();
+    reviewed.lines.find((line) => line.menuItemId === id(18))!.menuItemId = id(999);
+    reviewed.lines.find((line) => line.menuItemId === id(12))!.optionIds = [id(110)];
+    reviewed.needsChoice[0].candidateMenuItemIds.push(id(999), id(14));
+    const output = validateReview(data, reviewed);
+    expect(output.lines).toHaveLength(4);
+    expect(output.needsChoice).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sourceMessageId: 'highlands-9' }),
+        expect.objectContaining({ sourceMessageId: 'highlands-5' }),
+        expect.objectContaining({ sourceMessageId: 'highlands-10', candidateMenuItemIds: [id(14), id(15), id(16)] }),
+      ]),
+    );
+  });
+
+  it('deduplicates identical sources/options and quarantines overlapping duplicate lines', () => {
+    const { data, reviewed } = scenario();
+    const line = reviewed.lines.find((entry) => entry.menuItemId === id(12))!;
+    line.sources.push({ ...line.sources[0] });
+    line.optionIds.push(line.optionIds[0]);
+    expect(validateReview(data, reviewed).lines.find((entry) => entry.menuItemId === id(12))).toMatchObject({
+      sources: [{ messageId: 'highlands-5', sourceType: 'REQUEST' }],
+      optionIds: [id(121)],
+    });
+    reviewed.lines.push(structuredClone(line));
+    const output = validateReview(data, reviewed);
+    expect(output.lines.some((entry) => entry.menuItemId === id(12))).toBe(false);
+    expect(output.needsChoice).toEqual(
+      expect.arrayContaining([expect.objectContaining({ sourceMessageId: 'highlands-5' })]),
+    );
+  });
+
+  it('reconstructs from original input after a malformed preliminary proposal', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    const { data, expected, reviewed } = scenario();
+    send.mockResolvedValueOnce(response('build_order', {}));
+    send.mockResolvedValueOnce(response('review_order', reviewed));
+    await expect(buildOrder(data)).resolves.toEqual({ provider: 'bedrock', output: expected });
+    expect(send).toHaveBeenCalledTimes(2);
   });
 
   it('derives change flags from validated own sources without an extra AI call', async () => {

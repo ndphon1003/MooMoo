@@ -95,12 +95,12 @@ export const repairInstructions = `
 # Sửa lần cuối
 Kết quả đối soát trước bị backend từ chối. validationReason là mã lỗi cố định:
 schema = sai cấu trúc; source = sai nguồn hoặc thành viên;
-reference = nguồn tham chiếu thiếu/sai thời điểm; coverage = thiếu hoặc sai trạng thái tin nhắn;
-size = size yêu cầu không khớp option. Đọc lại chat và catalog, sửa tất cả lỗi, trả toàn bộ kết quả.
+coverage = ID coverage không hợp lệ hoặc vượt giới hạn yêu cầu xác nhận.
+Đọc lại chat và catalog, sửa tất cả lỗi, trả toàn bộ kết quả.
 Nếu món/size không có trong catalog, chuyển yêu cầu sang needsChoice, không bỏ qua hay đoán.
 `;
 
-type ReviewReason = 'schema' | 'source' | 'reference' | 'coverage' | 'size';
+type ReviewReason = 'schema' | 'source' | 'coverage';
 
 export class InvalidReviewError extends HttpError {
   constructor(readonly reason: ReviewReason) {
@@ -119,20 +119,44 @@ export function validateReview(data: OrderInput, raw: unknown): Output {
   const { coverage, ...output } = parsed.data;
   const messages = new Map(data.messages.map((message, index) => [message.id, { ...message, index }]));
   const represented = new Set<string>();
+  const catalog = new Map(data.catalog.map((item) => [item.id, item]));
+  const memberIds = new Set(data.members.map((member) => member.id));
   const kept: Output['lines'] = [];
   const unresolved = new Set<string>();
   for (const entry of output.needsChoice) {
-    if (messages.get(entry.sourceMessageId)?.memberId !== entry.memberId) invalidReview('source');
+    if (messages.get(entry.sourceMessageId)?.memberId !== entry.memberId || !memberIds.has(entry.memberId)) {
+      invalidReview('source');
+    }
+    // Invalid candidates are suggestions, not order evidence. Remove them rather than inventing IDs.
+    entry.candidateMenuItemIds = [...new Set(entry.candidateMenuItemIds)].filter((id) => catalog.has(id));
     represented.add(entry.sourceMessageId);
     unresolved.add(entry.sourceMessageId);
   }
 
+  function confirm(messageId: string, memberId: string, question: string, candidates: string[] = []) {
+    if (unresolved.has(messageId)) return;
+    if (output.needsChoice.length >= 100) invalidReview('coverage');
+    output.needsChoice.push({ memberId, sourceMessageId: messageId, question, candidateMenuItemIds: candidates });
+    unresolved.add(messageId);
+  }
+
+  const explicitSizes: Record<string, RegExp> = {
+    S: /^(?:size\s+)?(s|nhỏ)(\s|\(|-|$)/i,
+    M: /^(?:size\s+)?(m|vừa)(\s|\(|-|$)/i,
+    L: /^(?:size\s+)?(l|lớn)(\s|\(|-|$)/i,
+  };
+  // Check each line before pricing. A valid own source is required even to request confirmation.
+  // Never move an unattributable request to another member or use an invented price.
   for (const line of output.lines) {
-    const own = line.sources.filter((source) => source.sourceType !== 'REFERENCE');
-    if (!own.length) invalidReview('source');
-    if (new Set(line.sources.map((source) => source.messageId)).size !== line.sources.length) {
-      invalidReview('source');
+    const unique = new Map<string, (typeof line.sources)[number]>();
+    for (const source of line.sources) {
+      const previous = unique.get(source.messageId);
+      if (previous && previous.sourceType !== source.sourceType) invalidReview('source');
+      unique.set(source.messageId, source);
     }
+    line.sources = [...unique.values()];
+    const own = line.sources.filter((source) => source.sourceType !== 'REFERENCE');
+    if (!own.length || !memberIds.has(line.memberId)) invalidReview('source');
     for (const source of own) {
       if (messages.get(source.messageId)?.memberId !== line.memberId) invalidReview('source');
     }
@@ -160,28 +184,94 @@ export function validateReview(data: OrderInput, raw: unknown): Output {
           }))
       );
     });
-    // An unverifiable reference is not evidence of an order. Keep valid lines and move only
-    // this request to confirmation using its actual sender's message, never the guessed item.
+    for (const message of ordered) represented.add(message.id);
     if (invalidReference || missingReference) {
-      if (!unresolved.has(latest.id)) {
-        if (output.needsChoice.length >= 100) invalidReview('coverage');
-        output.needsChoice.push({
-          memberId: line.memberId,
-          sourceMessageId: latest.id,
-          question: 'Vui lòng xác nhận món được gọi giống và các thay đổi liên quan trong đoạn chat.',
-          candidateMenuItemIds: [],
-        });
-        unresolved.add(latest.id);
-      }
-      for (const message of ordered) represented.add(message.id);
+      confirm(latest.id, line.memberId, 'Vui lòng xác nhận món được gọi giống và các thay đổi liên quan.');
       continue;
     }
-    // Derive the redundant flag only after validating the source ownership.
+    const item = catalog.get(line.menuItemId);
+    if (!item) {
+      confirm(latest.id, line.memberId, 'Vui lòng xác nhận món có trong menu của kế hoạch.');
+      continue;
+    }
+    line.optionIds = [...new Set(line.optionIds)];
+    const selected = item.options.filter((option) => line.optionIds.includes(option.id));
+    if (selected.length !== line.optionIds.length) {
+      confirm(latest.id, line.memberId, 'Vui lòng xác nhận tùy chọn của món trong tin nhắn này.');
+      continue;
+    }
+    const selectedSizes = selected.filter((option) => option.optionType === 'SIZE');
+    const ownLines = output.lines.filter((entry) =>
+      entry.sources.some((source) => source.messageId === latest.id && source.sourceType !== 'REFERENCE'),
+    );
+    const content = latest.content.normalize('NFC');
+    const sizes = [...content.matchAll(/\bsize\s+(S|M|L)(?=\s|[,.!?;]|$)/gi)];
+    const simpleSize =
+      ownLines.length === 1 &&
+      !unresolved.has(latest.id) &&
+      sizes.length === 1 &&
+      !/(?:^|\s)(?:và|hoặc)(?:\s|$)/iu.test(content);
+    if (simpleSize) {
+      const requested = sizes[0][1].toUpperCase();
+      const matches = item.options.filter(
+        (option) => option.optionType === 'SIZE' && explicitSizes[requested].test(option.name.trim()),
+      );
+      if (matches.length !== 1) {
+        confirm(latest.id, line.memberId, 'Vui lòng xác nhận món và size ' + requested + ' trong menu.');
+        continue;
+      }
+      // A single explicit size on a single line maps deterministically to a unique catalog option.
+      // Retain all non-size options, and never substitute a size from another item.
+      if (selectedSizes.length !== 1 || selectedSizes[0].id !== matches[0].id) {
+        line.optionIds = [
+          ...selected.filter((option) => option.optionType !== 'SIZE').map((option) => option.id),
+          matches[0].id,
+        ];
+      }
+    } else if (selectedSizes.length > 1) {
+      confirm(latest.id, line.memberId, 'Vui lòng xác nhận size của món trong tin nhắn này.');
+      continue;
+    }
     line.isChanged = own.some((source) => source.sourceType === 'CHANGE');
-    for (const message of ordered) represented.add(message.id);
     kept.push(line);
   }
-  output.lines = kept;
+  // Identical configurations with overlapping own sources may be duplicate charges.
+  // Independent requests may legitimately order the same item, so do not merge or delete those.
+  const duplicate = new Set<Output['lines'][number]>();
+  for (const [index, line] of kept.entries()) {
+    const configuration = JSON.stringify([
+      line.memberId,
+      line.menuItemId,
+      [...line.optionIds].sort(),
+      line.note ?? null,
+    ]);
+    for (const other of kept.slice(index + 1)) {
+      const otherConfiguration = JSON.stringify([
+        other.memberId,
+        other.menuItemId,
+        [...other.optionIds].sort(),
+        other.note ?? null,
+      ]);
+      if (configuration !== otherConfiguration) continue;
+      if (
+        line.sources.some(
+          (source) =>
+            source.sourceType !== 'REFERENCE' &&
+            other.sources.some((entry) => entry.sourceType !== 'REFERENCE' && entry.messageId === source.messageId),
+        )
+      ) {
+        duplicate.add(line);
+        duplicate.add(other);
+      }
+    }
+  }
+  for (const line of duplicate) {
+    const source = line.sources
+      .filter((entry) => entry.sourceType !== 'REFERENCE')
+      .sort((a, b) => messages.get(b.messageId)!.index - messages.get(a.messageId)!.index)[0];
+    confirm(source.messageId, line.memberId, 'Vui lòng xác nhận số lượng món để tránh tính trùng.');
+  }
+  output.lines = kept.filter((line) => !duplicate.has(line));
 
   // Derive represented messages from the validated sources, not duplicated AI metadata.
   // Only unrepresented messages need a disposition. An uncertain disposition becomes a buyer
@@ -194,7 +284,7 @@ export function validateReview(data: OrderInput, raw: unknown): Output {
     ledger.set(entry.messageId, entries);
   }
   const isExplicitAddition = (text: string) =>
-    /^(?:cho (?:mình|tôi|tớ|em) thêm|thêm (?:cho|\d|một|hai))\b/u.test(
+    /^(?:cho (?:mình|tôi|tớ|em) (?:thêm|\d|một|hai)|thêm (?:cho|\d|một|hai)|(?:mình|tôi|tớ|em) (?:lấy|gọi|đặt|thêm))(?=$|[^\p{L}\p{N}])/u.test(
       text.normalize('NFC').toLocaleLowerCase('vi').trim(),
     );
   const isExplicitUpdate = (text: string) =>
@@ -221,44 +311,8 @@ export function validateReview(data: OrderInput, raw: unknown): Output {
       }
     }
     if (output.needsChoice.length >= 100) invalidReview('coverage');
-    output.needsChoice.push({
-      memberId: message.memberId,
-      sourceMessageId: message.id,
-      question: 'Vui lòng xác nhận nội dung đặt, đổi hoặc hủy món trong tin nhắn này.',
-      candidateMenuItemIds: [],
-    });
+    confirm(message.id, message.memberId, 'Vui lòng xác nhận nội dung đặt, đổi hoặc hủy món trong tin nhắn này.');
   }
 
-  // Check explicit size requests when the source unambiguously contributes to one final line.
-  // Do not try to parse arbitrary natural language, mixed-item requests or cancelled requests.
-  for (const line of output.lines) {
-    const own = line.sources
-      .filter((source) => source.sourceType !== 'REFERENCE')
-      .map((source) => messages.get(source.messageId)!)
-      .sort((a, b) => b.index - a.index);
-    const latest = own[0];
-    const ownLines = output.lines.filter((entry) =>
-      entry.sources.some((source) => source.messageId === latest.id && source.sourceType !== 'REFERENCE'),
-    );
-    if (ownLines.length !== 1 || output.needsChoice.some((entry) => entry.sourceMessageId === latest.id)) {
-      continue;
-    }
-    const content = latest.content.normalize('NFC');
-    const sizes = [...content.matchAll(/\bsize\s+(S|M|L)(?=\s|[,.!?;]|$)/gi)];
-    if (sizes.length !== 1 || /(?:^|\s)(?:và|hoặc)(?:\s|$)/iu.test(content)) continue;
-    const requested = sizes[0][1].toUpperCase();
-    const item = data.catalog.find((entry) => entry.id === line.menuItemId);
-    const selected = item?.options.filter((option) => line.optionIds.includes(option.id));
-    const labels: Record<string, RegExp> = {
-      S: /^(?:size\s+)?(s|nhỏ)(\s|\(|-|$)/i,
-      M: /^(?:size\s+)?(m|vừa)(\s|\(|-|$)/i,
-      L: /^(?:size\s+)?(l|lớn)(\s|\(|-|$)/i,
-    };
-    if (
-      !selected?.some((option) => option.optionType === 'SIZE' && labels[requested].test(option.name.trim()))
-    ) {
-      invalidReview('size');
-    }
-  }
   return output;
 }
