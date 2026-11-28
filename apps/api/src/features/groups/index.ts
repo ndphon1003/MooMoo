@@ -1,2 +1,8 @@
 export { createGroup, listGroups, listKnownPeople } from './service';
-export { createPlan, listPlans, getPlan } from './plans';
+export { getGroup } from './detail';
+export { createInvitation, previewInvitation, acceptInvitation } from './invitations';
+export { formatCode, normalizeCode } from './invite-code';
+export { createPlan, listPlans, getPlan, activePlans } from './plans';
+export { listGroupMessages, sendGroupMessage, listPlanMessages, sendPlanMessage } from './chat';
+export { updateAiConsent } from './consent';
+export { visibleGroup } from './stats';

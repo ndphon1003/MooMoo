@@ -5,7 +5,9 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['**/node_modules/**', '**/.next/**', '**/cdk.out/**', '**/next-env.d.ts'] },
+  {
+    ignores: ['**/node_modules/**', '**/.next/**', '**/cdk.out/**', '**/next-env.d.ts', 'mobile/**/build/**'],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

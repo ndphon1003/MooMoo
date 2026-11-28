@@ -12,9 +12,9 @@ applications:
           commands:
             # Amplify only exposes its environment variables at build time.
             # Copy the ones the server needs at runtime into .env.production.
-            - env | grep -E '^(APP_REGION|S3_BUCKET|DATABASE_URL|STORAGE_DRIVER|AI_PROVIDER|BEDROCK_MODEL_ID|JWT_SECRET|DEMO_MODE)=' >> .env.production || true
+            - env | grep -E '^(APP_REGION|S3_BUCKET|DATABASE_URL|DIRECT_URL|STORAGE_DRIVER|AI_PROVIDER|BEDROCK_MODEL_ID|JWT_SECRET|DEMO_MODE)=' >> .env.production || true
             # Bring the Supabase database up to the latest schema before the new code goes live
-            # (prisma migrate uses DIRECT_URL, the app uses the pooled DATABASE_URL).
+            # Prisma queries use the transaction pooler. Migrations and chat LISTEN use DIRECT_URL.
             - pnpm run db:deploy
             - pnpm run build
       artifacts:

@@ -10,11 +10,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -28,7 +30,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.moomoo.app.ui.theme.MooMooTheme
+import app.moomoo.shared.feature.groups.GroupPlan
 import app.moomoo.shared.feature.users.Avatar
+
+@Composable
+fun PlanProgressSteps(filled: Int, modifier: Modifier = Modifier) {
+    val steps = GroupPlan.STEPS
+    val colors = MaterialTheme.colorScheme
+    val active = if (filled >= steps) MooMooTheme.money.receive else colors.primary
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        repeat(steps) { step ->
+            Box(Modifier.weight(1f).height(4.dp).background(
+                if (step < filled) active else colors.outlineVariant,
+                RoundedCornerShape(2.dp),
+            ))
+        }
+    }
+}
 
 /**
  * Top bar of the POC screens. [branded] = magenta header (01, 02, 20); otherwise white (03, 05, 13).

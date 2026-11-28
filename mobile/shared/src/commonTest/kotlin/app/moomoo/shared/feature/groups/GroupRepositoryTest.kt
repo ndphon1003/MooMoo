@@ -117,4 +117,74 @@ class GroupRepositoryTest {
             assertEquals(listOf("Thảo"), people.map { it.displayName })
             assertEquals(2, people.single().sharedGroups)
         }
+
+    @Test
+    fun listRowsCarryBalanceAndLastMessage() =
+        runTest {
+            val engine =
+                MockEngine {
+                    respond(
+                        """{"groups":[{"id":"g1","name":"Hội ăn trưa","createdAt":"2026-11-20T00:00:00.000Z","role":"MEMBER",
+                        "memberCount":3,"members":[{"memberId":"m1","userId":"u1","displayName":"Phôn","avatarKey":null,"role":"OWNER"}],
+                        "receivable":"30000","payable":"45000","settled":false,"unreadCount":2,
+                        "lastMessage":{"type":"USER","content":"Ok","senderName":"Phôn","createdAt":"2026-11-26T04:25:00.000Z"},
+                        "lastActivityAt":"2026-11-26T04:25:00.000Z"}]}""",
+                        headers = json,
+                    )
+                }
+            val row = repo(engine).refresh().single()
+            assertEquals(30000L, row.receivableVnd)
+            assertEquals(-15000L, row.netVnd)
+            assertEquals(2, row.unreadCount)
+            assertEquals("Phôn: Ok", GroupText.lastMessage(row.lastMessage!!))
+            assertEquals("2026-11-26T04:25:00.000Z", row.lastActivityAt)
+        }
+
+    @Test
+    fun groupDetailLoadsThePageAndRefreshesItsListRow() =
+        runTest {
+            val detail =
+                """{"id":"g1","name":"Hội ăn trưa","createdAt":"2026-11-20T00:00:00.000Z","role":"MEMBER","myMemberId":"m2",
+                "memberCount":3,"members":[{"memberId":"m1","userId":"u1","displayName":"Phôn","role":"OWNER"},
+                {"memberId":"m2","userId":"u2","displayName":"Vũ","role":"MEMBER"},
+                {"memberId":"m3","userId":"u3","displayName":"Thảo","role":"MEMBER"}],
+                "receivable":"30000","payable":"0","settled":false,"unreadCount":2,"lastMessage":null,
+                "plans":[{"id":"p1","title":"Bánh mì","status":"ACTIVE","stage":"BILL_CONFIRMED","paidOff":false,"progress":4,"messageCount":1,
+                "createdAt":"2026-11-24T00:00:00.000Z","lastMessageAt":null,"lastActivityAt":"2026-11-24T00:00:00.000Z"}],
+                "activity":[{"id":"payment:t1","type":"PAYMENT","at":"2026-11-25T00:00:00.000Z",
+                "actor":{"memberId":"m3","userId":"u3","displayName":"Thảo","avatarKey":null},
+                "counterpart":{"memberId":"m2","userId":"u2","displayName":"Vũ","avatarKey":null},
+                "amount":"30000","planTitle":"Bánh mì"}]}"""
+            val engine =
+                MockEngine { request ->
+                    if (request.url.encodedPath == "/api/groups/g1") {
+                        respond(detail, headers = json)
+                    } else {
+                        respond("""{"groups":[${summary("g1", "Hội ăn trưa")},${summary("g2", "Khác")}]}""", headers = json)
+                    }
+                }
+            val repo = repo(engine)
+            repo.refresh()
+            repo.groups.test {
+                assertEquals("0", awaitItem()!!.first().receivable)
+                val group = repo.group("g1")
+                assertEquals("Chờ thu tiền", GroupText.stageLabel(group.plans.single()))
+                assertEquals("Thảo đã trả bạn 30.000 ₫ · Bánh mì", GroupText.activity(group.activity.single(), group.myMemberId))
+                val rows = awaitItem()!!
+                assertEquals("30000", rows.first().receivable)
+                assertEquals(2, rows.first().unreadCount)
+                assertEquals(listOf("Phôn", "Vũ", "Thảo"), rows.first().members.map { it.displayName })
+                assertEquals("0", rows.last().receivable)
+            }
+        }
+
+    @Test
+    fun groupNotFoundIsAnApiError() =
+        runTest {
+            val engine =
+                MockEngine {
+                    respond("""{"error":{"code":"group_not_found","message":"Group not found"}}""", HttpStatusCode.NotFound, json)
+                }
+            assertEquals("group_not_found", assertFailsWith<ApiException> { repo(engine).group("g9") }.code)
+        }
 }
