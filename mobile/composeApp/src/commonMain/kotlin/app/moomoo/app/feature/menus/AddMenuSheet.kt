@@ -207,7 +207,7 @@ internal fun AddMenuSheet(
             border = BorderStroke(1.dp, if (canSubmit) colors.primary else colors.outlineVariant),
             colors = ButtonDefaults.outlinedButtonColors(
                 contentColor = colors.onSurface,
-                disabledContentColor = colors.onSurface,
+                disabledContentColor = colors.onSurface.copy(alpha = 0.65f),
             ),
         ) {
             Text(
