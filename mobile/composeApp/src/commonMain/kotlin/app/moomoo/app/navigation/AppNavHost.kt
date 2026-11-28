@@ -288,8 +288,9 @@ fun AppNavHost(
                 planId = route.planId,
                 plans = container.plans,
                 menus = container.menus,
+                orders = container.orders,
+                groups = container.groups,
                 initialTab = route.tab,
-                setAiConsent = container.groups::setAiConsent,
                 formatTime = { GroupText.shortTime(it) },
                 stageLabel = GroupText::stageLabel,
                 currentMember = session?.let { member ->

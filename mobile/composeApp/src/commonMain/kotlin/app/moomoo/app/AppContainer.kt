@@ -7,6 +7,7 @@ import app.moomoo.shared.core.session.SessionStore
 import app.moomoo.shared.feature.groups.GroupRepository
 import app.moomoo.shared.feature.home.HomeTaskRepository
 import app.moomoo.shared.feature.menus.MenuRepository
+import app.moomoo.shared.feature.orders.OrderRepository
 import app.moomoo.shared.feature.plans.PlanRepository
 import app.moomoo.shared.feature.status.ServerStatusRepository
 import app.moomoo.shared.feature.users.AuthRepository
@@ -35,5 +36,6 @@ class AppContainer(
     val groups = GroupRepository(api)
     val plans = PlanRepository(api)
     val menus = MenuRepository(api)
+    val orders = OrderRepository(api)
     val homeTasks = HomeTaskRepository(api, groups)
 }
