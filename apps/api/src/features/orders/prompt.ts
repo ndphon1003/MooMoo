@@ -179,7 +179,10 @@ và chỉ đưa đồ uống chưa rõ vị vào needsChoice:
 Không sao chép món, ID hoặc câu hỏi mẫu nếu không xuất hiện trong dữ liệu thật.
 
 # 10. Kiểm tra trước khi gọi công cụ
-- Đọc lại toàn bộ tin nhắn theo thứ tự; kiểm tra từng yêu cầu đặt thêm, sửa, hủy, tham chiếu.
+- Đọc lại từng tin nhắn từ đầu đến cuối; phân loại từng yêu cầu thành còn hiệu lực, đã hủy/thay thế,
+  chưa rõ hoặc ngoài chủ đề. Không bỏ sót yêu cầu dù không tìm được món trong catalog.
+- Đặc biệt kiểm tra các câu gọi thêm ở cuối chat, món thiếu option SIZE và tên chung của nhiều hương vị.
+- Với gọi giống, tìm tin nguồn trước tin tham chiếu; không dùng lựa chọn phát sinh sau đó.
 - Đối chiếu tất cả món còn hiệu lực với toàn bộ catalog; không bỏ sót menu khác hoặc món combo.
 - Kiểm tra từng memberId, menuItemId, optionId, messageId có trong đúng danh sách đầu vào.
   Kiểm tra từng option thuộc đúng món, không trùng và không có hơn một SIZE.

@@ -71,6 +71,15 @@ question under the current schema; there are no separate structured quantity/opt
 Examples are synthetic. Zod and backend validation remain authoritative; the prompt does not guarantee
 semantic matching accuracy, which requires real Bedrock evaluation.
 
+Bedrock generation now makes two bounded calls: build_order proposes a draft; review_order independently
+replays the original chat and corrects it with a per-message coverage ledger. The backend checks coverage,
+source ownership and chronology, change flags, and explicit S/M/L selection in simple single-line cases.
+Only the corrected lines and needsChoice reach normal validation/pricing/persistence. The internal ledger
+is not persisted or returned. An incomplete or inconsistent audit fails closed with 422 invalid_ai_review;
+there is no fallback to the unreviewed draft. The mock provider remains a deterministic fixture helper.
+The calls share a 110-second deadline and each has a 60-second timeout, with no SDK retries. This adds
+latency and token cost; semantic accuracy still needs real-provider evaluation.
+
 ## Credential handling
 
 Order generation rejects configured secret values and recognized credential formats in chat, menu,

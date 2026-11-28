@@ -5,6 +5,7 @@ import { orderPrompt } from './prompt';
 import { assertCredentialFree } from './credential-guard';
 import { outputSchema, parseOutput, type Output } from './schema';
 import type { CatalogItem } from './pricing';
+import { reviewPrompt, reviewSchema, validateReview } from './review';
 import { highlandsMessages, isHighlandsCatalog, mockHighlands } from './highlands-fixture';
 
 export type Message = { id: string; memberId: string; content: string; createdAt: string };
@@ -96,33 +97,42 @@ export async function buildOrder(data: OrderInput) {
     maxAttempts: 1,
   });
   try {
-    const response = await client.send(
-      new ConverseCommand({
-        modelId: process.env.BEDROCK_MODEL_ID ?? 'global.amazon.nova-2-lite-v1:0',
-        system: [{ text: orderPrompt }],
-        messages: [{ role: 'user', content: [{ text: JSON.stringify(data) }] }],
-        inferenceConfig: { maxTokens: 10000, temperature: 0.1 },
-        toolConfig: {
-          tools: [
-            {
-              toolSpec: {
-                name: 'build_order',
-                description: 'Match plan messages to menu items and report ambiguities',
-                inputSchema: { json: JSON.parse(JSON.stringify(z.toJSONSchema(outputSchema))) },
+    const deadline = AbortSignal.timeout(110000);
+    async function infer(name: string, system: string, schema: z.ZodType, payload: unknown) {
+      assertCredentialFree(payload);
+      const response = await client.send(
+        new ConverseCommand({
+          modelId: process.env.BEDROCK_MODEL_ID ?? 'global.amazon.nova-2-lite-v1:0',
+          system: [{ text: system }],
+          messages: [{ role: 'user', content: [{ text: JSON.stringify(payload) }] }],
+          inferenceConfig: { maxTokens: 10000, temperature: 0.1 },
+          toolConfig: {
+            tools: [
+              {
+                toolSpec: {
+                  name,
+                  description: 'Return the structured order according to the supplied contract',
+                  inputSchema: { json: JSON.parse(JSON.stringify(z.toJSONSchema(schema))) },
+                },
               },
-            },
-          ],
-          toolChoice: { tool: { name: 'build_order' } },
-        },
-      }),
-      { abortSignal: AbortSignal.timeout(60000) },
-    );
-    const calls = response.output?.message?.content?.filter((block) => block.toolUse?.name === 'build_order');
-    if (response.stopReason !== 'tool_use' || calls?.length !== 1) {
-      throw new HttpError(422, 'invalid_ai_output', 'Could not generate order');
+            ],
+            toolChoice: { tool: { name } },
+          },
+        }),
+        { abortSignal: AbortSignal.any([deadline, AbortSignal.timeout(60000)]) },
+      );
+      const calls = response.output?.message?.content?.filter((block) => block.toolUse);
+      if (response.stopReason !== 'tool_use' || calls?.length !== 1 || calls[0].toolUse?.name !== name) {
+        throw new HttpError(422, 'invalid_ai_output', 'Could not generate order');
+      }
+      const raw = calls[0].toolUse?.input;
+      assertCredentialFree(raw);
+      return raw;
     }
-    const output = parseOutput(calls[0].toolUse?.input);
-    assertCredentialFree(output);
+
+    const draft = parseOutput(await infer('build_order', orderPrompt, outputSchema, data));
+    const reviewed = await infer('review_order', reviewPrompt, reviewSchema, { ...data, proposedOrder: draft });
+    const output = validateReview(data, reviewed);
     return { output, provider };
   } catch (error) {
     if (error instanceof HttpError) throw error;
