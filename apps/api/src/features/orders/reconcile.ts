@@ -216,6 +216,19 @@ function requestClauses(content: string): Clause[] {
   return clauses;
 }
 
+// Do not conflate Vietnamese words such as "bò" (beef) with "bỏ" (cancel).
+function hasCancelVerb(content: string) {
+  return /(?:^|[^\p{L}\p{N}])(?:bỏ|bo|hủy|huỷ|huy|không lấy|khong lay|không gọi|khong goi)(?=$|[^\p{L}\p{N}])/u.test(
+    content.normalize('NFC').toLocaleLowerCase('vi'),
+  );
+}
+
+function startsOrder(text: string) {
+  return /^(?:cho (?:minh|toi|to|em)|(?:minh|toi|to|em) (?:lay|goi|dat|them|giong)|them|lay|goi|dat|\d{1,3})(?: |$)/.test(
+    text,
+  );
+}
+
 export function classifyAction(content: string): 'ADD' | 'UPDATE' | 'REMOVE' | 'UNKNOWN' {
   const text = normalizeName(content);
   const mutation = compoundChange({ id: '', memberId: '', content, createdAt: '' });
@@ -223,8 +236,9 @@ export function classifyAction(content: string): 'ADD' | 'UPDATE' | 'REMOVE' | '
   if (/\b(?:va|roi) (?:them|goi|lay|doi|bo|huy)\b/.test(text)) return 'UNKNOWN';
   if (/^(?:a )?(?:thoi )?(?:doi|sua|chuyen|thay)\b/.test(text)) return 'UPDATE';
   if (
-    /^(?:a )?(?:thoi )?(?:bo|huy|khong lay|khong goi)\b/.test(text) ||
-    /\b(?:bo|huy)(?: nhe| nha| di)?$/.test(text)
+    !startsOrder(text) &&
+    hasCancelVerb(content) &&
+    /^(?:a )?(?:thoi )?(?:bo|huy|khong lay|khong goi)\b/.test(text)
   )
     return 'REMOVE';
   if (simpleRequest({ id: '', memberId: '', content, createdAt: '' }) || requestClauses(content).length)
@@ -266,7 +280,9 @@ function compoundChange(message: Message): CompoundChange | undefined {
   const text = normalizeName(message.content)
     .replace(/^(?:a )?(?:thoi )?/, '')
     .replace(/(?: nha| nhe| di)$/, '');
-  if (/^(?:bo|huy|khong lay) (?:het|tat ca)$/.test(text)) return { kind: 'CANCEL_ALL' };
+  if (startsOrder(text)) return;
+  const cancellation = hasCancelVerb(message.content);
+  if (cancellation && /^(?:bo|huy|khong lay) (?:het|tat ca)$/.test(text)) return { kind: 'CANCEL_ALL' };
   const quantity =
     /^(?:doi|sua|thay) (?:so luong )?(.+?)(?: tu \d{1,3})? (?:thanh|sang|len|xuong|con) (\d{1,3})(?: (?:ly|coc|phan|cai))?$/.exec(
       text,
@@ -286,6 +302,7 @@ function compoundChange(message: Message): CompoundChange | undefined {
       size: explicit?.size,
     };
   }
+  if (!cancellation) return;
   const cancel =
     /^(?:bo|huy|khong lay|khong goi) (.+)$/.exec(text) ??
     /^(.+?) (?:bo|huy)(?: nhe| nha| di)?(?: \d+ .+ giu nguyen)?$/.exec(text);

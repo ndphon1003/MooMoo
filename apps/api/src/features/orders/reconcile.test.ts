@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fixtureChat } from './ai';
 import type { CatalogItem } from './pricing';
 import { priceItem } from './pricing';
-import { ambiguityDetails, reconcileExplicitRequests, requireGeneratedSizes } from './reconcile';
+import { ambiguityDetails, classifyAction, reconcileExplicitRequests, requireGeneratedSizes } from './reconcile';
 import type { Output } from './schema';
 
 const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
@@ -651,6 +651,40 @@ describe('explicit catalog and temporal reconciliation', () => {
       { candidateMenuItemIds: [id(100), id(101)], repair: { mode: 'RECOVER' } },
     ]);
     data.messages[0].content = 'Cho mình 1 cà phê ở Quán A và 1 bánh';
+    expect(reconcileExplicitRequests(data, output)).toEqual(output);
+  });
+
+  it('distinguishes beef item names from explicit Vietnamese cancellation verbs', () => {
+    expect(classifyAction('Cho mình 1 Mì bò')).toBe('ADD');
+    expect(classifyAction('Cho minh 1 mi bo')).toBe('ADD');
+    expect(classifyAction('Cho mình 2 trà và 1 mì bò')).toBe('ADD');
+    expect(classifyAction('Bỏ mì bò')).toBe('REMOVE');
+    expect(classifyAction('Mì bò bỏ nhé')).toBe('REMOVE');
+    const data = {
+      catalog: [food(100, 'Mì bò', 45000)],
+      members: [{ id: members[0], name: 'Buyer' }],
+      messages: [
+        {
+          id: 'm1',
+          memberId: members[0],
+          content: 'Cho mình 1 Mì bò',
+          createdAt: new Date(0).toISOString(),
+        },
+      ],
+    };
+    const output: Output = {
+      lines: [
+        {
+          memberId: members[0],
+          menuItemId: id(100),
+          quantity: 1,
+          optionIds: [],
+          isChanged: false,
+          sources: [{ messageId: 'm1', sourceType: 'REQUEST' }],
+        },
+      ],
+      needsChoice: [],
+    };
     expect(reconcileExplicitRequests(data, output)).toEqual(output);
   });
 });
