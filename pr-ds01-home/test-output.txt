@@ -1,0 +1,6 @@
+./gradlew :shared:testDebugUnitTest :composeApp:assembleDebug  (JDK 17)
+BUILD SUCCESSFUL
+:shared:testDebugUnitTest: 46 tests, 0 failures, 0 errors
+  PASSED DebtTotalsTest.addsUpEveryGroupAndCountsOnlyGroupsWithDebt
+  PASSED DebtTotalsTest.noGroupsMeansNothingOwed
+  PASSED DebtTotalsTest.followsTheGroupPageWhenABalanceChanges
