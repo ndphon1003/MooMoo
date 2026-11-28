@@ -128,3 +128,8 @@ message IDs, items, ambiguities, subtotal and lastProcessedMessageId). A new USE
 the draft stale; regenerate before confirmation. Revoking consent during inference prevents subsequent Bedrock calls and persistence once the
 revocation is observed. It cannot recall a request already sent to Bedrock. The integration tests use disposable PostgreSQL and a mocked Bedrock
 transport; they do not establish live Nova accuracy.
+
+A standalone explicit Vietnamese size-only change is reconciled when exactly one earlier, single-unit
+size-bearing line of the same member is identifiable, no other ambiguity or later substantive turn
+exists, and the requested option exists. Other food, notes, and non-size options are retained.
+Multiple possible targets remain unresolved. The change is recorded as a real CHANGE source.

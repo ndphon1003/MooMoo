@@ -83,6 +83,77 @@ function ownSources(line: Line) {
   return line.sources.filter((source) => source.sourceType !== 'REFERENCE');
 }
 
+function sizeChange(message: Message): Size | undefined {
+  const text = normalizeName(message.content);
+  const match = /^(?:a )?(?:thoi )?(?:doi|sua|chuyen) (?:cua (?:toi|minh|to|em) )?(?:thanh |sang |len |xuong )?size (s|m|l|nho|vua|lon)(?: nha| nhe| di)?$/.exec(
+    text,
+  );
+  if (!match) return;
+  if (match[1] === 's' || match[1] === 'nho') return 's';
+  if (match[1] === 'm' || match[1] === 'vua') return 'm';
+  return 'l';
+}
+
+// Only repair a standalone, explicit size change when the final reviewed order identifies
+// exactly one size-bearing item of this sender from earlier requests. Never create an item.
+function reconcileSizeChanges(data: OrderInput, output: Output) {
+  const index = new Map(data.messages.map((message, i) => [message.id, i]));
+  const catalog = new Map(data.catalog.map((item) => [item.id, item]));
+  for (const [i, message] of data.messages.entries()) {
+    const size = sizeChange(message);
+    if (!size) continue;
+    // A subsequent substantive turn may cancel or supersede this request.
+    if (data.messages.slice(i + 1).some((entry) => entry.memberId === message.memberId && !nonOrder(entry))) {
+      continue;
+    }
+    const own = output.lines.filter((line) => line.memberId === message.memberId);
+    const earlier = own.filter((line) =>
+      ownSources(line).some((source) => source.sourceType === 'REQUEST' && (index.get(source.messageId) ?? i) < i),
+    );
+    const sized = earlier.filter((line) =>
+      catalog.get(line.menuItemId)?.options.some((option) => option.optionType === 'SIZE'),
+    );
+    const choices = output.needsChoice.filter((entry) => entry.sourceMessageId === message.id);
+    const otherChoice = output.needsChoice.some(
+      (entry) => entry.memberId === message.memberId && entry.sourceMessageId !== message.id,
+    );
+    const linked = own.filter((line) => ownSources(line).some((source) => source.messageId === message.id));
+    const target = sized.length === 1 ? sized[0] : undefined;
+    const item = target && catalog.get(target.menuItemId);
+    const selected = item && sizeIds(item, size);
+    const safe =
+      target && item && selected &&
+      !otherChoice &&
+      target.quantity === 1 &&
+      own.every((line) => earlier.includes(line)) &&
+      linked.every((line) => line === target) &&
+      (!linked.length || linked.length === 1) &&
+      target.sources.every((source) => (index.get(source.messageId) ?? i + 1) <= i) &&
+      (target.sources.some((source) => source.messageId === message.id) || target.sources.length < 40);
+    if (safe && target && item && selected) {
+      const nonSize = target.optionIds.filter((id) =>
+        item.options.some((option) => option.id === id && option.optionType !== 'SIZE'),
+      );
+      target.optionIds = [...nonSize, ...selected];
+      target.sources = target.sources.filter((source) => source.messageId !== message.id);
+      target.sources.push({ messageId: message.id, sourceType: 'CHANGE' });
+      target.isChanged = true;
+      output.needsChoice = output.needsChoice.filter((entry) => entry.sourceMessageId !== message.id);
+      continue;
+    }
+    // Coverage may have marked the message as handled despite not identifying a target.
+    // Keep confirmation mandatory, rather than silently pricing the old size as final.
+    if (!choices.length && output.needsChoice.length < 100) {
+      output.needsChoice.push({
+        memberId: message.memberId,
+        sourceMessageId: message.id,
+        question: 'Vui lòng xác nhận món cần đổi sang size ' + size.toUpperCase() + '.',
+        candidateMenuItemIds: [...new Set(sized.map((line) => line.menuItemId))].slice(0, 20),
+      });
+    }
+  }
+}
+
 // Replay only explicit, independently attributable requests. Unknown turns invalidate the
 // referenced member's snapshot; never use the member's final order as their historical order.
 export function reconcileExplicitRequests(data: OrderInput, reviewed: Output): Output {
@@ -183,6 +254,8 @@ export function reconcileExplicitRequests(data: OrderInput, reviewed: Output): O
       });
     }
   }
+
+  reconcileSizeChanges(data, output);
 
   // A narrowly recognized "cancel X, keep N Y unchanged" is not a CHANGE to Y.
   for (const line of output.lines) {
