@@ -57,5 +57,6 @@ class GroupTextTest {
         assertEquals("Phôn đã chốt hóa đơn 90.000 ₫ · Bánh mì", GroupText.activity(item("BILL_CONFIRMED", phon, amount = "90000", plan = "Bánh mì"), "m2"))
         assertEquals("Phôn đã tạo plan Mì cay", GroupText.activity(item("PLAN_CREATED", phon, plan = "Mì cay"), "m2"))
         assertEquals("Một thành viên đã tạo nhóm", GroupText.activity(item("GROUP_CREATED", null), "m2"))
+        assertEquals("Phôn đã tham gia nhóm", GroupText.activity(item("MEMBER_JOINED", phon), "m3"))
     }
 }

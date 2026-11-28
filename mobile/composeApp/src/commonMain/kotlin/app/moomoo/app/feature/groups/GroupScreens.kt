@@ -48,7 +48,6 @@ import app.moomoo.app.navigation.PocScreen
 import app.moomoo.app.ui.components.MemberAvatar
 import app.moomoo.app.ui.components.MooCard
 import app.moomoo.app.ui.components.MooTopBar
-import app.moomoo.app.ui.components.PlaceholderBody
 import app.moomoo.app.ui.components.PlaceholderLink
 import app.moomoo.app.ui.components.PlaceholderSheet
 import app.moomoo.app.ui.components.RoundButton
@@ -478,20 +477,5 @@ private fun ActivityRow(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-    }
-}
-
-/** 04 Thông tin nhóm: members, invite link, leave group, AI permission. */
-@Composable
-fun GroupInfoScreen(
-    groupId: String,
-    onBack: () -> Unit,
-) {
-    Column(Modifier.fillMaxSize()) {
-        MooTopBar("Thông tin nhóm", subtitle = groupId, onBack = onBack)
-        PlaceholderBody(
-            screens = listOf(PocScreen.GroupInfo),
-            sheets = listOf(PocScreen.AskChatPermission),
-        )
     }
 }

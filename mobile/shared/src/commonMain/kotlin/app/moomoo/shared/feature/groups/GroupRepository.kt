@@ -1,6 +1,7 @@
 package app.moomoo.shared.feature.groups
 
 import app.moomoo.shared.core.network.ApiClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -70,5 +71,33 @@ class GroupRepository(
         val created = api.post<CreateGroupRequest, CreatedGroup>("api/groups", CreateGroupRequest(name.trim(), memberPhoneNumbers))
         _groups.update { list -> listOf(created.summary) + list.orEmpty().filterNot { it.id == created.id } }
         return created
+    }
+
+    /**
+     * `POST /api/groups/{id}/invitations` (GR-03): a new invite link for "Sao chép link mời".
+     * Every call makes a new code; each one works for 7 days.
+     */
+    suspend fun createInvite(groupId: String): GroupInvite = api.post<EmptyBody, GroupInvite>("api/groups/$groupId/invitations", EmptyBody())
+
+    /**
+     * `GET /api/invitations/{code}`: the group behind [code] before joining. 404
+     * `invitation_not_found` for a wrong code, 410 `invitation_expired` for an old or revoked one.
+     */
+    suspend fun invitation(code: String): InvitationPreview = api.get("api/invitations/${InviteCode.normalize(code) ?: code}")
+
+    /**
+     * `POST /api/invitations/{code}/accept`: join as a member, then reload [groups] so the new
+     * group shows on Home. 409 `group_full` when the group has 50 members.
+     */
+    suspend fun join(code: String): JoinResult {
+        val result = api.post<EmptyBody, JoinResult>("api/invitations/${InviteCode.normalize(code) ?: code}/accept", EmptyBody())
+        try {
+            refresh()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Joined anyway; Home reloads the list next time it opens.
+        }
+        return result
     }
 }

@@ -31,6 +31,7 @@ fun HomeScreen(
     groups: List<GroupSummary>?,
     groupsError: String?,
     onCreateGroup: () -> Unit,
+    onJoinGroup: () -> Unit,
     onOpenGroup: (groupId: String) -> Unit,
     onDevTools: () -> Unit,
     /** Demo sessions get "Đổi tài khoản" (opens the switch sheet); real members only "Đăng xuất". */
@@ -57,7 +58,7 @@ fun HomeScreen(
             screens = listOf(PocScreen.Home),
             links = listOf(PlaceholderLink("Công cụ cho dev") { onDevTools() }),
         ) {
-            GroupsSection(groups, groupsError, onCreate = onCreateGroup, onOpen = onOpenGroup)
+            GroupsSection(groups, groupsError, onCreate = onCreateGroup, onJoin = onJoinGroup, onOpen = onOpenGroup)
         }
     }
 }
