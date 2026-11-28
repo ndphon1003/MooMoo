@@ -107,16 +107,14 @@ export async function listHomeTasks(userId: string): Promise<HomeTask[]> {
       ...inGroup.filter((row) => row.receiver_member_id === myMemberId).map((row) => debt(row, 'COLLECT')),
       ...plans
         .filter((plan) => plan.groupId === group.id && plan.stage !== 'BILL_CONFIRMED')
-        .map(
-          (plan): HomeTask => ({
-            type: 'PLAN',
-            groupId: group.id,
-            groupName: group.name,
-            planId: plan.id,
-            title: plan.title,
-            stage: plan.stage,
-          }),
-        ),
+        .map((plan): HomeTask => ({
+          type: 'PLAN',
+          groupId: group.id,
+          groupName: group.name,
+          planId: plan.id,
+          title: plan.title,
+          stage: plan.stage,
+        })),
       ...inGroup.filter((row) => row.payer_member_id === myMemberId).map((row) => debt(row, 'PAY')),
     ];
   });

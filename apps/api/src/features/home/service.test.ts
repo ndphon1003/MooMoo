@@ -62,7 +62,14 @@ describe('home tasks (DS-02)', () => {
         billCount: 1,
         planTitles: [],
       },
-      { type: 'PLAN', groupId: 'g-lunch', groupName: 'Hội ăn trưa', planId: 'p1', title: 'Mì cay Sasin', stage: 'NO_MENU' },
+      {
+        type: 'PLAN',
+        groupId: 'g-lunch',
+        groupName: 'Hội ăn trưa',
+        planId: 'p1',
+        title: 'Mì cay Sasin',
+        stage: 'NO_MENU',
+      },
       {
         type: 'PAY',
         groupId: 'g-project',
@@ -77,7 +84,10 @@ describe('home tasks (DS-02)', () => {
 
   it('only reads the caller’s active memberships and their debts', async () => {
     await listHomeTasks('u-vu');
-    expect(mockDb.groupMember.findMany.mock.calls[0][0].where).toMatchObject({ userId: 'u-vu', status: 'ACTIVE' });
+    expect(mockDb.groupMember.findMany.mock.calls[0][0].where).toMatchObject({
+      userId: 'u-vu',
+      status: 'ACTIVE',
+    });
     expect(mockPlans).toHaveBeenCalledWith(['g-lunch', 'g-project']);
     const query = mockDb.$queryRaw.mock.calls[0][0];
     expect(query.sql).toContain('v_net_debts');
