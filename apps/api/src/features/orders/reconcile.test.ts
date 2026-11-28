@@ -390,21 +390,39 @@ describe('explicit catalog and temporal reconciliation', () => {
   ] as const)('audits the final compound request after %s', (change, itemId, quantity) => {
     const catalog = [food(100, 'Trà sữa', 30000), food(101, 'Cà phê', 25000), food(102, 'Cacao', 35000)];
     const data = {
-      catalog, members: [{ id: members[0], name: 'Buyer' }],
+      catalog,
+      members: [{ id: members[0], name: 'Buyer' }],
       messages: [
         { id: 'm1', content: 'Cho mình 1 trà sữa và 1 cà phê' },
         { id: 'm2', content: change },
-      ].map((message, i) => ({ ...message, memberId: members[0], createdAt: new Date(i * 1000).toISOString() })),
+      ].map((message, i) => ({
+        ...message,
+        memberId: members[0],
+        createdAt: new Date(i * 1000).toISOString(),
+      })),
     };
     const changed: Output['lines'][number] = {
-      memberId: members[0], menuItemId: itemId, quantity, optionIds: [], isChanged: true,
-      sources: [{ messageId: 'm1', sourceType: 'REQUEST' }, { messageId: 'm2', sourceType: 'CHANGE' }],
+      memberId: members[0],
+      menuItemId: itemId,
+      quantity,
+      optionIds: [],
+      isChanged: true,
+      sources: [
+        { messageId: 'm1', sourceType: 'REQUEST' },
+        { messageId: 'm2', sourceType: 'CHANGE' },
+      ],
     };
     const coffee: Output['lines'][number] = {
-      memberId: members[0], menuItemId: id(101), quantity: 1, optionIds: [], isChanged: false,
+      memberId: members[0],
+      menuItemId: id(101),
+      quantity: 1,
+      optionIds: [],
+      isChanged: false,
       sources: [{ messageId: 'm1', sourceType: 'REQUEST' }],
     };
-    expect(reconcileExplicitRequests(data, { lines: [changed, coffee], needsChoice: [] }).needsChoice).toEqual([]);
+    expect(
+      reconcileExplicitRequests(data, { lines: [changed, coffee], needsChoice: [] }).needsChoice,
+    ).toEqual([]);
     const incomplete = reconcileExplicitRequests(data, { lines: [coffee], needsChoice: [] });
     expect(incomplete.needsChoice).toMatchObject([{ sourceMessageId: 'm2', candidateMenuItemIds: [itemId] }]);
     expect(ambiguityDetails(data, incomplete.needsChoice[0])).toMatchObject({ actionHint: 'UPDATE' });
@@ -417,15 +435,34 @@ describe('explicit catalog and temporal reconciliation', () => {
       messages: [
         { id: 'm1', content: 'Cho mình 1 trà sữa và 1 cà phê' },
         { id: 'm2', content: 'Bỏ trà sữa' },
-      ].map((message, i) => ({ ...message, memberId: members[0], createdAt: new Date(i * 1000).toISOString() })),
+      ].map((message, i) => ({
+        ...message,
+        memberId: members[0],
+        createdAt: new Date(i * 1000).toISOString(),
+      })),
     };
     const coffee: Output['lines'][number] = {
-      memberId: members[0], menuItemId: id(101), quantity: 1, optionIds: [], isChanged: false,
+      memberId: members[0],
+      menuItemId: id(101),
+      quantity: 1,
+      optionIds: [],
+      isChanged: false,
       sources: [{ messageId: 'm1', sourceType: 'REQUEST' }],
     };
-    const obsolete = { memberId: members[0], sourceMessageId: 'm1', question: 'Cần xác nhận', candidateMenuItemIds: [id(100)] };
-    expect(reconcileExplicitRequests(data, { lines: [coffee], needsChoice: [obsolete] })).toEqual({ lines: [coffee], needsChoice: [] });
-    const stale = reconcileExplicitRequests(data, { lines: [coffee, { ...coffee, menuItemId: id(100) }], needsChoice: [] });
+    const obsolete = {
+      memberId: members[0],
+      sourceMessageId: 'm1',
+      question: 'Cần xác nhận',
+      candidateMenuItemIds: [id(100)],
+    };
+    expect(reconcileExplicitRequests(data, { lines: [coffee], needsChoice: [obsolete] })).toEqual({
+      lines: [coffee],
+      needsChoice: [],
+    });
+    const stale = reconcileExplicitRequests(data, {
+      lines: [coffee, { ...coffee, menuItemId: id(100) }],
+      needsChoice: [],
+    });
     expect(stale.needsChoice).toMatchObject([{ sourceMessageId: 'm2' }]);
     expect(ambiguityDetails(data, stale.needsChoice[0])).toMatchObject({ actionHint: 'REMOVE' });
   });
@@ -439,12 +476,27 @@ describe('explicit catalog and temporal reconciliation', () => {
         { id: 'm2', content: 'Đổi trà sữa sang cacao' },
         { id: 'm3', content: 'Đổi cacao thành 2 ly' },
         { id: 'm4', content: 'Bỏ cà phê' },
-      ].map((message, i) => ({ ...message, memberId: members[0], createdAt: new Date(i * 1000).toISOString() })),
+      ].map((message, i) => ({
+        ...message,
+        memberId: members[0],
+        createdAt: new Date(i * 1000).toISOString(),
+      })),
     };
     const cacao: Output['lines'][number] = {
-      memberId: members[0], menuItemId: id(102), quantity: 2, optionIds: [], isChanged: true,
-      sources: [{ messageId: 'm1', sourceType: 'REQUEST' }, { messageId: 'm2', sourceType: 'CHANGE' }, { messageId: 'm3', sourceType: 'CHANGE' }],
+      memberId: members[0],
+      menuItemId: id(102),
+      quantity: 2,
+      optionIds: [],
+      isChanged: true,
+      sources: [
+        { messageId: 'm1', sourceType: 'REQUEST' },
+        { messageId: 'm2', sourceType: 'CHANGE' },
+        { messageId: 'm3', sourceType: 'CHANGE' },
+      ],
     };
-    expect(reconcileExplicitRequests(data, { lines: [cacao], needsChoice: [] })).toEqual({ lines: [cacao], needsChoice: [] });
+    expect(reconcileExplicitRequests(data, { lines: [cacao], needsChoice: [] })).toEqual({
+      lines: [cacao],
+      needsChoice: [],
+    });
   });
 });

@@ -4,18 +4,18 @@ All endpoints require a Bearer JWT, active group membership and plan-scoped reso
 Only the buyer may generate, edit, resolve or confirm; reads are available to active members.
 Base path: `/api/plans/{planId}`.
 
-| Method | Path                                        | Body                                                                |
-| ------ | ------------------------------------------- | ------------------------------------------------------------------- |
-| POST   | /orders/generate                            | —                                                                   |
-| GET    | /orders                                     | —                                                                   |
-| GET    | /orders/{orderId}                           | —                                                                   |
-| POST   | /orders/{orderId}/items                     | `{memberId,menuItemId,quantity,optionIds,note?,clientRequestId?}`                    |
-| PATCH  | /orders/{orderId}/items/{itemId}            | Partial item fields                                                 |
-| DELETE | /orders/{orderId}/items/{itemId}            | —                                                                   |
-| PATCH  | /orders/{orderId}/ambiguities/{ambiguityId} | `one of `ADD`, `UPDATE`, `REMOVE`, `DISMISS` (see below) |
-| POST   | /orders/{orderId}/regenerate                | —                                                                   |
-| POST   | /orders/{orderId}/confirm                   | —                                                                   |
-| GET    | /orders/{orderId}/merchant-view             | —                                                                   |
+| Method | Path                                        | Body                                                              |
+| ------ | ------------------------------------------- | ----------------------------------------------------------------- |
+| POST   | /orders/generate                            | —                                                                 |
+| GET    | /orders                                     | —                                                                 |
+| GET    | /orders/{orderId}                           | —                                                                 |
+| POST   | /orders/{orderId}/items                     | `{memberId,menuItemId,quantity,optionIds,note?,clientRequestId?}` |
+| PATCH  | /orders/{orderId}/items/{itemId}            | Partial item fields                                               |
+| DELETE | /orders/{orderId}/items/{itemId}            | —                                                                 |
+| PATCH  | /orders/{orderId}/ambiguities/{ambiguityId} | `one of `ADD`, `UPDATE`, `REMOVE`, `DISMISS` (see below)          |
+| POST   | /orders/{orderId}/regenerate                | —                                                                 |
+| POST   | /orders/{orderId}/confirm                   | —                                                                 |
+| GET    | /orders/{orderId}/merchant-view             | —                                                                 |
 
 ## Local synthetic chat preview
 

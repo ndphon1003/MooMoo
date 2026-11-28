@@ -675,19 +675,27 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
     const { order } = await (await generate(request('POST', owner, {}), context)).json();
     const item = await db.menuItem.findFirstOrThrow({ where: { menuId, name: 'Mì bò' } });
     await updateMenuItem(owner, planId, menuId, item.id, { options: [] });
-    expect(await db.order.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({ processingStatus: 'PENDING' });
+    expect(await db.order.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({
+      processingStatus: 'PENDING',
+    });
     const detail = await (await getPlan(request('GET', owner), context)).json();
     expect(detail).toMatchObject({ stage: 'ORDERING', orderProcessingStatus: 'PENDING' });
     const orderContext = { params: Promise.resolve({ planId, orderId: order.id }) };
-    await expect(updateItem(owner, planId, order.id, order.items[0].id, { quantity: 2 })).rejects.toMatchObject({ status: 409 });
+    await expect(
+      updateItem(owner, planId, order.id, order.items[0].id, { quantity: 2 }),
+    ).rejects.toMatchObject({ status: 409 });
     mockInference([first], async () => {
       const during = await regenerate(request('POST', owner, {}), orderContext);
       expect(during.status).toBe(409);
     });
     const response = await regenerate(request('POST', owner, {}), orderContext);
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ order: { version: 2, processingStatus: 'READY', subtotal: '45000' } });
-    expect(await db.order.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({ processingStatus: 'PENDING' });
+    expect(await response.json()).toMatchObject({
+      order: { version: 2, processingStatus: 'READY', subtotal: '45000' },
+    });
+    expect(await db.order.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({
+      processingStatus: 'PENDING',
+    });
   });
 
   it('allows a fixed-price menu after removing historical sizes without rewriting confirmed snapshots', async () => {
@@ -702,14 +710,19 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
     });
     // Adding an available option changes the catalog but not the existing unrelated line.
     const current = await addItem(owner, planId, order.id, {
-      memberId: buyerMemberId, menuItemId: tea.id, quantity: 1, optionIds: [sized.options[0].id],
+      memberId: buyerMemberId,
+      menuItemId: tea.id,
+      quantity: 1,
+      optionIds: [sized.options[0].id],
     });
     const teaLine = current.items.find((line) => line.menuItemId === tea.id)!;
     const ctx = { params: Promise.resolve({ planId, orderId: order.id }) };
     expect((await confirm(request('POST', owner), ctx)).status).toBe(200);
     const snapshot = await db.orderItem.findUniqueOrThrow({ where: { id: teaLine.id } });
     await updateMenuItem(owner, planId, menuId, tea.id, { basePrice: 30000, options: [] });
-    expect(await db.menuItemOption.findUniqueOrThrow({ where: { id: sized.options[0].id } })).toMatchObject({ isAvailable: false });
+    expect(await db.menuItemOption.findUniqueOrThrow({ where: { id: sized.options[0].id } })).toMatchObject({
+      isAvailable: false,
+    });
     expect(await db.orderItem.findUniqueOrThrow({ where: { id: teaLine.id } })).toEqual(snapshot);
     expect((await getOrder(member, planId, order.id)).subtotal).toBe('85000');
     const second = await post(context, owner, 'Cho mình 1 Trà');
@@ -727,12 +740,20 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
     mockInference([first]);
     const { order } = await (await generate(request('POST', owner, {}), context)).json();
     const tea = await db.menuItem.findFirstOrThrow({ where: { menuId, name: 'Trà' } });
-    const fields = { clientRequestId: randomUUID(), memberId: buyerMemberId, menuItemId: tea.id, quantity: 1, optionIds: [] };
+    const fields = {
+      clientRequestId: randomUUID(),
+      memberId: buyerMemberId,
+      menuItemId: tea.id,
+      quantity: 1,
+      optionIds: [],
+    };
     const added = await addItem(owner, planId, order.id, fields);
     const retry = await addItem(owner, planId, order.id, fields);
     expect(retry).toEqual(added);
     expect(await db.orderItem.count({ where: { orderId: order.id } })).toBe(2);
-    await expect(addItem(owner, planId, order.id, { ...fields, quantity: 2 })).rejects.toMatchObject({ code: 'idempotency_conflict' });
+    await expect(addItem(owner, planId, order.id, { ...fields, quantity: 2 })).rejects.toMatchObject({
+      code: 'idempotency_conflict',
+    });
     await expect(addItem(member, planId, order.id, fields)).rejects.toMatchObject({ code: 'buyer_required' });
     const separate = await addItem(owner, planId, order.id, { ...fields, clientRequestId: randomUUID() });
     expect(separate.items).toHaveLength(3);
@@ -741,7 +762,10 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
     expect((await addItem(owner, planId, order.id, fields)).items).toHaveLength(2);
     expect(await db.orderItemAddRequest.count({ where: { orderId: order.id } })).toBe(2);
     const concurrent = { ...fields, clientRequestId: randomUUID() };
-    await Promise.allSettled([addItem(owner, planId, order.id, concurrent), addItem(owner, planId, order.id, concurrent)]);
+    await Promise.allSettled([
+      addItem(owner, planId, order.id, concurrent),
+      addItem(owner, planId, order.id, concurrent),
+    ]);
     expect((await addItem(owner, planId, order.id, concurrent)).items).toHaveLength(3);
   });
 });

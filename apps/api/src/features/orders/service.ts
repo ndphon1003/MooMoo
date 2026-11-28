@@ -9,7 +9,15 @@ import { buildOrder, fixtureChat, type OrderInput } from './ai';
 import { priceItem, type CatalogItem } from './pricing';
 import { assertCredentialFree } from './credential-guard';
 import { ambiguityDetails, classifyAction } from './reconcile';
-import { addItemInput, generationInput, input, itemInput, resolutionInput, uuid, type Output } from './schema';
+import {
+  addItemInput,
+  generationInput,
+  input,
+  itemInput,
+  resolutionInput,
+  uuid,
+  type Output,
+} from './schema';
 
 type Tx = Omit<typeof db, '$connect' | '$disconnect' | '$on' | '$transaction' | '$extends'>;
 const include = {
@@ -447,7 +455,15 @@ async function refresh(tx: Tx, planId: string, orderId: string) {
 export async function addItem(userId: string, planId: string, orderId: string, body: unknown) {
   const { clientRequestId, ...line } = input(addItemInput, body);
   const requestHash = createHash('sha256')
-    .update(JSON.stringify([line.memberId, line.menuItemId, line.quantity, [...line.optionIds].sort(), line.note ?? null]))
+    .update(
+      JSON.stringify([
+        line.memberId,
+        line.menuItemId,
+        line.quantity,
+        [...line.optionIds].sort(),
+        line.note ?? null,
+      ]),
+    )
     .digest('hex');
   return transaction(async (tx) => {
     if (clientRequestId) {

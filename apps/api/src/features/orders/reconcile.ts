@@ -255,10 +255,14 @@ type CompoundChange =
 
 // Recognize only explicit named changes. No inference from similar-looking item names.
 function compoundChange(message: Message): CompoundChange | undefined {
-  const text = normalizeName(message.content).replace(/^(?:a )?(?:thoi )?/, '').replace(/(?: nha| nhe| di)$/, '');
+  const text = normalizeName(message.content)
+    .replace(/^(?:a )?(?:thoi )?/, '')
+    .replace(/(?: nha| nhe| di)$/, '');
   if (/^(?:bo|huy|khong lay) (?:het|tat ca)$/.test(text)) return { kind: 'CANCEL_ALL' };
-  const quantity = /^(?:doi|sua|thay) (?:so luong )?(.+?)(?: tu \d{1,3})? (?:thanh|sang|len|xuong|con) (\d{1,3})(?: (?:ly|coc|phan|cai))?$/.exec(text)
-    ?? /^(.+?) (?:lay|con|thanh) (\d{1,3})(?: (?:ly|coc|phan|cai))?$/.exec(text);
+  const quantity =
+    /^(?:doi|sua|thay) (?:so luong )?(.+?)(?: tu \d{1,3})? (?:thanh|sang|len|xuong|con) (\d{1,3})(?: (?:ly|coc|phan|cai))?$/.exec(
+      text,
+    ) ?? /^(.+?) (?:lay|con|thanh) (\d{1,3})(?: (?:ly|coc|phan|cai))?$/.exec(text);
   if (quantity && Number(quantity[2]) >= 1 && Number(quantity[2]) <= 100) {
     return { kind: 'QUANTITY', target: quantity[1], quantity: Number(quantity[2]) };
   }
@@ -274,8 +278,9 @@ function compoundChange(message: Message): CompoundChange | undefined {
       size: explicit?.size,
     };
   }
-  const cancel = /^(?:bo|huy|khong lay|khong goi) (.+)$/.exec(text)
-    ?? /^(.+?) (?:bo|huy)(?: nhe| nha| di)?(?: \d+ .+ giu nguyen)?$/.exec(text);
+  const cancel =
+    /^(?:bo|huy|khong lay|khong goi) (.+)$/.exec(text) ??
+    /^(.+?) (?:bo|huy)(?: nhe| nha| di)?(?: \d+ .+ giu nguyen)?$/.exec(text);
   if (cancel) return { kind: 'CANCEL', target: cancel[1] };
 }
 
@@ -285,7 +290,8 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
     const clauses = requestClauses(message.content);
     if (clauses.length < 2 || classifyAction(message.content) === 'REMOVE') continue;
     const originalLines = output.lines.filter(
-      (line) => line.memberId === message.memberId &&
+      (line) =>
+        line.memberId === message.memberId &&
         ownSources(line).some((source) => source.messageId === message.id),
     );
     const used = new Set<Line>();
@@ -293,13 +299,16 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
     const cancelAll = later.find((entry) => compoundChange(entry)?.kind === 'CANCEL_ALL');
     if (cancelAll) {
       const boundary = indexes.get(cancelAll.id)!;
-      const cancelledLines = originalLines.filter((line) => ownSources(line).every((entry) =>
-        (indexes.get(entry.messageId) ?? Infinity) < boundary));
+      const cancelledLines = originalLines.filter((line) =>
+        ownSources(line).every((entry) => (indexes.get(entry.messageId) ?? Infinity) < boundary),
+      );
       output.lines = output.lines.filter((line) => !cancelledLines.includes(line));
       for (const line of cancelledLines) originalLines.splice(originalLines.indexOf(line), 1);
       // Explicit cancel-all supersedes earlier requests and choices, not independent later additions.
-      output.needsChoice = output.needsChoice.filter((entry) =>
-        entry.memberId !== message.memberId || (indexes.get(entry.sourceMessageId) ?? boundary) >= boundary);
+      output.needsChoice = output.needsChoice.filter(
+        (entry) =>
+          entry.memberId !== message.memberId || (indexes.get(entry.sourceMessageId) ?? boundary) >= boundary,
+      );
     }
     const missing: { clause: Clause; ids: string[]; source: Message; changed: boolean }[] = [];
     // Named requests are matched first so a copy cannot consume an unrelated named line.
@@ -310,13 +319,29 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
       let source = message;
       let cancelled = false;
       let uncertain = false;
-      let competing = items.length !== 1 ||
-        clauses.some((other) => other !== clause && other.name &&
-          candidates(data.catalog, other.name).some((item) => items.some((entry) => entry.id === item.id)));
+      let competing =
+        items.length !== 1 ||
+        clauses.some(
+          (other) =>
+            other !== clause &&
+            other.name &&
+            candidates(data.catalog, other.name).some((item) => items.some((entry) => entry.id === item.id)),
+        );
       // An earlier independently ordered identical item makes a subsequent named change ambiguous.
-      if (!competing) competing = data.messages.slice(0, index).some((entry) =>
-        entry.memberId === message.memberId && requestClauses(entry.content).some((other) =>
-          other.name && candidates(data.catalog, other.name).some((item) => items.some((value) => value.id === item.id))));
+      if (!competing)
+        competing = data.messages
+          .slice(0, index)
+          .some(
+            (entry) =>
+              entry.memberId === message.memberId &&
+              requestClauses(entry.content).some(
+                (other) =>
+                  other.name &&
+                  candidates(data.catalog, other.name).some((item) =>
+                    items.some((value) => value.id === item.id),
+                  ),
+              ),
+          );
       for (const entry of later) {
         if (sizeChange(entry)) continue;
         const change = compoundChange(entry);
@@ -330,7 +355,10 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
           const targets = candidates(data.catalog, change.target);
           if (!targets.some((target) => items.some((item) => item.id === target.id))) {
             // Unknown targets cannot be safely attributed to an original clause.
-            if (!targets.length && !cancelled) { source = entry; uncertain = true; }
+            if (!targets.length && !cancelled) {
+              source = entry;
+              uncertain = true;
+            }
             continue;
           }
           if (cancelled) continue; // A later independent addition is not a resurrection of this request.
@@ -339,8 +367,14 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
             uncertain = true;
             continue;
           }
-          if (change.kind === 'CANCEL') { cancelled = true; continue; }
-          if (change.kind === 'QUANTITY') { quantity = change.quantity; continue; }
+          if (change.kind === 'CANCEL') {
+            cancelled = true;
+            continue;
+          }
+          if (change.kind === 'QUANTITY') {
+            quantity = change.quantity;
+            continue;
+          }
           items = candidates(data.catalog, change.replacement);
           quantity = change.quantity ?? quantity;
           size = change.size;
@@ -353,8 +387,17 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
           source = entry;
           uncertain = true;
         }
-        if (!cancelled && action === 'ADD' && requestClauses(entry.content).some((other) =>
-          other.name && candidates(data.catalog, other.name).some((item) => items.some((value) => value.id === item.id)))) {
+        if (
+          !cancelled &&
+          action === 'ADD' &&
+          requestClauses(entry.content).some(
+            (other) =>
+              other.name &&
+              candidates(data.catalog, other.name).some((item) =>
+                items.some((value) => value.id === item.id),
+              ),
+          )
+        ) {
           competing = true;
         }
       }
@@ -363,33 +406,49 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
       const originalIds = clause.name ? candidates(data.catalog, clause.name).map((item) => item.id) : [];
       if (changed && !uncertain && originalIds.length === 1) {
         // Remove only an old choice specifically about this superseded clause. Other clauses remain.
-        output.needsChoice = output.needsChoice.filter((entry) =>
-          entry.sourceMessageId !== message.id || entry.candidateMenuItemIds.length !== 1 ||
-          entry.candidateMenuItemIds[0] !== originalIds[0]);
+        output.needsChoice = output.needsChoice.filter(
+          (entry) =>
+            entry.sourceMessageId !== message.id ||
+            entry.candidateMenuItemIds.length !== 1 ||
+            entry.candidateMenuItemIds[0] !== originalIds[0],
+        );
       }
       if (cancelled && !uncertain) {
         // No remaining line from the cancelled request is correct. A stale one must be removed,
         // not turned into another ADD choice. Ignore a new, independently sourced order of it.
-        const stale = originalLines.some((line) => !used.has(line) &&
-          (ids.includes(line.menuItemId) || (clause.copy && !ids.length)));
+        const stale = originalLines.some(
+          (line) => !used.has(line) && (ids.includes(line.menuItemId) || (clause.copy && !ids.length)),
+        );
         if (stale) missing.push({ clause, ids, source, changed: true });
         continue;
       }
       if (clause.copy && !changed) {
         const earlier = data.messages.slice(0, index).filter((entry) => entry.memberId !== message.memberId);
-        const possible = originalLines.filter((line) => !used.has(line) && earlier.some((entry) => {
-          const item = data.catalog.find((value) => value.id === line.menuItemId);
-          const name = item && normalizeName(item.name).replace(/ /g, '');
-          return Boolean(name && normalizeName(entry.content).replace(/ /g, '').includes(name));
-        }));
+        const possible = originalLines.filter(
+          (line) =>
+            !used.has(line) &&
+            earlier.some((entry) => {
+              const item = data.catalog.find((value) => value.id === line.menuItemId);
+              const name = item && normalizeName(item.name).replace(/ /g, '');
+              return Boolean(name && normalizeName(entry.content).replace(/ /g, '').includes(name));
+            }),
+        );
         if (possible.length === 1) used.add(possible[0]);
         else missing.push({ clause, ids: [], source, changed });
         continue;
       }
-      const matching = output.lines.filter((line) =>
-        line.memberId === message.memberId && !used.has(line) && ids.includes(line.menuItemId) &&
-        line.quantity === quantity && (originalLines.includes(line) ||
-          (changed && ownSources(line).some((entry) => entry.messageId === source.id && entry.sourceType === 'CHANGE'))));
+      const matching = output.lines.filter(
+        (line) =>
+          line.memberId === message.memberId &&
+          !used.has(line) &&
+          ids.includes(line.menuItemId) &&
+          line.quantity === quantity &&
+          (originalLines.includes(line) ||
+            (changed &&
+              ownSources(line).some(
+                (entry) => entry.messageId === source.id && entry.sourceType === 'CHANGE',
+              ))),
+      );
       const matched = matching.find((line) => {
         if (!size) return true;
         const item = items.find((entry) => entry.id === line.menuItemId);
@@ -397,7 +456,12 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
         if (requested?.every((id) => line.optionIds.includes(id))) return true;
         return ownSources(line).some((entry) => {
           const at = indexes.get(entry.messageId);
-          return entry.sourceType === 'CHANGE' && at !== undefined && at > index && Boolean(sizeChange(data.messages[at]));
+          return (
+            entry.sourceType === 'CHANGE' &&
+            at !== undefined &&
+            at > index &&
+            Boolean(sizeChange(data.messages[at]))
+          );
         });
       });
       if (matched && !uncertain) {
@@ -412,14 +476,22 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
       missing.push({ clause, ids: uncertain ? [] : ids, source, changed });
     }
     for (const { clause, ids, source, changed } of missing) {
-      const existing = output.needsChoice.some((entry) => entry.sourceMessageId === source.id &&
-        ((ids.length === 0 && changed && entry.candidateMenuItemIds.length === 0) ||
-          (ids.length > 0 && entry.candidateMenuItemIds.some((id) => ids.includes(id)))));
+      const existing = output.needsChoice.some(
+        (entry) =>
+          entry.sourceMessageId === source.id &&
+          ((ids.length === 0 && changed && entry.candidateMenuItemIds.length === 0) ||
+            (ids.length > 0 && entry.candidateMenuItemIds.some((id) => ids.includes(id)))),
+      );
       if (existing) continue;
-      const question = (changed
-        ? 'Vui lòng đối soát thay đổi của yêu cầu trước đó; không thêm lại món cũ: ' + clause.text
-        : 'Vui lòng đối soát yêu cầu chưa được xác minh: ' + clause.text).slice(0, 500);
-      if (output.needsChoice.some((entry) => entry.sourceMessageId === source.id && entry.question === question)) continue;
+      const question = (
+        changed
+          ? 'Vui lòng đối soát thay đổi của yêu cầu trước đó; không thêm lại món cũ: ' + clause.text
+          : 'Vui lòng đối soát yêu cầu chưa được xác minh: ' + clause.text
+      ).slice(0, 500);
+      if (
+        output.needsChoice.some((entry) => entry.sourceMessageId === source.id && entry.question === question)
+      )
+        continue;
       if (output.needsChoice.length >= MAX_ORDER_AMBIGUITIES) capacityExceeded();
       output.needsChoice.push({
         memberId: message.memberId,
