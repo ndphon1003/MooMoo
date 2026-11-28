@@ -29,6 +29,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.moomoo.app.ui.components.MooGlyph
+import app.moomoo.app.ui.components.MooIcon
 import app.moomoo.app.ui.components.MemberAvatar
 import app.moomoo.app.ui.components.PlanProgressSteps
 
@@ -57,7 +59,7 @@ internal fun GroupChatHeader(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            HeaderButton(ChatGlyph.Back, "Quay lại", onBack)
+            HeaderButton(MooGlyph.Back, "Quay lại", onBack)
             if (group != null) memberAvatars()
             Column(Modifier.weight(1f)) {
                 Text(
@@ -74,18 +76,18 @@ internal fun GroupChatHeader(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            HeaderButton(ChatGlyph.Wallet, "Công nợ", onOpenDebts)
+            HeaderButton(MooGlyph.Wallet, "Công nợ", onOpenDebts)
         }
         HorizontalDivider(color = colors.outlineVariant)
     }
 }
 
 @Composable
-private fun HeaderButton(glyph: ChatGlyph, label: String, onClick: () -> Unit) {
+internal fun HeaderButton(glyph: MooGlyph, label: String, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     IconButton(onClick, Modifier.semantics { contentDescription = label }) {
         Box(Modifier.size(36.dp).background(colors.surfaceVariant, CircleShape), contentAlignment = Alignment.Center) {
-            ChatIcon(glyph, colors.onSurface, if (glyph == ChatGlyph.Back) 19.dp else 20.dp)
+            MooIcon(glyph, colors.onSurface, if (glyph == MooGlyph.Back) 19.dp else 20.dp)
         }
     }
 }
@@ -110,7 +112,7 @@ internal fun ChatAccount(member: ChatMember, onSwitchAccount: (() -> Unit)?) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (onSwitchAccount != null) ChatIcon(ChatGlyph.Down, colors.onSurface, 12.dp)
+            if (onSwitchAccount != null) MooIcon(MooGlyph.Down, colors.onSurface, 12.dp)
         }
     }
 }
@@ -134,7 +136,7 @@ internal fun ChatPlanCard(title: String, plan: ChatPlanPreview?, onClick: () -> 
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(37.dp).background(colors.primaryContainer, RoundedCornerShape(11.dp)), contentAlignment = Alignment.Center) {
-                    ChatIcon(ChatGlyph.Bowl, colors.primary, 22.dp)
+                    MooIcon(MooGlyph.Bowl, colors.primary, 22.dp)
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -169,7 +171,7 @@ internal fun ChatPlanCard(title: String, plan: ChatPlanPreview?, onClick: () -> 
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Mở plan", color = colors.primary, style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 0.sp))
-                    ChatIcon(ChatGlyph.Right, colors.primary, 12.dp)
+                    MooIcon(MooGlyph.Right, colors.primary, 12.dp)
                 }
             }
         }

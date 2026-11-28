@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
@@ -36,6 +37,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,6 +50,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.moomoo.app.navigation.PocScreen
 import app.moomoo.app.ui.components.MemberAvatar
 import app.moomoo.app.ui.components.MooCard
+import app.moomoo.app.ui.components.MooGlyph
+import app.moomoo.app.ui.components.MooIcon
+import app.moomoo.app.ui.components.MooIconBadge
 import app.moomoo.app.ui.components.MooTopBar
 import app.moomoo.app.ui.components.PlanProgressSteps
 import app.moomoo.app.ui.components.PlaceholderLink
@@ -199,7 +205,14 @@ private fun GroupHeader(
                 )
             }
         }
-        RoundButton("✉", onOpenChat)
+        IconButton(onOpenChat, modifier = Modifier.semantics { contentDescription = "Chat nhóm" }) {
+            Box(
+                Modifier.size(40.dp).background(Color.White.copy(alpha = 0.2f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                MooIcon(MooGlyph.Chat, Color.White, 22.dp)
+            }
+        }
     }
 }
 
@@ -269,15 +282,15 @@ private fun ActionsCard(
 ) {
     MooCard {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            ActionTile("💬", "Chat nhóm", badge = group.unreadCount, onClick = onOpenChat)
-            ActionTile("+", "Tạo plan", onClick = onCreatePlan)
-            ActionTile("🔔", "Nhắc trả", onClick = onRemind)
-            ActionTile("↑", "Chuyển tiền", onClick = onTransfer)
+            ActionTile(MooGlyph.Chat, "Chat nhóm", badge = group.unreadCount, onClick = onOpenChat)
+            ActionTile(MooGlyph.Plus, "Tạo plan", onClick = onCreatePlan)
+            ActionTile(MooGlyph.Bell, "Nhắc trả", onClick = onRemind)
+            ActionTile(MooGlyph.Transfer, "Chuyển tiền", onClick = onTransfer)
         }
         HorizontalDivider()
         val last = group.lastMessage
         Row(
-            Modifier.fillMaxWidth().clickable(onClick = onOpenChat).padding(top = 4.dp),
+            Modifier.fillMaxWidth().clickable(onClick = onOpenChat).padding(top = 1.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -293,19 +306,20 @@ private fun ActionsCard(
                 )
                 Text(
                     last?.let(GroupText::lastMessage) ?: "Mở chat nhóm để rủ mọi người",
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text("›", fontSize = 22.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            MooIcon(MooGlyph.Right, MaterialTheme.colorScheme.onSurfaceVariant, 18.dp)
         }
     }
 }
 
 @Composable
 private fun ActionTile(
-    glyph: String,
+    glyph: MooGlyph,
     label: String,
     badge: Int = 0,
     onClick: () -> Unit,
@@ -316,12 +330,7 @@ private fun ActionTile(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box {
-            Box(
-                Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(glyph, fontSize = 22.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-            }
+            MooIconBadge(glyph, size = 48.dp, iconSize = 22.dp)
             if (badge > 0) {
                 Box(
                     Modifier
@@ -380,12 +389,7 @@ private fun PlanRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(
-            Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("🍽", fontSize = 20.sp)
-        }
+        MooIconBadge(MooGlyph.Bowl, size = 44.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(

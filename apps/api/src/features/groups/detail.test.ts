@@ -128,6 +128,7 @@ describe('group detail', () => {
       myMemberId: 'm-vu',
       memberCount: 3,
       members: [{ displayName: 'Vũ' }, { displayName: 'Phôn' }, { displayName: 'Thảo' }],
+      memberDebts: {},
       receivable: '0',
       payable: '0',
       settled: false,
@@ -169,9 +170,15 @@ describe('group detail', () => {
           ],
     );
     mockDb.$queryRaw.mockImplementation(async (query: { sql: string }) => {
+      if (query.sql.includes('v_net_debts')) {
+        return [
+          { other_id: 'm-phon', amount: 45000n },
+          { other_id: 'm-thao', amount: -15000n },
+        ];
+      }
       if (query.sql.includes('v_outstanding_debts')) return [{ plan_id: 'p-banh-mi', amount: 30000n }];
       if (query.sql.includes('v_user_balances')) {
-        return [{ group_id: groupId, receivable_amount: 30000n, payable_amount: 0n }];
+        return [{ group_id: groupId, receivable_amount: 45000n, payable_amount: 15000n }];
       }
       if (query.sql.includes('COUNT(m.id)')) return [{ group_id: groupId, unread: 2 }];
       if (query.sql.includes('FROM bills')) return [{ group_id: groupId }];
@@ -214,8 +221,9 @@ describe('group detail', () => {
 
     const group = await getGroup(me.id, groupId);
     expect(group).toMatchObject({
-      receivable: '30000',
-      payable: '0',
+      memberDebts: { 'm-phon': '45000', 'm-thao': '-15000' },
+      receivable: '45000',
+      payable: '15000',
       unreadCount: 2,
       lastMessage: { senderName: 'Phôn', content: 'Ok để mình tạo plan' },
     });

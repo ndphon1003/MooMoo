@@ -69,10 +69,11 @@ export async function getGroup(userId: string, groupId: string) {
   if (!me) throw notFound('Group not found', 'group_not_found');
   const { group } = me;
 
-  const [stats, plans, activity] = await Promise.all([
+  const [stats, plans, activity, memberDebts] = await Promise.all([
     groupStats([{ memberId: me.id, groupId }]),
     groupPlans(groupId),
     recentActivity(groupId, group),
+    memberDebtsFor(groupId, me.id),
   ]);
   const members = group.members.map(publicMember);
   return {
@@ -86,10 +87,22 @@ export async function getGroup(userId: string, groupId: string) {
     myMemberId: me.id,
     memberCount: members.length,
     members,
+    memberDebts,
     ...balanceFields(stats.get(groupId)!),
     plans,
     activity,
   };
+}
+
+/** Pairwise debts visible to this caller. A positive amount means the other member owes them. */
+async function memberDebtsFor(groupId: string, memberId: string) {
+  const rows = await db.$queryRaw<{ other_id: string; amount: bigint }[]>(Prisma.sql`
+    SELECT CASE WHEN receiver_member_id = ${memberId}::uuid THEN payer_member_id ELSE receiver_member_id END AS other_id,
+      CASE WHEN receiver_member_id = ${memberId}::uuid THEN net_amount ELSE -net_amount END AS amount
+    FROM v_net_debts
+    WHERE group_id = ${groupId}::uuid
+      AND (payer_member_id = ${memberId}::uuid OR receiver_member_id = ${memberId}::uuid)`);
+  return Object.fromEntries(rows.map((row) => [row.other_id, row.amount.toString()]));
 }
 
 /** Active and completed plans, most recent activity first. Cancelled plans are hidden. */

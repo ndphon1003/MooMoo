@@ -1,7 +1,6 @@
 package app.moomoo.app.feature.home
 
 import androidx.compose.foundation.background
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.draw.clip
@@ -22,21 +21,30 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.moomoo.app.feature.groups.BalanceCell
 import app.moomoo.app.feature.groups.GroupsSection
 import app.moomoo.app.ui.components.MemberAvatar
 import app.moomoo.app.ui.components.MooCard
+import app.moomoo.app.ui.components.MooGlyph
+import app.moomoo.app.ui.components.MooIcon
+import app.moomoo.app.ui.components.MooIconBadge
 import app.moomoo.app.ui.components.MooTopBar
 import app.moomoo.app.ui.theme.MooMooTheme
 import app.moomoo.shared.feature.groups.GroupSummary
@@ -71,19 +79,43 @@ fun HomeScreen(
     onSwitchAccount: () -> Unit,
     onSignOut: () -> Unit,
 ) {
+    var accountMenu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        MooTopBar("Chia bill nhóm", subtitle = "Xin chào, $memberName") {
-            MemberAvatar(
-                memberName,
-                avatarKey = memberAvatarKey,
-                seed = memberId,
-                size = 40,
-                modifier = Modifier.border(2.dp, Color.White, CircleShape).clickable(onClick = onOpenProfile),
-            )
-            if (canSwitchAccount) {
-                TextButton(onClick = onSwitchAccount) { Text("Đổi tài khoản", color = Color.White) }
-            } else {
-                TextButton(onClick = onSignOut) { Text("Đăng xuất", color = Color.White) }
+        MooTopBar("Chia bill nhóm") {
+            IconButton(onClick = onOpenProfile, modifier = Modifier.semantics { contentDescription = "Hồ sơ" }) {
+                MemberAvatar(
+                    memberName,
+                    avatarKey = memberAvatarKey,
+                    seed = memberId,
+                    size = 32,
+                    modifier = Modifier.border(1.dp, Color.White, CircleShape),
+                )
+            }
+            Box {
+                IconButton(
+                    onClick = { accountMenu = true },
+                    modifier = Modifier.semantics { contentDescription = "Tùy chọn tài khoản" },
+                ) {
+                    MooIcon(MooGlyph.More, Color.White, 22.dp)
+                }
+                DropdownMenu(expanded = accountMenu, onDismissRequest = { accountMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(if (canSwitchAccount) "Đổi tài khoản" else "Đăng xuất") },
+                        onClick = {
+                            accountMenu = false
+                            if (canSwitchAccount) onSwitchAccount() else onSignOut()
+                        },
+                    )
+                    if (canSwitchAccount) {
+                        DropdownMenuItem(
+                            text = { Text("Công cụ cho dev") },
+                            onClick = {
+                                accountMenu = false
+                                onDevTools()
+                            },
+                        )
+                    }
+                }
             }
         }
         Column(
@@ -102,7 +134,22 @@ fun HomeScreen(
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (!tasks.isNullOrEmpty()) TasksSection(tasks, onOpenTask)
                 GroupsSection(groups, groupsError, onCreate = onCreateGroup, onJoin = onJoinGroup, onOpen = onOpenGroup)
-                Button(onClick = onDevTools, modifier = Modifier.fillMaxWidth()) { Text("Công cụ cho dev") }
+                MooCard {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        MooIconBadge(MooGlyph.Menu)
+                        Column(Modifier.weight(1f)) {
+                            Text("Trợ lý chia bill", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Đọc chat để lên đơn, đọc bill để chia đúng và trừ voucher.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -175,12 +222,11 @@ private fun TaskRow(
     val money = MooMooTheme.money
     val primary = MaterialTheme.colorScheme.primary
     val soft = MaterialTheme.colorScheme.primaryContainer
-    // Icon, its tint and background, as on the design: bell to remind, bowl for a plan, arrow up to pay.
-    val (glyph, iconBg) =
+    val (glyph, tint, iconBg) =
         when (task) {
-            is HomeTask.Collect -> "🔔" to soft
-            is HomeTask.OpenPlan -> "🍜" to Color(0xFFE8F0FE)
-            is HomeTask.Pay -> "↑" to money.paySoft
+            is HomeTask.Collect -> Triple(MooGlyph.Bell, primary, soft)
+            is HomeTask.OpenPlan -> Triple(MooGlyph.Bowl, Color(0xFF2F80ED), Color(0xFFE8F0FE))
+            is HomeTask.Pay -> Triple(MooGlyph.Transfer, money.pay, money.paySoft)
         }
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp),
@@ -188,7 +234,7 @@ private fun TaskRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.size(44.dp).clip(CircleShape).background(iconBg), contentAlignment = Alignment.Center) {
-            Text(glyph, fontSize = 20.sp, color = money.pay, fontWeight = FontWeight.Bold)
+            MooIcon(glyph, tint, 20.dp)
         }
         Column(Modifier.weight(1f)) {
             Text(
