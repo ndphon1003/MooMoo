@@ -60,6 +60,7 @@ import app.moomoo.shared.feature.menus.MenuRepository
 internal fun AddMenuSheet(
     planId: String,
     menus: MenuRepository,
+    showSampleMenu: Boolean,
     onDismiss: () -> Unit,
     onSaved: () -> Unit,
     vm: AddMenuViewModel = viewModel(key = "add-menu-$planId") { AddMenuViewModel(menus, planId) },
@@ -136,8 +137,10 @@ internal fun AddMenuSheet(
                     ) {
                         if (picker?.capture != null) showPhotoSources = true else picker?.choose?.invoke()
                     }
-                    HorizontalDivider(color = colors.outlineVariant)
-                    MenuSource("Dùng menu mẫu", "Mì cay Sasin · 5 món", MooGlyph.Store, editable, vm::useSample)
+                    if (showSampleMenu) {
+                        HorizontalDivider(color = colors.outlineVariant)
+                        MenuSource("Dùng menu mẫu", "Mì cay Sasin · 5 món", MooGlyph.Store, editable, vm::useSample)
+                    }
                 }
             }
 
@@ -203,12 +206,12 @@ internal fun AddMenuSheet(
             border = BorderStroke(1.dp, colors.outlineVariant),
             colors = ButtonDefaults.outlinedButtonColors(
                 contentColor = colors.onSurface,
-                disabledContentColor = colors.onSurfaceVariant,
+                disabledContentColor = colors.onSurface.copy(alpha = 0.65f),
             ),
         ) {
             Text(
-                if (state.savedItems != null) "Về plan" else "Dùng menu đã dán",
-                style = typography.bodyLarge,
+                if (state.savedItems != null) "Về plan" else "Lưu menu",
+                style = typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
         }

@@ -16,6 +16,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -111,6 +112,7 @@ fun PlanScreen(
     stageLabel: (String) -> String,
     currentMember: ChatMember?,
     onSwitchAccount: (() -> Unit)?,
+    showSampleMenu: Boolean,
     onBack: () -> Unit,
     billsTab: @Composable (groupId: String) -> Unit,
 ) {
@@ -159,23 +161,31 @@ fun PlanScreen(
         when (tab) {
             PlanTab.Chat -> {
                 val active = plan.status == "ACTIVE"
+                val noMenu = plan.stage == "NO_MENU"
                 val ordering = plan.stage == "ORDERING"
                 val buyer = plan.buyerMemberId == plan.myMemberId
+                val draft = ordering && plan.orderStatus == "DRAFT"
+                val canGenerate = ordering && buyer && !draft
                 val action = when {
                     !active -> null
-                    plan.stage == "NO_MENU" -> "Thêm menu" to { addingMenu = true }
-                    ordering && plan.orderStatus == "DRAFT" -> "Duyệt đơn" to { sheet = PocScreen.DraftOrder }
-                    ordering && buyer -> (if (state.requestingOrder) "Đang lên đơn…" else "Lên đơn") to vm::requestOrder
+                    noMenu -> "Thêm menu" to { addingMenu = true }
+                    draft -> "Duyệt đơn" to { sheet = PocScreen.DraftOrder }
+                    canGenerate -> (if (state.requestingOrder) "Đang lên đơn…" else "Lên đơn") to vm::requestOrder
                     plan.stage == "ORDER_CONFIRMED" -> "Thêm hóa đơn" to { tab = PlanTab.Bills }
                     else -> null
                 }
-                val noMenu = plan.stage == "NO_MENU"
+                val actionIcon = when {
+                    noMenu -> MooGlyph.Attach
+                    canGenerate -> MooGlyph.Sparkles
+                    else -> null
+                }
                 if (action != null) {
                     PlanActionBanner(
                         title = if (noMenu) "Chưa có menu quán" else stageLabel(plan.stage),
                         subtitle = if (noMenu) "Thêm menu để trợ lý lên đơn." else null,
                         glyph = if (noMenu) MooGlyph.Menu else MooGlyph.Bowl,
                         actionLabel = action.first,
+                        actionIcon = actionIcon,
                         enabled = !state.requestingOrder,
                         onAction = action.second,
                         error = state.orderError?.takeUnless { state.askingConsent },
@@ -193,7 +203,7 @@ fun PlanScreen(
                         if (active) ChatShortcuts(
                             *listOfNotNull(
                                 action?.takeUnless { state.requestingOrder }?.let {
-                                    ChatShortcut(it.first, if (noMenu) MooGlyph.Menu else null, it.second)
+                                    ChatShortcut(it.first, if (noMenu) MooGlyph.Menu else actionIcon, it.second)
                                 },
                                 ChatShortcut("Nhắc trả tiền", MooGlyph.Bell) { sheet = PocScreen.RequestPayment },
                                 ChatShortcut("Chuyển tiền", MooGlyph.Transfer) { sheet = PocScreen.Transfer },
@@ -212,6 +222,7 @@ fun PlanScreen(
         AddMenuSheet(
             planId = planId,
             menus = menus,
+            showSampleMenu = showSampleMenu,
             onDismiss = { addingMenu = false },
             onSaved = {
                 addingMenu = false
@@ -252,6 +263,7 @@ private fun PlanActionBanner(
     subtitle: String?,
     glyph: MooGlyph,
     actionLabel: String,
+    actionIcon: MooGlyph?,
     enabled: Boolean,
     onAction: () -> Unit,
     error: String?,
@@ -272,8 +284,8 @@ private fun PlanActionBanner(
                     }
                 }
                 Button(onClick = onAction, enabled = enabled) {
-                    if (glyph == MooGlyph.Menu) MooIcon(MooGlyph.Attach, colors.onPrimary, 15.dp)
-                    Text(actionLabel, Modifier.padding(start = if (glyph == MooGlyph.Menu) 5.dp else 0.dp))
+                    if (actionIcon != null) MooIcon(actionIcon, LocalContentColor.current, 16.dp)
+                    Text(actionLabel, Modifier.padding(start = if (actionIcon != null) 6.dp else 0.dp))
                 }
             }
             error?.let { Text(it, color = colors.error) }

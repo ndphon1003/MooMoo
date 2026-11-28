@@ -283,7 +283,7 @@ fun AppNavHost(
         composable<Route.Plan> { entry ->
             val route = entry.toRoute<Route.Plan>()
             var switching by rememberSaveable { mutableStateOf(false) }
-            val canSwitch = session?.isDemo == true
+            val isDemo = session?.isDemo == true
             PlanScreen(
                 planId = route.planId,
                 plans = container.plans,
@@ -295,13 +295,14 @@ fun AppNavHost(
                 currentMember = session?.let { member ->
                     ChatMember(member.userId, member.displayName, profile?.takeIf { it.id == member.userId }?.avatarKey)
                 },
-                onSwitchAccount = if (canSwitch) { { switching = true } } else null,
+                onSwitchAccount = if (isDemo) { { switching = true } } else null,
+                showSampleMenu = isDemo,
                 onBack = { nav.popBackStack() },
                 billsTab = { groupId ->
                     BillsTab(planId = route.planId, onOpenDebts = { nav.navigate(Route.Debts(groupId)) })
                 },
             )
-            if (switching && canSwitch) {
+            if (switching && isDemo) {
                 SwitchAccountSheet(
                     auth = container.auth,
                     demoPassword = container.demoPassword,
