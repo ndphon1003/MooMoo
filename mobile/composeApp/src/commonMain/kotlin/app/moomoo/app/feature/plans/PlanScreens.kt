@@ -16,6 +16,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -42,6 +43,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.moomoo.app.feature.menus.AddMenuSheet
 import app.moomoo.app.navigation.PlanTab
 import app.moomoo.app.navigation.PocScreen
 import app.moomoo.app.ui.components.MooCard
@@ -49,6 +51,7 @@ import app.moomoo.app.ui.components.MooGlyph
 import app.moomoo.app.ui.components.MooIcon
 import app.moomoo.app.ui.components.MooIconBadge
 import app.moomoo.app.ui.components.PlaceholderSheet
+import app.moomoo.shared.feature.menus.MenuRepository
 import app.moomoo.shared.feature.plans.Conversation
 import app.moomoo.shared.feature.plans.OrderAction
 import app.moomoo.shared.feature.plans.PlanDetail
@@ -104,12 +107,14 @@ fun GroupChatScreen(
 fun PlanScreen(
     planId: String,
     plans: PlanRepository,
+    menus: MenuRepository,
     initialTab: PlanTab,
     setAiConsent: suspend (String, Boolean) -> Boolean,
     formatTime: (String) -> String,
     stageLabel: (String) -> String,
     currentMember: ChatMember?,
     onSwitchAccount: (() -> Unit)?,
+    showSampleMenu: Boolean,
     onBack: () -> Unit,
     billsTab: @Composable (groupId: String) -> Unit,
 ) {
@@ -121,6 +126,7 @@ fun PlanScreen(
 
     val plan = state.plan
     var tab by rememberSaveable { mutableStateOf(initialTab) }
+    var addingMenu by rememberSaveable { mutableStateOf(false) }
     var sheet by rememberSaveable { mutableStateOf<PocScreen?>(null) }
     val orderAction = plan?.orderAction(state.requestingOrder) ?: OrderAction.NONE
     LaunchedEffect(orderAction, plan?.orderId) {
@@ -161,9 +167,10 @@ fun PlanScreen(
         when (tab) {
             PlanTab.Chat -> {
                 val active = plan.status == "ACTIVE"
+                val noMenu = plan.stage == "NO_MENU"
                 val action = when {
                     !active -> null
-                    plan.stage == "NO_MENU" -> "Thêm menu" to { sheet = PocScreen.AddMenu }
+                    noMenu -> "Thêm menu" to { addingMenu = true }
                     orderAction == OrderAction.REVIEW -> "Duyệt đơn" to { sheet = PocScreen.DraftOrder }
                     orderAction == OrderAction.WAIT -> "Đang lên đơn…" to {}
                     orderAction == OrderAction.GENERATE -> "Lên đơn" to vm::requestOrder
@@ -173,7 +180,11 @@ fun PlanScreen(
                     else -> null
                 }
                 val actionEnabled = !state.requestingOrder && orderAction != OrderAction.WAIT
-                val noMenu = plan.stage == "NO_MENU"
+                val actionIcon = when {
+                    noMenu -> MooGlyph.Attach
+                    orderAction in listOf(OrderAction.GENERATE, OrderAction.RETRY, OrderAction.WAIT) -> MooGlyph.Sparkles
+                    else -> null
+                }
                 if (action != null) {
                     PlanActionBanner(
                         title = if (noMenu) "Chưa có menu quán" else stageLabel(plan.stage),
@@ -186,6 +197,7 @@ fun PlanScreen(
                         },
                         glyph = if (noMenu) MooGlyph.Menu else MooGlyph.Bowl,
                         actionLabel = action.first,
+                        actionIcon = actionIcon,
                         enabled = actionEnabled,
                         onAction = action.second,
                         error = state.orderError?.takeUnless { state.askingConsent },
@@ -203,7 +215,7 @@ fun PlanScreen(
                         if (active) ChatShortcuts(
                             *listOfNotNull(
                                 action?.takeIf { actionEnabled }?.let {
-                                    ChatShortcut(it.first, if (noMenu) MooGlyph.Menu else null, it.second)
+                                    ChatShortcut(it.first, if (noMenu) MooGlyph.Menu else actionIcon, it.second)
                                 },
                                 ChatShortcut("Nhắc trả tiền", MooGlyph.Bell) { sheet = PocScreen.RequestPayment },
                                 ChatShortcut("Chuyển tiền", MooGlyph.Transfer) { sheet = PocScreen.Transfer },
@@ -217,6 +229,18 @@ fun PlanScreen(
     }
     if (plan != null && state.askingConsent) {
         ConsentSheet(plan, state.requestingOrder, state.orderError, vm::dismissConsent, vm::grantAndGenerate)
+    }
+    if (addingMenu && plan?.status == "ACTIVE") {
+        AddMenuSheet(
+            planId = planId,
+            menus = menus,
+            showSampleMenu = showSampleMenu,
+            onDismiss = { addingMenu = false },
+            onSaved = {
+                addingMenu = false
+                vm.refresh()
+            },
+        )
     }
     sheet?.let { PlaceholderSheet(it, onDismiss = { sheet = null }) }
 }
@@ -251,6 +275,7 @@ private fun PlanActionBanner(
     subtitle: String?,
     glyph: MooGlyph,
     actionLabel: String,
+    actionIcon: MooGlyph?,
     enabled: Boolean,
     onAction: () -> Unit,
     error: String?,
@@ -271,8 +296,8 @@ private fun PlanActionBanner(
                     }
                 }
                 Button(onClick = onAction, enabled = enabled) {
-                    if (glyph == MooGlyph.Menu) MooIcon(glyph, colors.onPrimary, 15.dp)
-                    Text(actionLabel, Modifier.padding(start = if (glyph == MooGlyph.Menu) 5.dp else 0.dp))
+                    if (actionIcon != null) MooIcon(actionIcon, LocalContentColor.current, 16.dp)
+                    Text(actionLabel, Modifier.padding(start = if (actionIcon != null) 6.dp else 0.dp))
                 }
             }
             error?.let { Text(it, color = colors.error) }

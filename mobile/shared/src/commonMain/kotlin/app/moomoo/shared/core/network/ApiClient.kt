@@ -5,16 +5,17 @@ import io.ktor.client.call.body
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.plugins.HttpResponseValidator
 import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.plugins.timeout
 import io.ktor.client.plugins.ResponseException
 import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.request.forms.MultiPartFormDataContent
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -77,15 +78,19 @@ class ApiClient(
     ): T =
         http
             .post(path) {
+                contentType(ContentType.Application.Json)
+                setBody(body)
                 if (timeoutMillis != null) {
                     timeout {
                         requestTimeoutMillis = timeoutMillis
                         socketTimeoutMillis = timeoutMillis
                     }
                 }
-                contentType(ContentType.Application.Json)
-                setBody(body)
             }.body()
+
+    /** POST a multipart body with its generated boundary, using the normal API authentication. */
+    suspend inline fun <reified T> postForm(path: String, form: MultiPartFormDataContent): T =
+        http.post(path) { setBody(form) }.body()
 
     /** PATCH [body] as JSON to [path] and decode the response as [T]. */
     suspend inline fun <reified B, reified T> patch(

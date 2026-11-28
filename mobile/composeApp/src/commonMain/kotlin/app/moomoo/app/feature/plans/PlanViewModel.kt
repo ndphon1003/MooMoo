@@ -54,7 +54,10 @@ class PlanViewModel(
             val plan = plans.plan(planId)
             mutableState.update { current ->
                 val updated = current.copy(plan = plan, loadError = null)
-                val baseline = current.observingAfterVersion ?: return@update updated
+                val baseline = current.observingAfterVersion ?: (current.plan?.orderVersion ?: 0)
+                // Another buyer session may have successfully retried after our failed attempt.
+                // Clear obsolete generation errors on newer server versions, but not consent errors.
+                if (current.askingConsent) return@update updated
                 when (plan.orderObservationAfter(baseline)) {
                     OrderObservation.PROCESSING -> updated.copy(orderError = null)
                     OrderObservation.READY -> updated.copy(orderError = null, observingAfterVersion = null)
@@ -115,7 +118,10 @@ class PlanViewModel(
                 }
                 // Refresh immediately before POST: another buyer session may have already started.
                 val latest = reload() ?: return@launch
-                if (latest.orderAction() !in listOf(OrderAction.GENERATE, OrderAction.RETRY)) return@launch
+                if (latest.orderAction() !in listOf(OrderAction.GENERATE, OrderAction.RETRY)) {
+                    mutableState.update { it.copy(askingConsent = false, orderError = null) }
+                    return@launch
+                }
                 val previousVersion = latest.orderVersion ?: 0
                 baseline = previousVersion
                 mutableState.update { it.copy(observingAfterVersion = previousVersion) }
