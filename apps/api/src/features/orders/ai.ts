@@ -62,12 +62,13 @@ function mockOrder(data: OrderInput): Output {
       optionIds: referenced?.optionIds ?? [],
       isChanged: changed,
       sources: [
-        ...(changed ? previous.sources : []),
+        ...(changed && previous ? previous.sources : []),
         ...(referenced ? referenced.sources.map((entry) => ({ ...entry, sourceType: 'REFERENCE' as const })) : []),
         { messageId: message.id, sourceType: changed ? 'CHANGE' : 'REQUEST' },
       ],
     };
-    if (changed) lines.splice(lines.indexOf(previous), 1);
+    line.sources = [...new Map(line.sources.map((source) => [source.messageId, source])).values()];
+    if (changed && previous) lines.splice(lines.indexOf(previous), 1);
     lines.push(line);
   }
   return { lines, needsChoice };

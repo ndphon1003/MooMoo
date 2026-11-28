@@ -48,7 +48,7 @@ async function access(tx: Tx, userId: string, planId: string, write = false) {
 // JSON projection allows this code to run before that migration without inventing consent.
 async function requireConsent(tx: Tx, groupId: string) {
   const rows = await tx.$queryRaw<{ allowed: boolean | null }[]>`
-    SELECT (to_jsonb(g)->>'ai_consent') = 'true' AS allowed
+    SELECT (to_jsonb(g)->'ai_consent') = 'true'::jsonb AS allowed
     FROM groups g WHERE g.id = ${groupId}::uuid
   `;
   if (rows[0]?.allowed !== true) {
@@ -105,8 +105,11 @@ async function prepare(tx: Tx, userId: string, planId: string, menuId: string, t
   if (!catalog.length) throw badRequest('Menu has no available items');
   const members = await activeMembers(tx, plan.groupId);
   if (testMode) {
+    if (catalog.length > 200) throw badRequest('Too many menu items for preview');
     const ids = [plan.buyerMemberId, ...members.filter((m) => m.id !== plan.buyerMemberId).map((m) => m.id)];
-    return { data: fixtureChat(catalog, ids), cursor: null };
+    const data = fixtureChat(catalog, ids);
+    if (JSON.stringify(data).length > 100000) throw badRequest('Order AI input is too large');
+    return { data, cursor: null };
   }
   const messages = await tx.planMessage.findMany({
     where: { planId, type: 'USER' },
@@ -176,7 +179,10 @@ export async function generateOrder(userId: string, planId: string, body: unknow
   const testMode = testModeEnabled();
   const prepared = await transaction(async (tx) => {
     const snapshot = await prepare(tx, userId, planId, menuId, testMode);
-    if (previousId) await findOrder(tx, planId, previousId);
+    if (previousId) {
+      const previous = await findOrder(tx, planId, previousId);
+      if (previous.status === 'SUPERSEDED') throw conflict('Order is superseded');
+    }
     if (testMode) return { ...snapshot, orderId: null };
     const now = Date.now();
     await tx.order.updateMany({
@@ -243,6 +249,8 @@ export async function generateOrder(userId: string, planId: string, body: unknow
       await db.order.updateMany({
         where: { id: prepared.orderId, status: 'DRAFT', processingStatus: 'PROCESSING' },
         data: { processingStatus: 'FAILED' },
+      }).catch(() => {
+        // Preserve the original error; stale reservations are reclaimed on the next attempt.
       });
     }
     throw error;
@@ -259,7 +267,7 @@ async function findOrder(tx: Tx, planId: string, orderId: string) {
 function publicOrder(order: OrderRow, cursor: string | null) {
   return {
     ...order,
-    hasNewMessages: cursor !== null && cursor !== order.lastProcessedMessageId,
+    hasNewMessages: cursor !== order.lastProcessedMessageId,
     items: order.items.map((line) => ({
       ...line,
       unitPrice: line.unitPrice.toString(),
@@ -303,6 +311,21 @@ function optionIds(value: Prisma.JsonValue): string[] {
     }
     return option.id;
   });
+}
+
+function sameOptions(expected: CatalogItem['options'], value: Prisma.JsonValue) {
+  if (!Array.isArray(value) || value.length !== expected.length) return false;
+  return expected.every((option) =>
+    value.some((stored) =>
+      stored !== null &&
+      typeof stored === 'object' &&
+      !Array.isArray(stored) &&
+      stored.id === option.id &&
+      stored.name === option.name &&
+      stored.optionType === option.optionType &&
+      stored.additionalPrice === option.additionalPrice,
+    ),
+  );
 }
 
 async function refresh(tx: Tx, planId: string, orderId: string) {
@@ -425,7 +448,11 @@ export async function confirmOrder(userId: string, planId: string, orderId: stri
         catalog,
         members,
       );
-      if (current.unitPrice !== line.unitPrice || current.itemName !== line.itemName) {
+      if (
+        current.unitPrice !== line.unitPrice ||
+        current.itemName !== line.itemName ||
+        !sameOptions(current.selectedOptions, line.selectedOptions)
+      ) {
         throw conflict('Menu changed; regenerate the order');
       }
     }
