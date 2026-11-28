@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { badRequest, conflict, HttpError, notFound } from '@/lib/http';
 import { requireGroupMember } from '@/features/users';
-import { requireAiConsent } from '@/features/groups/consent';
+import { requireAiConsent } from '@/features/groups';
 import { buildOrder, fixtureChat, type OrderInput } from './ai';
 import { priceItem, type CatalogItem } from './pricing';
 import { assertCredentialFree } from './credential-guard';

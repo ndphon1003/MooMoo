@@ -85,9 +85,10 @@ function ownSources(line: Line) {
 
 function sizeChange(message: Message): Size | undefined {
   const text = normalizeName(message.content);
-  const match = /^(?:a )?(?:thoi )?(?:doi|sua|chuyen) (?:cua (?:toi|minh|to|em) )?(?:thanh |sang |len |xuong )?size (s|m|l|nho|vua|lon)(?: nha| nhe| di)?$/.exec(
-    text,
-  );
+  const match =
+    /^(?:a )?(?:thoi )?(?:doi|sua|chuyen) (?:cua (?:toi|minh|to|em) )?(?:thanh |sang |len |xuong )?size (s|m|l|nho|vua|lon)(?: nha| nhe| di)?$/.exec(
+      text,
+    );
   if (!match) return;
   if (match[1] === 's' || match[1] === 'nho') return 's';
   if (match[1] === 'm' || match[1] === 'vua') return 'm';
@@ -108,7 +109,9 @@ function reconcileSizeChanges(data: OrderInput, output: Output) {
     }
     const own = output.lines.filter((line) => line.memberId === message.memberId);
     const earlier = own.filter((line) =>
-      ownSources(line).some((source) => source.sourceType === 'REQUEST' && (index.get(source.messageId) ?? i) < i),
+      ownSources(line).some(
+        (source) => source.sourceType === 'REQUEST' && (index.get(source.messageId) ?? i) < i,
+      ),
     );
     const sized = earlier.filter((line) =>
       catalog.get(line.menuItemId)?.options.some((option) => option.optionType === 'SIZE'),
@@ -122,7 +125,9 @@ function reconcileSizeChanges(data: OrderInput, output: Output) {
     const item = target && catalog.get(target.menuItemId);
     const selected = item && sizeIds(item, size);
     const safe =
-      target && item && selected &&
+      target &&
+      item &&
+      selected &&
       !otherChoice &&
       target.quantity === 1 &&
       own.every((line) => earlier.includes(line)) &&

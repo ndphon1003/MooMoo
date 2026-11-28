@@ -194,12 +194,21 @@ describe('explicit catalog and temporal reconciliation', () => {
       members: members.map((member, i) => ({ id: member, name: 'Member ' + i })),
       messages: [
         { id: 'm1', memberId: members[2], content: 'Cho tôi Phindi Hạnh Nhân size nhỏ' },
-        { id: 'm2', memberId: members[0], content: 'Cho tôi giống ông nhưng size lớn, thêm một bánh mì que pate' },
+        {
+          id: 'm2',
+          memberId: members[0],
+          content: 'Cho tôi giống ông nhưng size lớn, thêm một bánh mì que pate',
+        },
         { id: 'm3', memberId: members[1], content: '1 Freeze trà xanh size vừa' },
         { id: 'm4', memberId: members[0], content: 'à thôi đổi của tôi thành size vừa' },
       ].map((message, i) => ({ ...message, createdAt: new Date(i * 1000).toISOString() })),
     };
-    const line = (member: number, item: number, optionIds: string[], messageId: string): Output['lines'][number] => ({
+    const line = (
+      member: number,
+      item: number,
+      optionIds: string[],
+      messageId: string,
+    ): Output['lines'][number] => ({
       memberId: members[member],
       menuItemId: id(item),
       quantity: 1,
@@ -215,33 +224,52 @@ describe('explicit catalog and temporal reconciliation', () => {
         line(0, 18, [], 'm2'),
         line(1, 12, [id(121)], 'm3'),
       ],
-      needsChoice: [{ memberId: members[0], sourceMessageId: 'm4', question: 'Cần xác nhận', candidateMenuItemIds: [] }],
+      needsChoice: [
+        { memberId: members[0], sourceMessageId: 'm4', question: 'Cần xác nhận', candidateMenuItemIds: [] },
+      ],
     };
     const fixed = reconcileExplicitRequests(data, output);
-    expect(fixed.lines.find((entry) => entry.memberId === members[0] && entry.menuItemId === id(14)))
-      .toMatchObject({
-        optionIds: [id(141)],
-        isChanged: true,
-        sources: [{ messageId: 'm2', sourceType: 'REQUEST' }, { messageId: 'm4', sourceType: 'CHANGE' }],
-      });
+    expect(
+      fixed.lines.find((entry) => entry.memberId === members[0] && entry.menuItemId === id(14)),
+    ).toMatchObject({
+      optionIds: [id(141)],
+      isChanged: true,
+      sources: [
+        { messageId: 'm2', sourceType: 'REQUEST' },
+        { messageId: 'm4', sourceType: 'CHANGE' },
+      ],
+    });
     expect(fixed.lines.find((entry) => entry.menuItemId === id(18))).toEqual(output.lines[2]);
     expect(fixed.lines[0]).toEqual(output.lines[0]);
     expect(fixed.needsChoice).toHaveLength(0);
-    expect(fixed.lines.reduce(
-      (sum, entry) => sum + priceItem(entry, data.catalog, members).unitPrice * BigInt(entry.quantity),
-      0n,
-    )).toBe(178000n);
+    expect(
+      fixed.lines.reduce(
+        (sum, entry) => sum + priceItem(entry, data.catalog, members).unitPrice * BigInt(entry.quantity),
+        0n,
+      ),
+    ).toBe(178000n);
 
     const ambiguous = structuredClone(output);
     ambiguous.lines.push(line(0, 12, [id(122)], 'm2'));
     const unresolved = reconcileExplicitRequests(data, ambiguous);
     expect(unresolved.needsChoice).toHaveLength(1);
-    expect(unresolved.lines.find((entry) => entry.memberId === members[0] && entry.menuItemId === id(14))?.optionIds)
-      .toEqual([id(142)]);
+    expect(
+      unresolved.lines.find((entry) => entry.memberId === members[0] && entry.menuItemId === id(14))
+        ?.optionIds,
+    ).toEqual([id(142)]);
 
-    const later = { ...data, messages: [...data.messages, {
-      id: 'm5', memberId: members[0], content: 'Thôi bỏ hết', createdAt: new Date(5000).toISOString(),
-    }] };
+    const later = {
+      ...data,
+      messages: [
+        ...data.messages,
+        {
+          id: 'm5',
+          memberId: members[0],
+          content: 'Thôi bỏ hết',
+          createdAt: new Date(5000).toISOString(),
+        },
+      ],
+    };
     expect(reconcileExplicitRequests(later, output).needsChoice).toHaveLength(1);
   });
 });
