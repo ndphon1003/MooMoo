@@ -196,7 +196,10 @@ describe('Bedrock order review', () => {
       expect.arrayContaining([
         expect.objectContaining({ sourceMessageId: 'highlands-9' }),
         expect.objectContaining({ sourceMessageId: 'highlands-5' }),
-        expect.objectContaining({ sourceMessageId: 'highlands-10', candidateMenuItemIds: [id(14), id(15), id(16)] }),
+        expect.objectContaining({
+          sourceMessageId: 'highlands-10',
+          candidateMenuItemIds: [id(14), id(15), id(16)],
+        }),
       ]),
     );
   });

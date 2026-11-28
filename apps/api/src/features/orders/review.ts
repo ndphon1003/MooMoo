@@ -136,7 +136,12 @@ export function validateReview(data: OrderInput, raw: unknown): Output {
   function confirm(messageId: string, memberId: string, question: string, candidates: string[] = []) {
     if (unresolved.has(messageId)) return;
     if (output.needsChoice.length >= 100) invalidReview('coverage');
-    output.needsChoice.push({ memberId, sourceMessageId: messageId, question, candidateMenuItemIds: candidates });
+    output.needsChoice.push({
+      memberId,
+      sourceMessageId: messageId,
+      question,
+      candidateMenuItemIds: candidates,
+    });
     unresolved.add(messageId);
   }
 
@@ -257,7 +262,9 @@ export function validateReview(data: OrderInput, raw: unknown): Output {
         line.sources.some(
           (source) =>
             source.sourceType !== 'REFERENCE' &&
-            other.sources.some((entry) => entry.sourceType !== 'REFERENCE' && entry.messageId === source.messageId),
+            other.sources.some(
+              (entry) => entry.sourceType !== 'REFERENCE' && entry.messageId === source.messageId,
+            ),
         )
       ) {
         duplicate.add(line);
@@ -311,7 +318,11 @@ export function validateReview(data: OrderInput, raw: unknown): Output {
       }
     }
     if (output.needsChoice.length >= 100) invalidReview('coverage');
-    confirm(message.id, message.memberId, 'Vui lòng xác nhận nội dung đặt, đổi hoặc hủy món trong tin nhắn này.');
+    confirm(
+      message.id,
+      message.memberId,
+      'Vui lòng xác nhận nội dung đặt, đổi hoặc hủy món trong tin nhắn này.',
+    );
   }
 
   return output;

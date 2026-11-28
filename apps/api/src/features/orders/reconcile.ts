@@ -19,7 +19,10 @@ type Line = Output['lines'][number];
 
 function simpleRequest(message: Message): Request | undefined {
   const text = normalizeName(message.content);
-  const match = /^(cho (?:minh|toi|to|em)(?: them)?|them(?: cho (?:minh|toi|to|em))?|(?:minh|toi|to|em) (?:lay|goi|dat|them)) (\d{1,3}) (.+)$/.exec(text);
+  const match =
+    /^(cho (?:minh|toi|to|em)(?: them)?|them(?: cho (?:minh|toi|to|em))?|(?:minh|toi|to|em) (?:lay|goi|dat|them)) (\d{1,3}) (.+)$/.exec(
+      text,
+    );
   if (!match) return;
   const quantity = Number(match[2]);
   if (quantity < 1 || quantity > 100) return;
@@ -63,7 +66,9 @@ function copyRequest(message: Message, members: OrderInput['members']) {
 
 function nonOrder(message: Message) {
   const text = normalizeName(message.content);
-  return /^(?:moi nguoi uong gi(?: minh dang o quan ne)?|(?:tam )?may gio moi nguoi ve|chao moi nguoi|cam on)$/.test(text);
+  return /^(?:moi nguoi uong gi(?: minh dang o quan ne)?|(?:tam )?may gio moi nguoi ve|chao moi nguoi|cam on)$/.test(
+    text,
+  );
 }
 
 function sizeIds(item: CatalogItem, size: Size | undefined) {
@@ -89,7 +94,9 @@ export function reconcileExplicitRequests(data: OrderInput, reviewed: Output): O
     const earlier = copy ? (histories.get(copy.memberId) ?? []).filter((entry) => !nonOrder(entry)) : [];
     const original = earlier.length === 1 ? simpleRequest(earlier[0]) : undefined;
     const reference = copy && original?.quantity === 1 ? earlier[0] : undefined;
-    const request = direct ?? (copy && reference && original ? { ...original, size: copy.size ?? original.size } : undefined);
+    const request =
+      direct ??
+      (copy && reference && original ? { ...original, size: copy.size ?? original.size } : undefined);
     const history = histories.get(message.memberId) ?? [];
     history.push(message);
     histories.set(message.memberId, history);
@@ -152,8 +159,12 @@ export function reconcileExplicitRequests(data: OrderInput, reviewed: Output): O
     } else {
       const ids = options.map((entry) => entry.id).slice(0, 20);
       // Existing correct ambiguity already carries the original context; keep its wording.
-      if (!current && existingChoices.length === 1 &&
-          JSON.stringify([...existingChoices[0].candidateMenuItemIds].sort()) === JSON.stringify([...ids].sort())) {
+      if (
+        !current &&
+        existingChoices.length === 1 &&
+        JSON.stringify([...existingChoices[0].candidateMenuItemIds].sort()) ===
+          JSON.stringify([...ids].sort())
+      ) {
         continue;
       }
       if (output.needsChoice.length - existingChoices.length >= 100) continue;
@@ -162,8 +173,12 @@ export function reconcileExplicitRequests(data: OrderInput, reviewed: Output): O
       output.needsChoice.push({
         memberId: message.memberId,
         sourceMessageId: message.id,
-        question: 'Vui lòng xác nhận ' + request.quantity + ' món và biến thể/size' +
-          (request.size ? ' ' + request.size.toUpperCase() : '') + ' trong tin nhắn này.',
+        question:
+          'Vui lòng xác nhận ' +
+          request.quantity +
+          ' món và biến thể/size' +
+          (request.size ? ' ' + request.size.toUpperCase() : '') +
+          ' trong tin nhắn này.',
         candidateMenuItemIds: ids,
       });
     }
@@ -183,8 +198,12 @@ export function reconcileExplicitRequests(data: OrderInput, reviewed: Output): O
       if (!match || Number(match[2]) !== line.quantity) return true;
       const cancelled = candidates(data.catalog, match[1]);
       const kept = candidates(data.catalog, match[3]);
-      return !(cancelled.length === 1 && kept.length === 1 &&
-        cancelled[0].id !== line.menuItemId && kept[0].id === line.menuItemId);
+      return !(
+        cancelled.length === 1 &&
+        kept.length === 1 &&
+        cancelled[0].id !== line.menuItemId &&
+        kept[0].id === line.menuItemId
+      );
     });
     line.isChanged = ownSources(line).some((source) => source.sourceType === 'CHANGE');
   }

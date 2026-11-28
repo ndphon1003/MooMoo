@@ -39,21 +39,42 @@ const menu = [
   food(18, 'Pate', 19000),
   drink(19, 'Phin Đen Đá', [29000, 35000, 39000]),
   drink(20, 'Bạc Xiu', [29000, 39000, 45000]),
-  ...['Trà Thạch Đào', 'Trà Thanh Đào', 'Trà Thạch Vải', 'Trà Xanh Đậu Đỏ'].map(
-    (name, i) => drink(21 + i, name, [45000, 55000, 65000]),
+  ...['Trà Thạch Đào', 'Trà Thanh Đào', 'Trà Thạch Vải', 'Trà Xanh Đậu Đỏ'].map((name, i) =>
+    drink(21 + i, name, [45000, 55000, 65000]),
   ),
-  ...['Caramel Phin Freeze', 'Cookies & Cream', 'Freeze Sô-Cô-La', 'Classic Phin Freeze'].map(
-    (name, i) => drink(25 + i, name, [55000, 65000, 69000]),
+  ...['Caramel Phin Freeze', 'Cookies & Cream', 'Freeze Sô-Cô-La', 'Classic Phin Freeze'].map((name, i) =>
+    drink(25 + i, name, [55000, 65000, 69000]),
   ),
-  ...['Mousse Cacao', 'Phô Mai Chanh Dây', 'Passion Fruit Cheese Cake', 'Bánh Su Kem',
-    'Phô Mai Caramel', 'Tiramisu', 'Sô-Cô-La Highlands', 'Mousse Đào', 'Sữa Chua Phô Mai',
-    'Gà Phô Mai', 'Bò xốt phô mai', 'Combo Chuyển Trò'].map(
-    (name, i) => food(30 + i, name, [35000,29000,29000,29000,35000,35000,35000,35000,39000,19000,25000,69000][i]),
+  ...[
+    'Mousse Cacao',
+    'Phô Mai Chanh Dây',
+    'Passion Fruit Cheese Cake',
+    'Bánh Su Kem',
+    'Phô Mai Caramel',
+    'Tiramisu',
+    'Sô-Cô-La Highlands',
+    'Mousse Đào',
+    'Sữa Chua Phô Mai',
+    'Gà Phô Mai',
+    'Bò xốt phô mai',
+    'Combo Chuyển Trò',
+  ].map((name, i) =>
+    food(
+      30 + i,
+      name,
+      [35000, 29000, 29000, 29000, 35000, 35000, 35000, 35000, 39000, 19000, 25000, 69000][i],
+    ),
   ),
 ];
 function scenario() {
   const data = fixtureChat(menu, members);
-  const line = (member: number, item: number, quantity: number, option: number, message: number): Output['lines'][number] => ({
+  const line = (
+    member: number,
+    item: number,
+    quantity: number,
+    option: number,
+    message: number,
+  ): Output['lines'][number] => ({
     memberId: members[member],
     menuItemId: id(item),
     quantity,
@@ -97,10 +118,15 @@ describe('explicit catalog and temporal reconciliation', () => {
     });
     expect(fixed.lines.find((line) => line.menuItemId === id(18))?.quantity).toBe(1);
     expect(fixed.lines.find((line) => line.memberId === members[2])?.isChanged).toBe(false);
-    expect(fixed.needsChoice).toEqual(expect.arrayContaining([
-      expect.objectContaining({ sourceMessageId: 'highlands-8' }),
-      expect.objectContaining({ sourceMessageId: 'highlands-10', candidateMenuItemIds: [id(14), id(15), id(16)] }),
-    ]));
+    expect(fixed.needsChoice).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sourceMessageId: 'highlands-8' }),
+        expect.objectContaining({
+          sourceMessageId: 'highlands-10',
+          candidateMenuItemIds: [id(14), id(15), id(16)],
+        }),
+      ]),
+    );
     expect(fixed.needsChoice).toHaveLength(2);
     const subtotal = fixed.lines.reduce(
       (sum, line) => sum + priceItem(line, data.catalog, members).unitPrice * BigInt(line.quantity),
@@ -135,8 +161,9 @@ describe('explicit catalog and temporal reconciliation', () => {
       ],
     });
     const fixed = reconcileExplicitRequests(data, output);
-    expect(fixed.lines.find((line) => line.memberId === members[1] && line.menuItemId === id(10)))
-      .toMatchObject({ optionIds: [id(102)] });
+    expect(
+      fixed.lines.find((line) => line.memberId === members[1] && line.menuItemId === id(10)),
+    ).toMatchObject({ optionIds: [id(102)] });
   });
 
   it('does not restore an earlier request after a later uncertain update', () => {
@@ -156,8 +183,8 @@ describe('explicit catalog and temporal reconciliation', () => {
     data.catalog = [...data.catalog, food(99, 'Patê', 21000)];
     const fixed = reconcileExplicitRequests(data, output);
     expect(fixed.lines.some((line) => line.menuItemId === id(18))).toBe(false);
-    expect(fixed.needsChoice.find((entry) => entry.sourceMessageId === 'highlands-9')?.candidateMenuItemIds).toEqual([
-      id(18), id(99),
-    ]);
+    expect(
+      fixed.needsChoice.find((entry) => entry.sourceMessageId === 'highlands-9')?.candidateMenuItemIds,
+    ).toEqual([id(18), id(99)]);
   });
 });
