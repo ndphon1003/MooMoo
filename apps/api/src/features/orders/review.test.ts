@@ -124,6 +124,23 @@ describe('Bedrock order review', () => {
     expect(() => validateReview(noSize.data, noSize.reviewed)).toThrow('Order AI review is incomplete');
   });
 
+  it('derives change flags from validated own sources without an extra AI call', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    const { data, expected, reviewed } = scenario();
+    for (const line of reviewed.lines) line.isChanged = !line.isChanged;
+    send.mockResolvedValueOnce(response('build_order', expected));
+    send.mockResolvedValueOnce(response('review_order', reviewed));
+    await expect(buildOrder(data)).resolves.toEqual({ provider: 'bedrock', output: expected });
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('still rejects an invalid CHANGE source even when the flag can be derived', () => {
+    const { data, reviewed } = scenario();
+    const changed = reviewed.lines.find((line) => line.isChanged)!;
+    changed.sources.push({ messageId: 'highlands-3', sourceType: 'CHANGE' });
+    expect(() => validateReview(data, reviewed)).toThrow('inconsistent: source');
+  });
+
   it('repairs invalid coverage with one additional bounded review', async () => {
     vi.stubEnv('AI_PROVIDER', 'bedrock');
     const { data, expected, reviewed } = scenario();

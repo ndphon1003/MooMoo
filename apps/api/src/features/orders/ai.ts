@@ -131,7 +131,10 @@ export async function buildOrder(data: OrderInput) {
     }
 
     const draft = parseOutput(await infer('build_order', orderPrompt, outputSchema, data));
-    const reviewed = await infer('review_order', reviewPrompt, reviewSchema, { ...data, proposedOrder: draft });
+    const reviewed = await infer('review_order', reviewPrompt, reviewSchema, {
+      ...data,
+      proposedOrder: draft,
+    });
     try {
       return { output: validateReview(data, reviewed), provider };
     } catch (error) {
@@ -140,14 +143,14 @@ export async function buildOrder(data: OrderInput) {
       const repairPrompt = reviewPrompt + `
 # Sửa lần cuối
 Kết quả đối soát trước bị backend từ chối. validationReason là mã lỗi cố định:
-schema = sai cấu trúc; source = sai nguồn hoặc thành viên; change_flag = isChanged không khớp CHANGE;
+schema = sai cấu trúc; source = sai nguồn hoặc thành viên;
 reference = nguồn tham chiếu thiếu/sai thời điểm; coverage = thiếu hoặc sai trạng thái tin nhắn;
 size = size yêu cầu không khớp option. Đọc lại chat và catalog, sửa tất cả lỗi, trả toàn bộ kết quả.
 Nếu món/size không có trong catalog, chuyển yêu cầu sang needsChoice, không bỏ qua hay đoán.
 `;
       const repaired = await infer('review_order', repairPrompt, reviewSchema, {
         ...data,
-        proposedOrder: draft,
+        proposedOrder: reviewSchema.safeParse(reviewed).success ? reviewed : draft,
         validationReason: error.reason,
       });
       return { output: validateReview(data, repaired), provider };

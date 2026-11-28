@@ -80,14 +80,15 @@ lines: tối đa 200, mỗi dòng có memberId, menuItemId (UUID), quantity (int
 optionIds (UUID array tối đa 20), note (string tối đa 500 hoặc null), isChanged (boolean),
 sources (1–40 {messageId, sourceType: REQUEST | CHANGE | REFERENCE}, không trùng messageId).
 REQUEST/CHANGE phải là tin của memberId; REFERENCE phải có trước tin yêu cầu tham chiếu.
-isChanged chỉ true khi có CHANGE thực sự của chính dòng đó.
+isChanged do backend tính lại từ sources: true nếu có CHANGE của chính dòng đó.
+Phân loại CHANGE chính xác vẫn bắt buộc; không dùng CHANGE cho món được giữ nguyên.
 needsChoice: tối đa 100, mỗi phần tử chỉ có memberId (UUID), sourceMessageId (string),
 question (1–500 ký tự), candidateMenuItemIds (UUID array tối đa 20, không trùng).
 coverage: mỗi phần tử chỉ gồm messageId, disposition và relatedMessageId (string hoặc null).
 Không thêm trường ngoài schema. Mảng rỗng dùng []. Kiểm tra lại cả 3 mảng trước khi gọi tool.
 `;
 
-type ReviewReason = 'schema' | 'source' | 'change_flag' | 'reference' | 'coverage' | 'size';
+type ReviewReason = 'schema' | 'source' | 'reference' | 'coverage' | 'size';
 
 export class InvalidReviewError extends HttpError {
   constructor(readonly reason: ReviewReason) {
@@ -109,13 +110,12 @@ export function validateReview(data: OrderInput, raw: unknown): Output {
   for (const line of output.lines) {
     const own = line.sources.filter((source) => source.sourceType !== 'REFERENCE');
     if (!own.length) invalidReview('source');
-    if (line.isChanged !== own.some((source) => source.sourceType === 'CHANGE')) {
-      invalidReview('change_flag');
-    }
     for (const source of own) {
       if (messages.get(source.messageId)?.memberId !== line.memberId) invalidReview('source');
       represented.add(source.messageId);
     }
+    // The flag is derived metadata. Source classification remains the model's responsibility.
+    line.isChanged = own.some((source) => source.sourceType === 'CHANGE');
     for (const source of line.sources.filter((entry) => entry.sourceType === 'REFERENCE')) {
       const reference = messages.get(source.messageId);
       if (
