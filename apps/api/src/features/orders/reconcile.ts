@@ -1,6 +1,7 @@
+import { HttpError } from '@/lib/http';
 import type { OrderInput, Message } from './ai';
 import type { CatalogItem } from './pricing';
-import { parseOutput, type Output } from './schema';
+import { capacityExceeded, MAX_ORDER_AMBIGUITIES, MAX_ORDER_LINES, MAX_ORDER_SOURCES, parseOutput, type Output } from './schema';
 
 // High precision only: retain the AI review for language outside these restricted patterns.
 export function normalizeName(value: string) {
@@ -134,7 +135,7 @@ function reconcileSizeChanges(data: OrderInput, output: Output) {
       linked.every((line) => line === target) &&
       (!linked.length || linked.length === 1) &&
       target.sources.every((source) => (index.get(source.messageId) ?? i + 1) <= i) &&
-      (target.sources.some((source) => source.messageId === message.id) || target.sources.length < 40);
+      (target.sources.some((source) => source.messageId === message.id) || target.sources.length < MAX_ORDER_SOURCES);
     if (safe && target && item && selected) {
       const nonSize = target.optionIds.filter((id) =>
         item.options.some((option) => option.id === id && option.optionType !== 'SIZE'),
@@ -148,7 +149,8 @@ function reconcileSizeChanges(data: OrderInput, output: Output) {
     }
     // Coverage may have marked the message as handled despite not identifying a target.
     // Keep confirmation mandatory, rather than silently pricing the old size as final.
-    if (!choices.length && output.needsChoice.length < 100) {
+    if (!choices.length) {
+      if (output.needsChoice.length >= MAX_ORDER_AMBIGUITIES) capacityExceeded();
       output.needsChoice.push({
         memberId: message.memberId,
         sourceMessageId: message.id,
@@ -321,6 +323,7 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
         )
       )
         continue;
+      if (output.needsChoice.length >= MAX_ORDER_AMBIGUITIES) capacityExceeded();
       output.needsChoice.push({
         memberId: message.memberId,
         sourceMessageId: message.id,
@@ -359,7 +362,7 @@ export function reconcileExplicitRequests(data: OrderInput, reviewed: Output): O
     if (related.length > 1 || related.some((line) => ownSources(line).length !== 1)) continue;
     if (!request) {
       if (output.needsChoice.some((entry) => entry.sourceMessageId === message.id)) continue;
-      if (output.needsChoice.length >= 100) continue;
+      if (output.needsChoice.length >= MAX_ORDER_AMBIGUITIES) capacityExceeded();
       output.lines = output.lines.filter((line) => !related.includes(line));
       output.needsChoice.push({
         memberId: message.memberId,
@@ -401,8 +404,8 @@ export function reconcileExplicitRequests(data: OrderInput, reviewed: Output): O
         ],
       };
       if (current) output.lines[output.lines.indexOf(current)] = line;
-      else if (output.lines.length < 200) output.lines.push(line);
-      else continue;
+      else if (output.lines.length < MAX_ORDER_LINES) output.lines.push(line);
+      else capacityExceeded();
       output.needsChoice = output.needsChoice.filter((entry) => entry.sourceMessageId !== message.id);
     } else {
       const ids = options.map((entry) => entry.id).slice(0, 20);
@@ -415,7 +418,7 @@ export function reconcileExplicitRequests(data: OrderInput, reviewed: Output): O
       ) {
         continue;
       }
-      if (output.needsChoice.length - existingChoices.length >= 100) continue;
+      if (output.needsChoice.length - existingChoices.length >= MAX_ORDER_AMBIGUITIES) capacityExceeded();
       output.lines = output.lines.filter((line) => line !== current);
       output.needsChoice = output.needsChoice.filter((entry) => entry.sourceMessageId !== message.id);
       output.needsChoice.push({
@@ -458,5 +461,34 @@ export function reconcileExplicitRequests(data: OrderInput, reviewed: Output): O
     line.isChanged = ownSources(line).some((source) => source.sourceType === 'CHANGE');
   }
   auditCompoundRequests(data, output);
+  return parseOutput(output);
+}
+
+// After deterministic repair, quarantine sized items without a selected size. Keep the
+// original own message and candidate so the buyer can explicitly select the option.
+export function requireGeneratedSizes(data: OrderInput, reviewed: Output): Output {
+  const output = structuredClone(reviewed);
+  const index = new Map(data.messages.map((message, i) => [message.id, i]));
+  const kept: Output['lines'] = [];
+  for (const line of output.lines) {
+    const item = data.catalog.find((entry) => entry.id === line.menuItemId);
+    const sizes = item?.options.filter((option) => option.optionType === 'SIZE') ?? [];
+    if (!sizes.length || sizes.some((option) => line.optionIds.includes(option.id))) {
+      kept.push(line);
+      continue;
+    }
+    const source = ownSources(line).sort((a, b) => (index.get(b.messageId) ?? -1) - (index.get(a.messageId) ?? -1))[0];
+    if (!source || !index.has(source.messageId)) {
+      throw new HttpError(422, 'invalid_ai_output', 'Missing source for sized item');
+    }
+    if (output.needsChoice.length >= MAX_ORDER_AMBIGUITIES) capacityExceeded();
+    output.needsChoice.push({
+      memberId: line.memberId,
+      sourceMessageId: source.messageId,
+      question: 'Vui lòng xác nhận size của ' + item!.name.slice(0, 400) + ' (số lượng ' + line.quantity + ').',
+      candidateMenuItemIds: [line.menuItemId],
+    });
+  }
+  output.lines = kept;
   return parseOutput(output);
 }

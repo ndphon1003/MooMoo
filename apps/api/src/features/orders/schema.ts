@@ -3,6 +3,13 @@ import { badRequest, HttpError } from '@/lib/http';
 import { assertCredentialFree } from './credential-guard';
 
 export const uuid = z.string().uuid();
+export const MAX_ORDER_LINES = 200;
+export const MAX_ORDER_AMBIGUITIES = 100;
+export const MAX_ORDER_SOURCES = 40;
+
+export function capacityExceeded(): never {
+  throw new HttpError(422, 'order_capacity_exceeded', 'Order exceeds reconciliation capacity; select a shorter history or use a new plan');
+}
 const source = z
   .object({
     messageId: z.string().min(1).max(80),
@@ -49,11 +56,11 @@ export const outputSchema = z
     lines: z
       .array(
         itemInput.extend({
-          sources: z.array(source).min(1).max(40),
+          sources: z.array(source).min(1).max(MAX_ORDER_SOURCES),
           isChanged: z.boolean(),
         }),
       )
-      .max(200),
+      .max(MAX_ORDER_LINES),
     needsChoice: z
       .array(
         z
@@ -65,7 +72,7 @@ export const outputSchema = z
           })
           .strict(),
       )
-      .max(100),
+      .max(MAX_ORDER_AMBIGUITIES),
   })
   .strict();
 

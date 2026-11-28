@@ -379,10 +379,32 @@ export async function getOrder(userId: string, planId: string, orderId: string) 
   });
 }
 
+async function requireCurrentDraft(tx: Tx, order: OrderRow) {
+  const newer = await tx.order.findFirst({
+    where: {
+      planId: order.planId,
+      version: { gt: order.version },
+      OR: [
+        { status: 'CONFIRMED' },
+        {
+          status: 'DRAFT',
+          OR: [
+            { processingStatus: 'READY' },
+            { processingStatus: { in: ['PENDING', 'PROCESSING'] }, updatedAt: { gte: new Date(Date.now() - ORDER_RESERVATION_TTL_MS) } },
+          ],
+        },
+      ],
+    },
+    select: { id: true },
+  });
+  if (newer) throw conflict('A newer order exists; refresh the order', 'stale_order_version');
+}
+
 async function editable(tx: Tx, userId: string, planId: string, orderId: string) {
   const { plan } = await access(tx, userId, planId, true);
   const order = await findOrder(tx, planId, orderId);
   if (order.status !== 'DRAFT' || order.processingStatus !== 'READY') throw conflict('Order is not editable');
+  await requireCurrentDraft(tx, order);
   if (await tx.bill.count({ where: { orderId } })) throw conflict('Order already has a bill');
   return { plan, order };
 }
@@ -464,6 +486,15 @@ export async function updateItem(
       catalog,
       members.map((m) => m.id),
     );
+    if (data.memberId !== old.memberId) {
+      if (order.ambiguities.some((entry) => entry.orderItemId === itemId && entry.status === 'OPEN')) {
+        throw conflict('Resolve linked choices before transferring the item');
+      }
+      // Manual reassignment is not a chat request from the new owner. Detach old sources
+      // and historical resolved choices, retaining the choice's original audit record.
+      await tx.orderItemSource.deleteMany({ where: { orderItemId: itemId } });
+      await tx.orderAmbiguity.updateMany({ where: { orderId, orderItemId: itemId }, data: { orderItemId: null } });
+    }
     await tx.orderItem.update({ where: { id: itemId }, data: { ...data, isChanged: true } });
     return refresh(tx, planId, orderId);
   });
@@ -608,22 +639,7 @@ export async function confirmOrder(userId: string, planId: string, orderId: stri
     const cursor = (await latestMessage(tx, planId))?.id ?? null;
     if (order.status === 'CONFIRMED') return publicOrder(order, cursor);
     if (order.status !== 'DRAFT' || order.processingStatus !== 'READY') throw conflict('Order is not ready');
-    const newer = await tx.order.findFirst({
-      where: {
-        planId,
-        version: { gt: order.version },
-        status: 'DRAFT',
-        OR: [
-          { processingStatus: 'READY' },
-          {
-            processingStatus: { in: ['PENDING', 'PROCESSING'] },
-            updatedAt: { gte: new Date(Date.now() - ORDER_RESERVATION_TTL_MS) },
-          },
-        ],
-      },
-      select: { id: true },
-    });
-    if (newer) throw conflict('A newer draft exists; refresh the order', 'stale_order_version');
+    await requireCurrentDraft(tx, order);
     assertCredentialFree(order);
     if (!order.items.length || order.ambiguities.some((a) => a.status === 'OPEN')) {
       throw conflict('Order is empty or has unresolved choices');
@@ -634,7 +650,17 @@ export async function confirmOrder(userId: string, planId: string, orderId: stri
       throw conflict('Ready menus changed; regenerate the order');
     }
     const members = (await activeMembers(tx, plan.groupId)).map((m) => m.id);
+    const sourceIds = [...new Set(order.items.flatMap((line) => line.sources.map((source) => source.messageId)))];
+    const sources = await tx.planMessage.findMany({
+      where: { planId, type: 'USER', id: { in: sourceIds } },
+      select: { id: true, senderMemberId: true },
+    });
+    const sourceMembers = new Map(sources.map((source) => [source.id, source.senderMemberId]));
     for (const line of order.items) {
+      if (line.sources.some((source) => !sourceMembers.has(source.messageId) ||
+        (source.sourceType !== 'REFERENCE' && sourceMembers.get(source.messageId) !== line.memberId))) {
+        throw conflict('Invalid stored item sources; regenerate or correct the item', 'invalid_order_sources');
+      }
       const current = priceItem(
         input(itemInput, {
           memberId: line.memberId,
@@ -718,8 +744,31 @@ export async function merchantView(userId: string, planId: string, orderId: stri
     const order = await findOrder(tx, planId, orderId);
     if (order.status !== 'CONFIRMED') throw conflict('Only confirmed orders have a merchant view');
     assertCredentialFree(order);
+    const menuItems = await tx.menuItem.findMany({
+      where: {
+        id: { in: order.items.flatMap((line) => line.menuItemId ? [line.menuItemId] : []) },
+        menuId: { in: linkedMenus(order) },
+      },
+      select: { id: true, menu: { select: { id: true, merchantName: true } } },
+    });
+    const menuByItem = new Map(menuItems.map((item) => [item.id, item.menu]));
+    const groups = new Map<string, { menuId: string; merchantName: string | null; items: OrderRow['items'] }>();
+    for (const line of order.items) {
+      const menu = line.menuItemId && menuByItem.get(line.menuItemId);
+      if (!menu) throw conflict('Merchant of an order item cannot be verified', 'merchant_unresolved');
+      const group = groups.get(menu.id) ?? { menuId: menu.id, merchantName: menu.merchantName, items: [] };
+      group.items.push(line);
+      groups.set(menu.id, group);
+    }
+    const menuGroups = [...groups.values()].sort((a, b) => a.menuId.localeCompare(b.menuId)).map(({ items, ...menu }) => ({
+      ...menu,
+      lines: merchantLines(items),
+      subtotal: items.reduce((sum, line) => sum + line.unitPrice * BigInt(line.quantity), 0n).toString(),
+    }));
+    assertCredentialFree(menuGroups);
     return {
       orderId,
+      menuGroups,
       lines: merchantLines(order.items),
       subtotal: order.items
         .reduce((sum, line) => sum + line.unitPrice * BigInt(line.quantity), 0n)

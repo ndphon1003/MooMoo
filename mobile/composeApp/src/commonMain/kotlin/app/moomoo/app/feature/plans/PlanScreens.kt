@@ -193,6 +193,8 @@ fun PlanScreen(
                             orderAction == OrderAction.WAIT -> "Trợ lý đang xử lý, app sẽ tự cập nhật."
                             orderAction == OrderAction.RETRY -> "Lần lên đơn trước chưa thành công."
                             orderAction == OrderAction.CHECK -> "Chưa có trạng thái xử lý từ máy chủ."
+                            plan.stage == "ORDER_CONFIRMED" && plan.orderProcessingStatus == "FAILED" ->
+                                "Lần lên đơn mới chưa thành công. Đơn đã xác nhận vẫn được giữ."
                             else -> null
                         },
                         glyph = if (noMenu) MooGlyph.Menu else MooGlyph.Bowl,

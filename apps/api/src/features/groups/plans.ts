@@ -10,7 +10,22 @@ export function createPlanInput(body: Record<string, unknown>) {
   return parseGroupInput(planInput, body, 'Invalid plan');
 }
 
-const planSelect = {
+// The active stage ignores failed/expired drafts; the latest attempt remains visible separately.
+export function stageOrderWhere(): Prisma.OrderWhereInput {
+  return {
+    OR: [
+      { status: 'CONFIRMED' },
+      {
+        status: 'DRAFT',
+        OR: [
+          { processingStatus: 'READY' },
+          { processingStatus: { in: ['PENDING', 'PROCESSING'] }, updatedAt: { gte: new Date(Date.now() - ORDER_RESERVATION_TTL_MS) } },
+        ],
+      },
+    ],
+  };
+}
+const planSelect = () => ({
   id: true,
   groupId: true,
   createdByMemberId: true,
@@ -25,7 +40,7 @@ const planSelect = {
     take: 1,
   },
   orders: {
-    where: { status: { not: 'SUPERSEDED' } },
+    where: stageOrderWhere(),
     orderBy: { version: 'desc' },
     select: { id: true, version: true, status: true, processingStatus: true, updatedAt: true },
     take: 1,
@@ -34,9 +49,9 @@ const planSelect = {
     where: { status: { in: ['DRAFT', 'CONFIRMED'] } },
     select: { status: true },
   },
-} satisfies Prisma.PlanSelect;
+} satisfies Prisma.PlanSelect);
 
-type PlanRow = Prisma.PlanGetPayload<{ select: typeof planSelect }>;
+type PlanRow = Prisma.PlanGetPayload<{ select: ReturnType<typeof planSelect> }>;
 type ActivityDb = {
   [Table in 'menu' | 'planMenuImage' | 'order' | 'bill' | 'paymentRequest' | 'planMessage']: Pick<
     Prisma.TransactionClient[Table],
@@ -104,7 +119,7 @@ export async function createPlan(userId: string, groupId: string, body: Record<s
     await lockGroupChat(tx, groupId);
     const member = await requireGroupMember(userId, groupId, tx);
     if (input.clientRequestId) {
-      const existing = await tx.plan.findUnique({ where: { id: input.clientRequestId }, select: planSelect });
+      const existing = await tx.plan.findUnique({ where: { id: input.clientRequestId }, select: planSelect() });
       if (existing) {
         if (
           existing.groupId !== member.groupId ||
@@ -125,7 +140,7 @@ export async function createPlan(userId: string, groupId: string, body: Record<s
         createdByMemberId: member.id,
         buyerMemberId: member.id,
       },
-      select: planSelect,
+      select: planSelect(),
     });
     await appendGroupMessage(tx, {
       groupId,
@@ -149,7 +164,7 @@ export async function listPlans(userId: string, groupId: string) {
       await requireGroupMember(userId, groupId, tx);
       const rows = await tx.plan.findMany({
         where: { groupId },
-        select: planSelect,
+        select: planSelect(),
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       });
       const activity = await activityByPlan(
@@ -171,7 +186,7 @@ export async function activePlans(groupIds: string[]) {
   if (!groupIds.length) return [];
   const rows = await db.plan.findMany({
     where: { groupId: { in: groupIds }, status: 'ACTIVE' },
-    select: planSelect,
+    select: planSelect(),
     orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
   });
   return rows.map((row) => ({
@@ -190,7 +205,7 @@ export async function getPlan(userId: string, planId: string) {
       const row = await tx.plan.findUnique({
         where: { id: planId },
         select: {
-          ...planSelect,
+          ...planSelect(),
           group: { select: { name: true, aiConsent: true } },
           _count: { select: { messages: { where: { type: 'USER' } } } },
         },
@@ -198,7 +213,18 @@ export async function getPlan(userId: string, planId: string) {
       if (!row) throw notFound('Plan not found');
       const member = await requireGroupMember(userId, row.groupId, tx);
       const activity = await activityByPlan(tx, [row.id]);
-      const order = row.orders[0];
+      const [order, confirmed] = await Promise.all([
+        tx.order.findFirst({
+          where: { planId, status: { not: 'SUPERSEDED' } },
+          orderBy: { version: 'desc' },
+          select: { id: true, version: true, status: true, processingStatus: true, updatedAt: true },
+        }),
+        tx.order.findFirst({
+          where: { planId, status: 'CONFIRMED' },
+          orderBy: { version: 'desc' },
+          select: { id: true, version: true },
+        }),
+      ]);
       const expired =
         order?.status === 'DRAFT' &&
         ['PENDING', 'PROCESSING'].includes(order.processingStatus) &&
@@ -210,6 +236,8 @@ export async function getPlan(userId: string, planId: string) {
         canChangeAiConsent: member.role === 'OWNER',
         myMemberId: member.id,
         userMessageCount: row._count.messages,
+        confirmedOrderId: confirmed?.id ?? null,
+        confirmedOrderVersion: confirmed?.version ?? null,
         orderId: order?.id ?? null,
         orderVersion: order?.version ?? null,
         orderStatus: order?.status ?? null,

@@ -45,3 +45,8 @@ reported as FAILED on read without a database write; the next generation reclaim
 polls Plan detail, including after uncertain POST outcomes, and does not automatically re-submit.
 The generation POST is still synchronous; Android uses a separate 180-second request/socket budget
 for it while normal requests retain the existing 15-second request timeout.
+
+The latest generation attempt is separate from the active plan stage. FAILED or expired drafts do
+not mask an earlier confirmed order. `confirmedOrderId` and `confirmedOrderVersion` identify the
+current official order, even while a newer attempt is running or has failed. The existing orderId,
+orderVersion, orderStatus and orderProcessingStatus still describe the latest attempt for polling.

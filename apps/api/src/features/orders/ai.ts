@@ -7,7 +7,7 @@ import { outputSchema, parseOutput, type Output } from './schema';
 import type { CatalogItem } from './pricing';
 import { InvalidReviewError, repairInstructions, reviewPrompt, reviewSchema, validateReview } from './review';
 import { highlandsMessages, isHighlandsCatalog, mockHighlands } from './highlands-fixture';
-import { reconcileExplicitRequests } from './reconcile';
+import { reconcileExplicitRequests, requireGeneratedSizes } from './reconcile';
 
 export type Message = { id: string; memberId: string; content: string; createdAt: string };
 export type OrderInput = {
@@ -93,7 +93,7 @@ export async function buildOrder(
   const provider = process.env.AI_PROVIDER ?? 'bedrock';
   if (provider === 'mock') {
     const isHighlands = data.messages.length > 0 && data.messages.every((m) => m.id.startsWith('highlands-'));
-    const output = parseOutput(isHighlands ? mockHighlands(data) : mockOrder(data));
+    const output = requireGeneratedSizes(data, parseOutput(isHighlands ? mockHighlands(data) : mockOrder(data)));
     assertCredentialFree(output);
     return { output, provider };
   }
@@ -159,7 +159,7 @@ export async function buildOrder(
     const reviewPayload = { ...data, proposedOrder: draft };
     const reviewed = await infer('review_order', reviewPrompt, reviewSchema, reviewPayload);
     try {
-      return { output: reconcileExplicitRequests(data, validateReview(data, reviewed)), provider };
+      return { output: requireGeneratedSizes(data, reconcileExplicitRequests(data, validateReview(data, reviewed))), provider };
     } catch (error) {
       if (!(error instanceof InvalidReviewError)) throw error;
       // One repair attempt with a bounded, non-sensitive reason. Do not log raw output or fall back.
@@ -173,7 +173,7 @@ export async function buildOrder(
         proposedOrder,
         validationReason: error.reason,
       });
-      return { output: reconcileExplicitRequests(data, validateReview(data, repaired)), provider };
+      return { output: requireGeneratedSizes(data, reconcileExplicitRequests(data, validateReview(data, repaired))), provider };
     }
   } catch (error) {
     if (error instanceof HttpError) throw error;

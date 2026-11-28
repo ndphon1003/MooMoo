@@ -51,6 +51,8 @@ data class PlanDetail(
     val orderId: String? = null,
     val orderVersion: Int? = null,
     val orderProcessingStatus: String? = null,
+    val confirmedOrderId: String? = null,
+    val confirmedOrderVersion: Int? = null,
 )
 
 @Serializable

@@ -25,8 +25,10 @@ export function priceItem(line: ItemInput, catalog: CatalogItem[], memberIds: st
     if (!option) throw badRequest('Option does not belong to menu item');
     return option;
   });
-  if (options.filter((option) => option.optionType === 'SIZE').length > 1) {
-    throw badRequest('Select at most one size');
+  const selectedSizeCount = options.filter((option) => option.optionType === 'SIZE').length;
+  if (selectedSizeCount > 1) throw badRequest('Select at most one size');
+  if (item.options.some((option) => option.optionType === 'SIZE') && selectedSizeCount !== 1) {
+    throw badRequest('Explicitly select a size for this item', 'order_size_required');
   }
   const unitPrice = options.reduce(
     (sum, option) => sum + BigInt(option.additionalPrice),

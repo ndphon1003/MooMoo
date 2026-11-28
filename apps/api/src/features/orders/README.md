@@ -158,3 +158,15 @@ correct environment, regenerate Prisma client, deploy all updated API instances,
 The deployment script checks the legacy orders.menu_id column and blocks unapproved cutovers; it cannot
 make older binaries compatible with the multi-menu schema. Direct Prisma CLI bypasses the guard, so do not
 use it for a shared database during rollout. A fresh database and already-migrated databases need no flag.
+
+## Integrity rules
+
+Only the newest usable draft may be edited or confirmed; a failed/expired attempt does not block an
+older usable draft. Changing a line's member is a manual reassignment: old message sources are
+removed, resolved linked ambiguities detached, and open linked ambiguities must be resolved first.
+Confirmation validates existing source ownership and requires exactly one SIZE for sized menu items.
+AI lines missing a size after reconciliation become explicit choices; capacity exhaustion rejects
+generation with 422 order_capacity_exceeded instead of returning incomplete READY output.
+Merchant view includes menuGroups (menuId, merchantName, lines, subtotal) alongside the legacy flat
+lines and total. Group by stable menu ID, not unverified merchant labels; multiple menus from one shop
+remain separate sections. A missing menu association is rejected rather than guessed. No schema change.
