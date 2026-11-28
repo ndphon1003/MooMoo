@@ -20,6 +20,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,8 +51,7 @@ import app.moomoo.shared.feature.groups.GroupRepository
 
 /**
  * 04 Thông tin nhóm (GR-03 #98): the group's members and "Sao chép link mời". "+ Thêm" makes an
- * invite link too, since people join by link. The bill-assistant switch and "Rời nhóm" on the
- * design belong to later tasks and are not shown yet.
+ * invite link too, since people join by link. Only the owner can update the assistant setting.
  */
 @Composable
 fun GroupInfoScreen(
@@ -96,6 +96,30 @@ fun GroupInfoScreen(
                     if (i > 0) HorizontalDivider()
                     MemberRow(member, isMe = member.memberId == group.myMemberId)
                 }
+            }
+            SectionHeader("Trợ lý chia bill")
+            MooCard {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Cho phép đọc chat trong plan", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            if (group.role == "OWNER") "Trợ lý dùng tin nhắn trong từng plan để lên đơn."
+                            else "Chủ nhóm quản lý quyền đọc chat.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = group.aiConsent,
+                        onCheckedChange = vm::setAiConsent,
+                        enabled = group.role == "OWNER" && !state.loading && !state.savingAiConsent,
+                    )
+                }
+                state.consentError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
             SectionHeader("Khác")
             MooCard {

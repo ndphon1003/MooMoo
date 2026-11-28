@@ -8,7 +8,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -22,14 +25,20 @@ import app.moomoo.app.feature.debts.DebtsScreen
 import app.moomoo.app.feature.groups.CreateGroupSheet
 import app.moomoo.app.feature.groups.GroupInfoScreen
 import app.moomoo.app.feature.groups.GroupScreen
+import app.moomoo.app.feature.groups.GroupViewModel
 import app.moomoo.app.feature.groups.JoinGroupScreen
+import app.moomoo.app.feature.groups.StackedAvatars
 import app.moomoo.shared.feature.groups.InviteCode
+import app.moomoo.shared.feature.groups.GroupText
 import app.moomoo.shared.feature.home.HomeTask
 import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.navigation.compose.currentBackStackEntryAsState
-import app.moomoo.app.feature.orders.PlanChatTab
 import app.moomoo.app.feature.payments.TransferDoneScreen
 import app.moomoo.app.feature.plans.GroupChatScreen
+import app.moomoo.app.feature.plans.GroupChatDetails
+import app.moomoo.app.feature.plans.ChatMember
+import app.moomoo.app.feature.plans.ChatPlanPreview
+import app.moomoo.app.feature.plans.CreatePlanSheet
 import app.moomoo.app.feature.plans.PlanScreen
 import app.moomoo.app.feature.status.DevToolsScreen
 import app.moomoo.app.feature.users.LoginScreen
@@ -195,16 +204,63 @@ fun AppNavHost(
                 onOpenDebts = { nav.navigate(Route.Debts(groupId)) },
                 onOpenPlan = { planId -> nav.navigate(Route.Plan(planId)) },
                 onTransferDone = { nav.navigate(Route.TransferDone(DemoIds.PAYMENT)) },
+                createPlanSheet = { onDismiss, onCreated ->
+                    CreatePlanSheet(groupId, container.plans, onDismiss, onCreated)
+                },
             )
         }
         composable<Route.GroupChat> { entry ->
             val groupId = entry.toRoute<Route.GroupChat>().groupId
+            var switching by rememberSaveable { mutableStateOf(false) }
+            val groupVm: GroupViewModel = viewModel(key = "group-chat-header-$groupId") {
+                GroupViewModel(container.groups, groupId)
+            }
+            val groupState by groupVm.state.collectAsStateWithLifecycle()
+            val group = groupState.group
+            val canSwitch = session?.isDemo == true
+            LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                if (groupVm.state.value.group != null && !groupVm.state.value.loading) groupVm.load()
+            }
             GroupChatScreen(
                 groupId = groupId,
+                group = group?.let { detail ->
+                    GroupChatDetails(
+                        detail.name,
+                        detail.memberCount,
+                        detail.members.associate { it.memberId to ChatMember(it.userId, it.displayName, it.avatarKey) },
+                        detail.plans.associate { it.id to ChatPlanPreview(GroupText.stageLabel(it), it.messageCount, it.progress) },
+                    )
+                },
+                plans = container.plans,
+                formatTime = GroupText::chatTime,
+                chatDay = GroupText::chatDay,
                 onBack = { nav.popBackStack() },
-                onOpenPlan = { nav.navigate(Route.Plan(DemoIds.PLAN)) },
+                onOpenPlan = { nav.navigate(Route.Plan(it)) },
                 onOpenDebts = { nav.navigate(Route.Debts(groupId)) },
+                onSwitchAccount = if (canSwitch) { { switching = true } } else null,
+                onNewPlanCard = { groupVm.load() },
+                memberAvatars = {
+                    if (group != null) StackedAvatars(group.members, group.name, group.id, size = 22)
+                },
             )
+            if (switching && canSwitch) {
+                SwitchAccountSheet(
+                    auth = container.auth,
+                    demoPassword = container.demoPassword,
+                    currentUserId = session?.userId,
+                    onSwitched = {
+                        switching = false
+                        container.groups.clear()
+                        container.homeTasks.clear()
+                        // Re-enter with a fresh chat cursor, draft, and membership check for the new account.
+                        nav.navigate(Route.Home) { popUpTo(nav.graph.id) { inclusive = true } }
+                        nav.navigate(Route.Group(groupId))
+                        nav.navigate(Route.GroupChat(groupId))
+                    },
+                    onSignOut = { container.auth.signOut() },
+                    onDismiss = { switching = false },
+                )
+            }
         }
         composable<Route.GroupInfo> { entry ->
             GroupInfoScreen(
@@ -228,11 +284,14 @@ fun AppNavHost(
             val route = entry.toRoute<Route.Plan>()
             PlanScreen(
                 planId = route.planId,
+                plans = container.plans,
                 initialTab = route.tab,
+                setAiConsent = container.groups::setAiConsent,
+                formatTime = { GroupText.shortTime(it) },
+                stageLabel = GroupText::stageLabel,
                 onBack = { nav.popBackStack() },
-                chatTab = { openBills -> PlanChatTab(planId = route.planId, onOpenBills = openBills) },
-                billsTab = {
-                    BillsTab(planId = route.planId, onOpenDebts = { nav.navigate(Route.Debts(DemoIds.GROUP)) })
+                billsTab = { groupId ->
+                    BillsTab(planId = route.planId, onOpenDebts = { nav.navigate(Route.Debts(groupId)) })
                 },
             )
         }

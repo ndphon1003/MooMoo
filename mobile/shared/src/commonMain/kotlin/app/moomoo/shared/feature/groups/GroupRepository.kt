@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.serialization.Serializable
 
 /**
  * The signed-in member's groups (GR-01 #94, list for GR-02). [groups] is null until the first
@@ -55,6 +56,9 @@ class GroupRepository(
         return detail
     }
 
+    suspend fun setAiConsent(groupId: String, enabled: Boolean): Boolean =
+        api.patch<AiConsent, AiConsent>("api/groups/$groupId/ai-consent", AiConsent(enabled)).aiConsent
+
     /** Forget the list, e.g. when another member signs in on this phone. */
     fun clear() {
         _groups.value = null
@@ -101,3 +105,6 @@ class GroupRepository(
         return result
     }
 }
+
+@Serializable
+private data class AiConsent(val aiConsent: Boolean)

@@ -18,6 +18,8 @@ data class GroupUiState(
     val error: String? = null,
     /** The group is gone or the member left it: the screen offers only "back". */
     val notFound: Boolean = false,
+    val savingAiConsent: Boolean = false,
+    val consentError: String? = null,
 )
 
 /** GR-02 (#96): loads 02 Trang nhóm from `GET /api/groups/{id}`; [load] again to refresh. */
@@ -50,6 +52,24 @@ class GroupViewModel(
                         else -> it.copy(loading = false, error = "Không tải được nhóm. Kiểm tra kết nối rồi thử lại.")
                     }
                 }
+            }
+        }
+    }
+
+    fun setAiConsent(enabled: Boolean) {
+        val snapshot = state.value
+        if (snapshot.loading || snapshot.savingAiConsent || snapshot.group?.role != "OWNER") return
+        _state.update { it.copy(savingAiConsent = true, consentError = null) }
+        viewModelScope.launch {
+            try {
+                val saved = groups.setAiConsent(groupId, enabled)
+                _state.update { it.copy(group = it.group?.copy(aiConsent = saved)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.update { it.copy(consentError = "Chưa lưu được quyền đọc chat. Thử lại nhé.") }
+            } finally {
+                _state.update { it.copy(savingAiConsent = false) }
             }
         }
     }
