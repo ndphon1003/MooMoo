@@ -4,7 +4,7 @@ import { getGroup, planProgress } from './detail';
 const { mockDb } = vi.hoisted(() => ({
   mockDb: {
     user: { findUnique: vi.fn() },
-    groupMember: { findFirst: vi.fn() },
+    groupMember: { findFirst: vi.fn(), findMany: vi.fn() },
     plan: { findMany: vi.fn() },
     bill: { findMany: vi.fn() },
     paymentTransaction: { findMany: vi.fn() },
@@ -58,6 +58,7 @@ describe('group detail', () => {
         members: [vu, phon, thao],
       },
     });
+    mockDb.groupMember.findMany.mockResolvedValue([]);
     mockDb.plan.findMany.mockResolvedValue([]);
     mockDb.bill.findMany.mockResolvedValue([]);
     mockDb.paymentTransaction.findMany.mockResolvedValue([]);
@@ -189,6 +190,8 @@ describe('group detail', () => {
     mockDb.paymentReminder.findMany.mockResolvedValue([
       { id: 'r1', createdAt: at('10:30'), sender: vu, recipient: phon, paymentRequest: null },
     ]);
+    // Thảo joined by invite link after the group was created (GR-03).
+    mockDb.groupMember.findMany.mockResolvedValue([{ ...thao, joinedAt: at('08:30') }]);
 
     const group = await getGroup(me.id, groupId);
     expect(group).toMatchObject({
@@ -221,8 +224,15 @@ describe('group detail', () => {
       'PAYMENT',
       'BILL_CONFIRMED',
       'PLAN_CREATED',
+      'MEMBER_JOINED',
       'GROUP_CREATED',
     ]);
+    expect(group.activity[5]).toMatchObject({ actor: { displayName: 'Thảo' }, at: at('08:30') });
+    expect(mockDb.groupMember.findMany.mock.calls[0][0].where).toEqual({
+      groupId,
+      status: 'ACTIVE',
+      joinedAt: { gt: at('08:00') },
+    });
     expect(group.activity[2]).toMatchObject({
       actor: { displayName: 'Thảo' },
       counterpart: { displayName: 'Phôn' },

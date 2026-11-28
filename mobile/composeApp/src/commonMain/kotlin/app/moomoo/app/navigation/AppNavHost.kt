@@ -22,6 +22,10 @@ import app.moomoo.app.feature.debts.DebtsScreen
 import app.moomoo.app.feature.groups.CreateGroupSheet
 import app.moomoo.app.feature.groups.GroupInfoScreen
 import app.moomoo.app.feature.groups.GroupScreen
+import app.moomoo.app.feature.groups.JoinGroupScreen
+import app.moomoo.shared.feature.groups.InviteCode
+import kotlinx.coroutines.flow.MutableStateFlow
+import androidx.navigation.compose.currentBackStackEntryAsState
 import app.moomoo.app.feature.orders.PlanChatTab
 import app.moomoo.app.feature.payments.TransferDoneScreen
 import app.moomoo.app.feature.plans.GroupChatScreen
@@ -39,6 +43,7 @@ import kotlin.math.abs
 @Composable
 fun AppNavHost(
     container: AppContainer,
+    inviteLink: MutableStateFlow<String?> = remember { MutableStateFlow(null) },
     nav: NavHostController = rememberNavController(),
 ) {
     val session by container.sessions.current.collectAsStateWithLifecycle()
@@ -52,6 +57,17 @@ fun AppNavHost(
         if (session == null && here != null && !here.hasRoute<Route.Login>()) {
             nav.navigate(Route.Login) { popUpTo(nav.graph.id) { inclusive = true } }
         }
+    }
+
+    // GR-03: an invite link opens the join screen, once someone is signed in (it waits on the login screen).
+    val link by inviteLink.collectAsStateWithLifecycle()
+    val here by nav.currentBackStackEntryAsState()
+    LaunchedEffect(link, session?.userId, here?.destination) {
+        val pending = link ?: return@LaunchedEffect
+        val destination = here?.destination ?: return@LaunchedEffect
+        if (session == null || destination.hasRoute<Route.Login>()) return@LaunchedEffect
+        inviteLink.value = null
+        InviteCode.find(pending)?.let { nav.navigate(Route.JoinGroup(it)) }
     }
 
     NavHost(nav, startDestination = start) {
@@ -104,6 +120,7 @@ fun AppNavHost(
                 groupsError = groupsError,
                 onCreateGroup = { creatingGroup = abs(creatingGroup) + 1 },
                 onOpenGroup = { nav.navigate(Route.Group(it)) },
+                onJoinGroup = { nav.navigate(Route.JoinGroup()) },
                 onDevTools = { nav.navigate(Route.DevTools) },
                 canSwitchAccount = session?.isDemo == true,
                 onSwitchAccount = { switching = true },
@@ -172,7 +189,22 @@ fun AppNavHost(
             )
         }
         composable<Route.GroupInfo> { entry ->
-            GroupInfoScreen(groupId = entry.toRoute<Route.GroupInfo>().groupId, onBack = { nav.popBackStack() })
+            GroupInfoScreen(
+                groupId = entry.toRoute<Route.GroupInfo>().groupId,
+                groups = container.groups,
+                onBack = { nav.popBackStack() },
+            )
+        }
+        composable<Route.JoinGroup> { entry ->
+            JoinGroupScreen(
+                code = entry.toRoute<Route.JoinGroup>().code,
+                groups = container.groups,
+                onBack = { nav.popBackStack() },
+                // The join screen is done once the member is in: back from the group goes Home.
+                onOpenGroup = { groupId ->
+                    nav.navigate(Route.Group(groupId)) { popUpTo<Route.JoinGroup> { inclusive = true } }
+                },
+            )
         }
         composable<Route.Plan> { entry ->
             val route = entry.toRoute<Route.Plan>()

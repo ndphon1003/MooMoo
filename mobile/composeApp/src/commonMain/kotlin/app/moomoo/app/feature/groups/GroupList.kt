@@ -44,6 +44,7 @@ fun GroupsSection(
     groups: List<GroupSummary>?,
     error: String?,
     onCreate: () -> Unit,
+    onJoin: () -> Unit,
     onOpen: (groupId: String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -62,6 +63,22 @@ fun GroupsSection(
                         if (i > 0) HorizontalDivider()
                         GroupRow(group, onClick = { onOpen(group.id) })
                     }
+            }
+            // GR-03: someone sent the member an invite code instead of a link.
+            if (groups != null) {
+                HorizontalDivider()
+                Row(
+                    Modifier.fillMaxWidth().clickable(onClick = onJoin).padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Có mã mời? Nhập mã mời để vào nhóm",
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("›", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium)
+                }
             }
         }
     }

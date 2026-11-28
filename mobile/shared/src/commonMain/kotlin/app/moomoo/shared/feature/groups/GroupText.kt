@@ -79,6 +79,7 @@ object GroupText {
         val plan = item.planTitle?.let { " · $it" } ?: ""
         return when (item.type) {
             "GROUP_CREATED" -> "$actor đã tạo nhóm"
+            "MEMBER_JOINED" -> "$actor đã tham gia nhóm"
             "PLAN_CREATED" -> "$actor đã tạo plan ${item.planTitle ?: ""}".trimEnd()
             "BILL_CONFIRMED" -> "$actor đã chốt hóa đơn${amount?.let { " $it" } ?: ""}$plan"
             "PAYMENT" -> "$actor đã trả $other${amount?.let { " $it" } ?: ""}$plan"

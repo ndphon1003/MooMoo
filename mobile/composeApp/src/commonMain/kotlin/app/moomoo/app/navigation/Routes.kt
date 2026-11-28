@@ -26,6 +26,12 @@ sealed interface Route {
     /** 04 Thông tin nhóm. */
     @Serializable data class GroupInfo(val groupId: String) : Route
 
+    /**
+     * GR-03: join a group by invite code. From an invite link (`moomoo://join/K7QM2XPD`) [code] is
+     * filled in; from Home ("Nhập mã mời") it is empty and the member types it.
+     */
+    @Serializable data class JoinGroup(val code: String = "") : Route
+
     /** 05–18 Plan with its two tabs, Chat and Hóa đơn. */
     @Serializable data class Plan(val planId: String, val tab: PlanTab = PlanTab.Chat) : Route
 
