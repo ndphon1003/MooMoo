@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { ORDER_RESERVATION_TTL_MS } from '@/lib/order-processing';
 import { db } from '@/lib/db';
@@ -8,7 +9,7 @@ import { buildOrder, fixtureChat, type OrderInput } from './ai';
 import { priceItem, type CatalogItem } from './pricing';
 import { assertCredentialFree } from './credential-guard';
 import { ambiguityDetails, classifyAction } from './reconcile';
-import { generationInput, input, itemInput, resolutionInput, uuid, type Output } from './schema';
+import { addItemInput, generationInput, input, itemInput, resolutionInput, uuid, type Output } from './schema';
 
 type Tx = Omit<typeof db, '$connect' | '$disconnect' | '$on' | '$transaction' | '$extends'>;
 const include = {
@@ -58,7 +59,7 @@ async function catalogFor(tx: Tx, planId: string, linkedMenuIds?: string[]) {
       items: {
         where: { isAvailable: true },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-        include: { options: { orderBy: { id: 'asc' } } },
+        include: { options: { where: { isAvailable: true }, orderBy: { id: 'asc' } } },
       },
     },
   });
@@ -74,15 +75,12 @@ async function catalogFor(tx: Tx, planId: string, linkedMenuIds?: string[]) {
       merchantName: menu.merchantName,
       name: item.name,
       basePrice: item.basePrice.toString(),
-      requiresSize: item.options.some((option) => option.optionType === 'SIZE'),
-      options: item.options
-        .filter((option) => option.isAvailable)
-        .map((option) => ({
-          id: option.id,
-          name: option.name,
-          optionType: option.optionType,
-          additionalPrice: option.additionalPrice.toString(),
-        })),
+      options: item.options.map((option) => ({
+        id: option.id,
+        name: option.name,
+        optionType: option.optionType,
+        additionalPrice: option.additionalPrice.toString(),
+      })),
     })),
   );
   return { menuIds, catalog };
@@ -236,13 +234,13 @@ export async function generateOrder(
       where: {
         planId,
         status: 'DRAFT',
-        processingStatus: { in: ['PENDING', 'PROCESSING'] },
+        processingStatus: 'PROCESSING',
         updatedAt: { lt: new Date(now - ORDER_RESERVATION_TTL_MS) },
       },
       data: { processingStatus: 'FAILED' },
     });
     const running = await tx.order.findFirst({
-      where: { planId, status: 'DRAFT', processingStatus: { in: ['PENDING', 'PROCESSING'] } },
+      where: { planId, status: 'DRAFT', processingStatus: 'PROCESSING' },
     });
     if (running) throw conflict('Order generation already running');
     const attempts = await tx.order.count({
@@ -394,7 +392,7 @@ async function requireCurrentDraft(tx: Tx, order: OrderRow) {
           OR: [
             { processingStatus: 'READY' },
             {
-              processingStatus: { in: ['PENDING', 'PROCESSING'] },
+              processingStatus: 'PROCESSING',
               updatedAt: { gte: new Date(Date.now() - ORDER_RESERVATION_TTL_MS) },
             },
           ],
@@ -447,8 +445,25 @@ async function refresh(tx: Tx, planId: string, orderId: string) {
 }
 
 export async function addItem(userId: string, planId: string, orderId: string, body: unknown) {
-  const line = input(itemInput, body);
+  const { clientRequestId, ...line } = input(addItemInput, body);
+  const requestHash = createHash('sha256')
+    .update(JSON.stringify([line.memberId, line.menuItemId, line.quantity, [...line.optionIds].sort(), line.note ?? null]))
+    .digest('hex');
   return transaction(async (tx) => {
+    if (clientRequestId) {
+      // Check authorization and order scope before exposing a replay, even for a confirmed order.
+      await access(tx, userId, planId, true);
+      const existing = await findOrder(tx, planId, orderId);
+      const previous = await tx.orderItemAddRequest.findUnique({
+        where: { orderId_clientRequestId: { orderId, clientRequestId } },
+      });
+      if (previous) {
+        if (previous.requestHash !== requestHash) {
+          throw conflict('Client request ID already used for a different item', 'idempotency_conflict');
+        }
+        return publicOrder(existing, (await latestMessage(tx, planId))?.id ?? null);
+      }
+    }
     const { plan, order } = await editable(tx, userId, planId, orderId);
     const { catalog } = await catalogFor(tx, planId, linkedMenus(order));
     const members = await activeMembers(tx, plan.groupId);
@@ -458,6 +473,9 @@ export async function addItem(userId: string, planId: string, orderId: string, b
       members.map((m) => m.id),
     );
     await tx.orderItem.create({ data: { ...data, orderId, isChanged: true } });
+    if (clientRequestId) {
+      await tx.orderItemAddRequest.create({ data: { orderId, clientRequestId, requestHash } });
+    }
     return refresh(tx, planId, orderId);
   });
 }

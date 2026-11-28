@@ -61,6 +61,10 @@ class PlanViewModel(
                 when (plan.orderObservationAfter(baseline)) {
                     OrderObservation.PROCESSING -> updated.copy(orderError = null)
                     OrderObservation.READY -> updated.copy(orderError = null, observingAfterVersion = null)
+                    OrderObservation.NEEDS_REGENERATION -> updated.copy(
+                        orderError = "Menu đã thay đổi. Cần lên đơn lại.",
+                        observingAfterVersion = null,
+                    )
                     OrderObservation.FAILED -> updated.copy(
                         orderError = "Lên đơn chưa thành công. Thử lại nhé.",
                         observingAfterVersion = null,
@@ -146,6 +150,7 @@ class PlanViewModel(
                     val observed = if (previousVersion != null) reload()?.orderObservationAfter(previousVersion) else null
                     val message = when {
                         observed == OrderObservation.READY || observed == OrderObservation.PROCESSING -> null
+                        observed == OrderObservation.NEEDS_REGENERATION -> "Menu đã thay đổi. Cần lên đơn lại."
                         observed == OrderObservation.FAILED -> "Lên đơn chưa thành công. Thử lại nhé."
                         grantConsent && state.value.askingConsent -> "Chưa lưu được quyền đọc chat. Thử lại nhé."
                         e is ApiException && e.status == 404 -> "Tính năng lên đơn chưa sẵn sàng trên máy chủ này."
@@ -160,7 +165,8 @@ class PlanViewModel(
                             observingAfterVersion = if (
                                 previousVersion != null &&
                                 observed != OrderObservation.READY &&
-                                observed != OrderObservation.FAILED
+                                observed != OrderObservation.FAILED &&
+                                observed != OrderObservation.NEEDS_REGENERATION
                             ) previousVersion else null,
                         )
                     }

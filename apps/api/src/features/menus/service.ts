@@ -466,7 +466,11 @@ export async function updateItem(
       });
       if (!merged.isAvailable || patch.options) {
         await tx.order.updateMany({
-          where: { id: { in: draftLines.map((l) => l.orderId) }, status: 'DRAFT' },
+          where: {
+            id: { in: draftLines.map((l) => l.orderId) },
+            status: 'DRAFT',
+            processingStatus: { in: ['READY', 'PENDING'] },
+          },
           data: { processingStatus: 'PENDING' },
         });
       }

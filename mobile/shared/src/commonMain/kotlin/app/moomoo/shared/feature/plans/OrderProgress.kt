@@ -12,7 +12,8 @@ fun PlanDetail.orderAction(requesting: Boolean = false): OrderAction {
     if (orderStatus == null) return if (buyer) OrderAction.GENERATE else OrderAction.NONE
     if (orderStatus != "DRAFT") return OrderAction.NONE
     return when (orderProcessingStatus) {
-        "PENDING", "PROCESSING" -> OrderAction.WAIT
+        "PROCESSING" -> OrderAction.WAIT
+        "PENDING" -> if (buyer) OrderAction.RETRY else OrderAction.NONE
         "READY" -> OrderAction.REVIEW
         "FAILED" -> if (buyer) OrderAction.RETRY else OrderAction.NONE
         // Missing/unknown status (including an older backend) is never proof of success.
@@ -21,7 +22,7 @@ fun PlanDetail.orderAction(requesting: Boolean = false): OrderAction {
 }
 
 enum class OrderObservation {
-    NOT_OBSERVED, PROCESSING, READY, FAILED, UNKNOWN,
+    NOT_OBSERVED, PROCESSING, READY, FAILED, NEEDS_REGENERATION, UNKNOWN,
 }
 
 /** Do not mistake the previous order's result for the outcome of the current generation request. */
@@ -30,7 +31,8 @@ fun PlanDetail.orderObservationAfter(previousVersion: Int): OrderObservation {
     if (orderStatus == "CONFIRMED") return OrderObservation.READY
     if (orderStatus != "DRAFT") return OrderObservation.UNKNOWN
     return when (orderProcessingStatus) {
-        "PENDING", "PROCESSING" -> OrderObservation.PROCESSING
+        "PROCESSING" -> OrderObservation.PROCESSING
+        "PENDING" -> OrderObservation.NEEDS_REGENERATION
         "READY" -> OrderObservation.READY
         "FAILED" -> OrderObservation.FAILED
         else -> OrderObservation.UNKNOWN

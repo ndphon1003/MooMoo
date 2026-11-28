@@ -20,7 +20,7 @@ export function stageOrderWhere(): Prisma.OrderWhereInput {
         OR: [
           { processingStatus: 'READY' },
           {
-            processingStatus: { in: ['PENDING', 'PROCESSING'] },
+            processingStatus: 'PROCESSING',
             updatedAt: { gte: new Date(Date.now() - ORDER_RESERVATION_TTL_MS) },
           },
         ],
@@ -234,7 +234,7 @@ export async function getPlan(userId: string, planId: string) {
       ]);
       const expired =
         order?.status === 'DRAFT' &&
-        ['PENDING', 'PROCESSING'].includes(order.processingStatus) &&
+        order.processingStatus === 'PROCESSING' &&
         order.updatedAt.getTime() < Date.now() - ORDER_RESERVATION_TTL_MS;
       return {
         ...publicPlan(row, activity.get(row.id)),

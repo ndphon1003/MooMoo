@@ -31,6 +31,9 @@ export const itemInput = z
   })
   .strict();
 
+// Optional for existing clients; new clients reuse the same UUID for every retry.
+export const addItemInput = itemInput.extend({ clientRequestId: uuid.optional() });
+
 export const generationInput = z.union([
   z.object({}).strict(),
   z.object({ fromMessageId: uuid, acknowledgeExcludedHistory: z.literal(true) }).strict(),

@@ -359,6 +359,7 @@ model Order {
   confirmedBy          GroupMember?     @relation(fields: [confirmedByMemberId], references: [id])
   items                OrderItem[]
   ambiguities          OrderAmbiguity[]
+  itemAddRequests      OrderItemAddRequest[]
   bills                Bill[]
 
   @@unique([planId, version])
@@ -381,6 +382,19 @@ model OrderMenu {
   @@id([orderId, menuId])
   @@index([menuId])
   @@map("order_menus")
+}
+
+/// Durable retry keys survive edits and deletion of the added item.
+model OrderItemAddRequest {
+  orderId         String   @map("order_id") @db.Uuid
+  clientRequestId String   @map("client_request_id") @db.Uuid
+  requestHash     String   @map("request_hash")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@id([orderId, clientRequestId])
+  @@map("order_item_add_requests")
 }
 
 model OrderItem {

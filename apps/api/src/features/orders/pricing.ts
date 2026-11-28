@@ -8,7 +8,6 @@ export type CatalogItem = {
   merchantName?: string | null;
   name: string;
   basePrice: string;
-  requiresSize?: boolean;
   options: {
     id: string;
     name: string;
@@ -18,7 +17,7 @@ export type CatalogItem = {
 };
 
 export function requiresSize(item: CatalogItem) {
-  return item.requiresSize === true || item.options.some((option) => option.optionType === 'SIZE');
+  return item.options.some((option) => option.optionType === 'SIZE');
 }
 
 export function priceItem(line: ItemInput, catalog: CatalogItem[], memberIds: string[]) {
