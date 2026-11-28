@@ -52,5 +52,6 @@ The `:code` path segment accepts any casing, spaces or dashes, or a whole link. 
 malformed codes and codes of archived demo groups give 404 `invitation_not_found`; expired or
 revoked ones 410 `invitation_expired`. Accepting adds the caller as `MEMBER`; someone who left comes
 back as the same member row (role MEMBER, new `joined_at`); someone already in the group gets
-`joined: false` and nothing changes. A group holds at most 50 members: 409 `group_full`.
+`joined: false` and nothing changes. A new member's `last_read_at` is the join time, so older
+chat does not show as unread. A group holds at most 50 members: 409 `group_full`.
 `GET /api/groups/:id` lists later joins in `activity` as `MEMBER_JOINED`.

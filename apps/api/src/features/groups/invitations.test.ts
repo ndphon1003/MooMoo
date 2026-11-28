@@ -167,9 +167,10 @@ describe('group invitations', () => {
     mockDb.groupMember.count.mockResolvedValue(3);
     const result = await acceptInvitation(guest.id, 'K7QM-2XPD');
     expect(result).toEqual({ groupId, groupName: 'Hội ăn trưa', joined: true, alreadyMember: false });
-    expect(mockDb.groupMember.create).toHaveBeenCalledWith({
-      data: { groupId, userId: guest.id, role: 'MEMBER' },
-    });
+    const { data } = mockDb.groupMember.create.mock.calls[0][0];
+    expect(data).toMatchObject({ groupId, userId: guest.id, role: 'MEMBER' });
+    // Chat from before they joined does not count as unread.
+    expect(data.lastReadAt).toBeInstanceOf(Date);
   });
 
   it('does nothing for someone already in the group', async () => {

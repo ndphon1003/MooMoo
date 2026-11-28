@@ -133,15 +133,17 @@ export async function acceptInvitation(userId: string, raw: string) {
         select: { id: true, status: true },
       });
       if (mine?.status === 'ACTIVE') return false;
+      // Older chat counts as read: a newcomer should not open the group to a pile of unread.
+      const now = new Date();
       const count = await tx.groupMember.count({ where: { groupId, status: 'ACTIVE' } });
       if (count >= MAX_MEMBERS) throw new HttpError(409, 'group_full', 'This group is full');
       if (mine) {
         await tx.groupMember.update({
           where: { id: mine.id },
-          data: { status: 'ACTIVE', leftAt: null, role: 'MEMBER', joinedAt: new Date() },
+          data: { status: 'ACTIVE', leftAt: null, role: 'MEMBER', joinedAt: now, lastReadAt: now },
         });
       } else {
-        await tx.groupMember.create({ data: { groupId, userId, role: 'MEMBER' } });
+        await tx.groupMember.create({ data: { groupId, userId, role: 'MEMBER', lastReadAt: now } });
       }
       return true;
     })
