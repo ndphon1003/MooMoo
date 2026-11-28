@@ -1,21 +1,29 @@
 package app.moomoo.app.feature.plans
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -24,8 +32,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -34,7 +45,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.moomoo.app.navigation.PlanTab
 import app.moomoo.app.navigation.PocScreen
 import app.moomoo.app.ui.components.MooCard
-import app.moomoo.app.ui.components.MooTopBar
+import app.moomoo.app.ui.components.MooGlyph
+import app.moomoo.app.ui.components.MooIcon
+import app.moomoo.app.ui.components.MooIconBadge
 import app.moomoo.app.ui.components.PlaceholderSheet
 import app.moomoo.shared.feature.plans.Conversation
 import app.moomoo.shared.feature.plans.PlanDetail
@@ -69,10 +82,10 @@ fun GroupChatScreen(
             onNewPlanCard = onNewPlanCard,
         ) {
             ChatShortcuts(
-                ChatShortcut("Tạo plan", ChatGlyph.Plus) { createPlan = true },
-                ChatShortcut("Công nợ", ChatGlyph.Wallet, onOpenDebts),
-                ChatShortcut("Nhắc trả tiền", ChatGlyph.Bell) { sheet = PocScreen.RequestPayment },
-                ChatShortcut("Chuyển tiền", ChatGlyph.Transfer) { sheet = PocScreen.Transfer },
+                ChatShortcut("Tạo plan", MooGlyph.Plus) { createPlan = true },
+                ChatShortcut("Công nợ", MooGlyph.Wallet, onOpenDebts),
+                ChatShortcut("Nhắc trả tiền", MooGlyph.Bell) { sheet = PocScreen.RequestPayment },
+                ChatShortcut("Chuyển tiền", MooGlyph.Transfer) { sheet = PocScreen.Transfer },
             )
         }
     }
@@ -93,6 +106,8 @@ fun PlanScreen(
     setAiConsent: suspend (String, Boolean) -> Boolean,
     formatTime: (String) -> String,
     stageLabel: (String) -> String,
+    currentMember: ChatMember?,
+    onSwitchAccount: (() -> Unit)?,
     onBack: () -> Unit,
     billsTab: @Composable (groupId: String) -> Unit,
 ) {
@@ -106,11 +121,10 @@ fun PlanScreen(
     var tab by rememberSaveable { mutableStateOf(initialTab) }
     var sheet by rememberSaveable { mutableStateOf<PocScreen?>(null) }
     Column(Modifier.fillMaxSize()) {
-        MooTopBar(
+        PlanHeader(
             plan?.title ?: "Plan",
             subtitle = plan?.let { listOfNotNull(it.groupName, stageLabel(it.stage)).joinToString(" · ") },
             onBack = onBack,
-            branded = false,
         )
         if (plan == null) {
             Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
@@ -126,9 +140,17 @@ fun PlanScreen(
             }
             return@Column
         }
-        PrimaryTabRow(selectedTabIndex = tab.ordinal, containerColor = MaterialTheme.colorScheme.surface) {
-            Tab(tab == PlanTab.Chat, onClick = { tab = PlanTab.Chat }, text = { Text("Chat") })
-            Tab(tab == PlanTab.Bills, onClick = { tab = PlanTab.Bills }, text = { Text("Hóa đơn") })
+        val colors = MaterialTheme.colorScheme
+        SecondaryTabRow(selectedTabIndex = tab.ordinal, containerColor = colors.surface, contentColor = colors.primary) {
+            for ((item, label) in listOf(PlanTab.Chat to "Chat", PlanTab.Bills to "Hóa đơn")) {
+                Tab(
+                    selected = tab == item,
+                    onClick = { tab = item },
+                    text = { Text(label, fontWeight = if (tab == item) FontWeight.Bold else FontWeight.Medium) },
+                    selectedContentColor = colors.primary,
+                    unselectedContentColor = colors.onSurfaceVariant,
+                )
+            }
         }
         when (tab) {
             PlanTab.Chat -> {
@@ -143,24 +165,34 @@ fun PlanScreen(
                     plan.stage == "ORDER_CONFIRMED" -> "Thêm hóa đơn" to { tab = PlanTab.Bills }
                     else -> null
                 }
+                val noMenu = plan.stage == "NO_MENU"
                 if (action != null) {
-                    MooCard(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(stageLabel(plan.stage), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                            Button(onClick = action.second, enabled = !state.requestingOrder) { Text(action.first) }
-                        }
-                        state.orderError?.takeUnless { state.askingConsent }?.let {
-                            Text(it, color = MaterialTheme.colorScheme.error)
-                        }
-                    }
+                    PlanActionBanner(
+                        title = if (noMenu) "Chưa có menu quán" else stageLabel(plan.stage),
+                        subtitle = if (noMenu) "Thêm menu để trợ lý lên đơn." else null,
+                        glyph = if (noMenu) MooGlyph.Menu else MooGlyph.Bowl,
+                        actionLabel = action.first,
+                        enabled = !state.requestingOrder,
+                        onAction = action.second,
+                        error = state.orderError?.takeUnless { state.askingConsent },
+                    )
                 }
                 Box(Modifier.weight(1f)) {
-                    ChatConversation(chat, formatTime, canWrite = active) {
+                    ChatConversation(
+                        chat,
+                        formatTime,
+                        canWrite = active,
+                        currentMember = currentMember,
+                        showAttachment = true,
+                        onSwitchAccount = onSwitchAccount,
+                    ) {
                         if (active) ChatShortcuts(
                             *listOfNotNull(
-                                action?.takeUnless { state.requestingOrder }?.let { ChatShortcut(it.first, null, it.second) },
-                                ChatShortcut("Nhắc trả tiền", ChatGlyph.Bell) { sheet = PocScreen.RequestPayment },
-                                ChatShortcut("Chuyển tiền", ChatGlyph.Transfer) { sheet = PocScreen.Transfer },
+                                action?.takeUnless { state.requestingOrder }?.let {
+                                    ChatShortcut(it.first, if (noMenu) MooGlyph.Menu else null, it.second)
+                                },
+                                ChatShortcut("Nhắc trả tiền", MooGlyph.Bell) { sheet = PocScreen.RequestPayment },
+                                ChatShortcut("Chuyển tiền", MooGlyph.Transfer) { sheet = PocScreen.Transfer },
                             ).toTypedArray(),
                         )
                     }
@@ -175,6 +207,65 @@ fun PlanScreen(
     sheet?.let { PlaceholderSheet(it, onDismiss = { sheet = null }) }
 }
 
+@Composable
+private fun PlanHeader(title: String, subtitle: String?, onBack: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().background(colors.surface).statusBarsPadding().padding(horizontal = 12.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HeaderButton(MooGlyph.Back, "Quay lại", onBack)
+        MooIconBadge(MooGlyph.Bowl, size = 36.dp)
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 24.sp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlanActionBanner(
+    title: String,
+    subtitle: String?,
+    glyph: MooGlyph,
+    actionLabel: String,
+    enabled: Boolean,
+    onAction: () -> Unit,
+    error: String?,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(color = colors.background) {
+        MooCard(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MooIconBadge(glyph, size = 32.dp, iconSize = 17.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                    if (subtitle != null) {
+                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    }
+                }
+                Button(onClick = onAction, enabled = enabled) {
+                    if (glyph == MooGlyph.Menu) MooIcon(glyph, colors.onPrimary, 15.dp)
+                    Text(actionLabel, Modifier.padding(start = if (glyph == MooGlyph.Menu) 5.dp else 0.dp))
+                }
+            }
+            error?.let { Text(it, color = colors.error) }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ConsentSheet(
@@ -184,28 +275,67 @@ private fun ConsentSheet(
     onDismiss: () -> Unit,
     onAllow: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val colors = MaterialTheme.colorScheme
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.surface,
+        dragHandle = null,
+    ) {
         Column(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Cho phép trợ lý đọc chat?", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-            val count = if (plan.userMessageCount in 1..200) "${plan.userMessageCount}" else "tối đa 200"
-            Text("Trợ lý có thể đọc $count tin nhắn để lên đơn cho plan “${plan.title}”.", textAlign = TextAlign.Center)
-            Text(
-                "Quyền áp dụng cho cả nhóm. Mỗi lần lên đơn, trợ lý chỉ đọc chat của plan đang mở. Đơn lưu kết quả và liên kết tới tin gốc. Bạn có thể tắt quyền trong Thông tin nhóm.",
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (!plan.canChangeAiConsent) Text("Chỉ chủ nhóm có thể cấp quyền.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(onClick = onDismiss, enabled = !saving, modifier = Modifier.weight(1f)) { Text("Để sau") }
+            Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    "Cho phép trợ lý đọc chat?",
+                    Modifier.padding(horizontal = 50.dp),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+                Box(Modifier.align(Alignment.CenterEnd)) { HeaderButton(MooGlyph.Close, "Đóng", onDismiss) }
+            }
+            MooIconBadge(MooGlyph.Shield, size = 58.dp, iconSize = 24.dp)
+            Column(
+                Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val count = if (plan.userMessageCount in 1..200) "${plan.userMessageCount}" else "tối đa 200"
+                Text(
+                    "Trợ lý sẽ đọc $count tin nhắn trong plan “${plan.title}”",
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    "Quyền áp dụng cho cả nhóm. Mỗi lần lên đơn, trợ lý chỉ đọc chat của plan đang mở. Đơn lưu kết quả và liên kết tới tin gốc. Bạn có thể tắt quyền trong Thông tin nhóm.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                    color = colors.onSurfaceVariant,
+                )
+                if (!plan.canChangeAiConsent) {
+                    Text("Chỉ chủ nhóm có thể cấp quyền.", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                }
+                error?.let { Text(it, color = colors.error, textAlign = TextAlign.Center) }
+            }
+            HorizontalDivider()
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    enabled = !saving,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) { Text("Để sau", color = colors.onSurface) }
                 if (plan.canChangeAiConsent) {
-                    Button(onClick = onAllow, enabled = !saving, modifier = Modifier.weight(1f)) {
-                        Text(if (saving) "Đang lưu…" else "Cho phép")
-                    }
+                    Button(
+                        onClick = onAllow,
+                        enabled = !saving,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) { Text(if (saving) "Đang lưu…" else "Cho phép") }
                 }
             }
         }

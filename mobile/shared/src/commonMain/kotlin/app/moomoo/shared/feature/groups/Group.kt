@@ -120,7 +120,11 @@ data class GroupDetail(
     val plans: List<GroupPlan> = emptyList(),
     val activity: List<GroupActivity> = emptyList(),
     val aiConsent: Boolean = false,
-) : GroupBalance
+    /** Pairwise balances with the signed-in member, positive when the other member owes them. */
+    val memberDebts: Map<String, String>? = null,
+) : GroupBalance {
+    fun debtWith(memberId: String): Vnd? = memberDebts?.let { it[memberId]?.toVnd() ?: 0L }
+}
 
 /**
  * A plan on 02 Trang nhóm. [stage] is the plans API value (NO_MENU, ORDERING, ORDER_CONFIRMED,

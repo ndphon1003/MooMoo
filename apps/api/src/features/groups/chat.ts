@@ -6,7 +6,7 @@ import { chatId, messageInput, parseGroupInput } from './schema';
 import { loadLiveChat } from './chat-live';
 
 const PAGE_SIZE = 40;
-const senderSelect = { user: { select: { displayName: true } } } as const;
+const senderSelect = { user: { select: { id: true, displayName: true, avatarKey: true } } } as const;
 const messageSelect = {
   id: true,
   type: true,
@@ -23,7 +23,16 @@ type Message = Prisma.PlanMessageGetPayload<{ select: typeof messageSelect }>;
 type GroupMessage = Prisma.GroupMessageGetPayload<{ select: typeof groupMessageSelect }>;
 
 function publicMessage({ id, type, content, createdAt, senderMemberId, sender }: Message) {
-  return { id, type, content, createdAt, senderMemberId, senderName: sender?.user.displayName ?? null };
+  return {
+    id,
+    type,
+    content,
+    createdAt,
+    senderMemberId,
+    senderName: sender?.user.displayName ?? null,
+    senderUserId: sender?.user.id ?? null,
+    senderAvatarKey: sender?.user.avatarKey ?? null,
+  };
 }
 
 function publicGroupMessage({ plan, ...message }: GroupMessage, groupId: string) {

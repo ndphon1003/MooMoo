@@ -38,6 +38,7 @@ describe.skipIf(!enabled)('Group and plan chat on disposable PostgreSQL', () => 
         db.user.create({
           data: {
             displayName,
+            avatarKey: 'C',
             phoneNumber: '+199' + randomInt(1_000_000_000, 10_000_000_000),
             passwordHash: 'test-only',
           },
@@ -74,7 +75,13 @@ describe.skipIf(!enabled)('Group and plan chat on disposable PostgreSQL', () => 
     ]);
     const inPlan = await planMessages(request('GET', member), planContext);
     expect((await inPlan.json()).messages).toEqual([
-      expect.objectContaining({ type: 'USER', content: 'Đặt mì nhé', senderName: 'Chat owner' }),
+      expect.objectContaining({
+        type: 'USER',
+        content: 'Đặt mì nhé',
+        senderName: 'Chat owner',
+        senderUserId: owner,
+        senderAvatarKey: 'C',
+      }),
     ]);
     await db.menu.create({
       data: {

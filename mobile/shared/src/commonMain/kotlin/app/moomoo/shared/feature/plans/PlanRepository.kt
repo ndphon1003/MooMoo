@@ -21,6 +21,8 @@ data class ChatMessage(
     val senderMemberId: String? = null,
     val senderName: String? = null,
     val plan: ChatPlanCard? = null,
+    val senderUserId: String? = null,
+    val senderAvatarKey: String? = null,
 )
 
 @Serializable
