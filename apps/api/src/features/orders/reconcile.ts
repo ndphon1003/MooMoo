@@ -1,7 +1,14 @@
 import { HttpError } from '@/lib/http';
 import type { OrderInput, Message } from './ai';
 import type { CatalogItem } from './pricing';
-import { capacityExceeded, MAX_ORDER_AMBIGUITIES, MAX_ORDER_LINES, MAX_ORDER_SOURCES, parseOutput, type Output } from './schema';
+import {
+  capacityExceeded,
+  MAX_ORDER_AMBIGUITIES,
+  MAX_ORDER_LINES,
+  MAX_ORDER_SOURCES,
+  parseOutput,
+  type Output,
+} from './schema';
 
 // High precision only: retain the AI review for language outside these restricted patterns.
 export function normalizeName(value: string) {
@@ -135,7 +142,8 @@ function reconcileSizeChanges(data: OrderInput, output: Output) {
       linked.every((line) => line === target) &&
       (!linked.length || linked.length === 1) &&
       target.sources.every((source) => (index.get(source.messageId) ?? i + 1) <= i) &&
-      (target.sources.some((source) => source.messageId === message.id) || target.sources.length < MAX_ORDER_SOURCES);
+      (target.sources.some((source) => source.messageId === message.id) ||
+        target.sources.length < MAX_ORDER_SOURCES);
     if (safe && target && item && selected) {
       const nonSize = target.optionIds.filter((id) =>
         item.options.some((option) => option.id === id && option.optionType !== 'SIZE'),
@@ -477,7 +485,9 @@ export function requireGeneratedSizes(data: OrderInput, reviewed: Output): Outpu
       kept.push(line);
       continue;
     }
-    const source = ownSources(line).sort((a, b) => (index.get(b.messageId) ?? -1) - (index.get(a.messageId) ?? -1))[0];
+    const source = ownSources(line).sort(
+      (a, b) => (index.get(b.messageId) ?? -1) - (index.get(a.messageId) ?? -1),
+    )[0];
     if (!source || !index.has(source.messageId)) {
       throw new HttpError(422, 'invalid_ai_output', 'Missing source for sized item');
     }
@@ -485,7 +495,8 @@ export function requireGeneratedSizes(data: OrderInput, reviewed: Output): Outpu
     output.needsChoice.push({
       memberId: line.memberId,
       sourceMessageId: source.messageId,
-      question: 'Vui lòng xác nhận size của ' + item!.name.slice(0, 400) + ' (số lượng ' + line.quantity + ').',
+      question:
+        'Vui lòng xác nhận size của ' + item!.name.slice(0, 400) + ' (số lượng ' + line.quantity + ').',
       candidateMenuItemIds: [line.menuItemId],
     });
   }

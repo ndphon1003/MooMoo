@@ -19,37 +19,41 @@ export function stageOrderWhere(): Prisma.OrderWhereInput {
         status: 'DRAFT',
         OR: [
           { processingStatus: 'READY' },
-          { processingStatus: { in: ['PENDING', 'PROCESSING'] }, updatedAt: { gte: new Date(Date.now() - ORDER_RESERVATION_TTL_MS) } },
+          {
+            processingStatus: { in: ['PENDING', 'PROCESSING'] },
+            updatedAt: { gte: new Date(Date.now() - ORDER_RESERVATION_TTL_MS) },
+          },
         ],
       },
     ],
   };
 }
-const planSelect = () => ({
-  id: true,
-  groupId: true,
-  createdByMemberId: true,
-  buyerMemberId: true,
-  title: true,
-  status: true,
-  createdAt: true,
-  updatedAt: true,
-  menus: {
-    where: { processingStatus: 'READY', items: { some: { isAvailable: true } } },
-    select: { id: true },
-    take: 1,
-  },
-  orders: {
-    where: stageOrderWhere(),
-    orderBy: { version: 'desc' },
-    select: { id: true, version: true, status: true, processingStatus: true, updatedAt: true },
-    take: 1,
-  },
-  bills: {
-    where: { status: { in: ['DRAFT', 'CONFIRMED'] } },
-    select: { status: true },
-  },
-} satisfies Prisma.PlanSelect);
+const planSelect = () =>
+  ({
+    id: true,
+    groupId: true,
+    createdByMemberId: true,
+    buyerMemberId: true,
+    title: true,
+    status: true,
+    createdAt: true,
+    updatedAt: true,
+    menus: {
+      where: { processingStatus: 'READY', items: { some: { isAvailable: true } } },
+      select: { id: true },
+      take: 1,
+    },
+    orders: {
+      where: stageOrderWhere(),
+      orderBy: { version: 'desc' },
+      select: { id: true, version: true, status: true, processingStatus: true, updatedAt: true },
+      take: 1,
+    },
+    bills: {
+      where: { status: { in: ['DRAFT', 'CONFIRMED'] } },
+      select: { status: true },
+    },
+  }) satisfies Prisma.PlanSelect;
 
 type PlanRow = Prisma.PlanGetPayload<{ select: ReturnType<typeof planSelect> }>;
 type ActivityDb = {
@@ -119,7 +123,10 @@ export async function createPlan(userId: string, groupId: string, body: Record<s
     await lockGroupChat(tx, groupId);
     const member = await requireGroupMember(userId, groupId, tx);
     if (input.clientRequestId) {
-      const existing = await tx.plan.findUnique({ where: { id: input.clientRequestId }, select: planSelect() });
+      const existing = await tx.plan.findUnique({
+        where: { id: input.clientRequestId },
+        select: planSelect(),
+      });
       if (existing) {
         if (
           existing.groupId !== member.groupId ||

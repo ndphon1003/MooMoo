@@ -8,7 +8,11 @@ export const MAX_ORDER_AMBIGUITIES = 100;
 export const MAX_ORDER_SOURCES = 40;
 
 export function capacityExceeded(): never {
-  throw new HttpError(422, 'order_capacity_exceeded', 'Order exceeds reconciliation capacity; select a shorter history or use a new plan');
+  throw new HttpError(
+    422,
+    'order_capacity_exceeded',
+    'Order exceeds reconciliation capacity; select a shorter history or use a new plan',
+  );
 }
 const source = z
   .object({

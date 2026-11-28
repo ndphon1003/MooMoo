@@ -390,7 +390,10 @@ async function requireCurrentDraft(tx: Tx, order: OrderRow) {
           status: 'DRAFT',
           OR: [
             { processingStatus: 'READY' },
-            { processingStatus: { in: ['PENDING', 'PROCESSING'] }, updatedAt: { gte: new Date(Date.now() - ORDER_RESERVATION_TTL_MS) } },
+            {
+              processingStatus: { in: ['PENDING', 'PROCESSING'] },
+              updatedAt: { gte: new Date(Date.now() - ORDER_RESERVATION_TTL_MS) },
+            },
           ],
         },
       ],
@@ -493,7 +496,10 @@ export async function updateItem(
       // Manual reassignment is not a chat request from the new owner. Detach old sources
       // and historical resolved choices, retaining the choice's original audit record.
       await tx.orderItemSource.deleteMany({ where: { orderItemId: itemId } });
-      await tx.orderAmbiguity.updateMany({ where: { orderId, orderItemId: itemId }, data: { orderItemId: null } });
+      await tx.orderAmbiguity.updateMany({
+        where: { orderId, orderItemId: itemId },
+        data: { orderItemId: null },
+      });
     }
     await tx.orderItem.update({ where: { id: itemId }, data: { ...data, isChanged: true } });
     return refresh(tx, planId, orderId);
@@ -650,16 +656,26 @@ export async function confirmOrder(userId: string, planId: string, orderId: stri
       throw conflict('Ready menus changed; regenerate the order');
     }
     const members = (await activeMembers(tx, plan.groupId)).map((m) => m.id);
-    const sourceIds = [...new Set(order.items.flatMap((line) => line.sources.map((source) => source.messageId)))];
+    const sourceIds = [
+      ...new Set(order.items.flatMap((line) => line.sources.map((source) => source.messageId))),
+    ];
     const sources = await tx.planMessage.findMany({
       where: { planId, type: 'USER', id: { in: sourceIds } },
       select: { id: true, senderMemberId: true },
     });
     const sourceMembers = new Map(sources.map((source) => [source.id, source.senderMemberId]));
     for (const line of order.items) {
-      if (line.sources.some((source) => !sourceMembers.has(source.messageId) ||
-        (source.sourceType !== 'REFERENCE' && sourceMembers.get(source.messageId) !== line.memberId))) {
-        throw conflict('Invalid stored item sources; regenerate or correct the item', 'invalid_order_sources');
+      if (
+        line.sources.some(
+          (source) =>
+            !sourceMembers.has(source.messageId) ||
+            (source.sourceType !== 'REFERENCE' && sourceMembers.get(source.messageId) !== line.memberId),
+        )
+      ) {
+        throw conflict(
+          'Invalid stored item sources; regenerate or correct the item',
+          'invalid_order_sources',
+        );
       }
       const current = priceItem(
         input(itemInput, {
@@ -746,13 +762,16 @@ export async function merchantView(userId: string, planId: string, orderId: stri
     assertCredentialFree(order);
     const menuItems = await tx.menuItem.findMany({
       where: {
-        id: { in: order.items.flatMap((line) => line.menuItemId ? [line.menuItemId] : []) },
+        id: { in: order.items.flatMap((line) => (line.menuItemId ? [line.menuItemId] : [])) },
         menuId: { in: linkedMenus(order) },
       },
       select: { id: true, menu: { select: { id: true, merchantName: true } } },
     });
     const menuByItem = new Map(menuItems.map((item) => [item.id, item.menu]));
-    const groups = new Map<string, { menuId: string; merchantName: string | null; items: OrderRow['items'] }>();
+    const groups = new Map<
+      string,
+      { menuId: string; merchantName: string | null; items: OrderRow['items'] }
+    >();
     for (const line of order.items) {
       const menu = line.menuItemId && menuByItem.get(line.menuItemId);
       if (!menu) throw conflict('Merchant of an order item cannot be verified', 'merchant_unresolved');
@@ -760,11 +779,13 @@ export async function merchantView(userId: string, planId: string, orderId: stri
       group.items.push(line);
       groups.set(menu.id, group);
     }
-    const menuGroups = [...groups.values()].sort((a, b) => a.menuId.localeCompare(b.menuId)).map(({ items, ...menu }) => ({
-      ...menu,
-      lines: merchantLines(items),
-      subtotal: items.reduce((sum, line) => sum + line.unitPrice * BigInt(line.quantity), 0n).toString(),
-    }));
+    const menuGroups = [...groups.values()]
+      .sort((a, b) => a.menuId.localeCompare(b.menuId))
+      .map(({ items, ...menu }) => ({
+        ...menu,
+        lines: merchantLines(items),
+        subtotal: items.reduce((sum, line) => sum + line.unitPrice * BigInt(line.quantity), 0n).toString(),
+      }));
     assertCredentialFree(menuGroups);
     return {
       orderId,
