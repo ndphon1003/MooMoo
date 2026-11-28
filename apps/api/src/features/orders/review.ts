@@ -82,12 +82,22 @@ lines: tối đa 200, mỗi dòng có memberId, menuItemId (UUID), quantity (int
 optionIds (UUID array tối đa 20), note (string tối đa 500 hoặc null), isChanged (boolean),
 sources (1–40 {messageId, sourceType: REQUEST | CHANGE | REFERENCE}, không trùng messageId).
 REQUEST/CHANGE phải là tin của memberId; REFERENCE phải có trước tin yêu cầu tham chiếu.
+Nếu không tìm được nguồn tham chiếu chắc chắn, đưa yêu cầu vào needsChoice, không đoán món.
 isChanged do backend tính lại từ sources: true nếu có CHANGE của chính dòng đó.
 Phân loại CHANGE chính xác vẫn bắt buộc; không dùng CHANGE cho món được giữ nguyên.
 needsChoice: tối đa 100, mỗi phần tử chỉ có memberId (UUID), sourceMessageId (string),
 question (1–500 ký tự), candidateMenuItemIds (UUID array tối đa 20, không trùng).
 coverage: mỗi phần tử chỉ gồm messageId, disposition và relatedMessageId (string hoặc null).
 Không thêm trường ngoài schema. Mảng rỗng dùng []. Kiểm tra lại cả 3 mảng trước khi gọi tool.
+`;
+
+export const repairInstructions = `
+# Sửa lần cuối
+Kết quả đối soát trước bị backend từ chối. validationReason là mã lỗi cố định:
+schema = sai cấu trúc; source = sai nguồn hoặc thành viên;
+reference = nguồn tham chiếu thiếu/sai thời điểm; coverage = thiếu hoặc sai trạng thái tin nhắn;
+size = size yêu cầu không khớp option. Đọc lại chat và catalog, sửa tất cả lỗi, trả toàn bộ kết quả.
+Nếu món/size không có trong catalog, chuyển yêu cầu sang needsChoice, không bỏ qua hay đoán.
 `;
 
 type ReviewReason = 'schema' | 'source' | 'reference' | 'coverage' | 'size';
@@ -109,29 +119,69 @@ export function validateReview(data: OrderInput, raw: unknown): Output {
   const { coverage, ...output } = parsed.data;
   const messages = new Map(data.messages.map((message, index) => [message.id, { ...message, index }]));
   const represented = new Set<string>();
-  for (const line of output.lines) {
-    const own = line.sources.filter((source) => source.sourceType !== 'REFERENCE');
-    if (!own.length) invalidReview('source');
-    for (const source of own) {
-      if (messages.get(source.messageId)?.memberId !== line.memberId) invalidReview('source');
-      represented.add(source.messageId);
-    }
-    // The flag is derived metadata. Source classification remains the model's responsibility.
-    line.isChanged = own.some((source) => source.sourceType === 'CHANGE');
-    for (const source of line.sources.filter((entry) => entry.sourceType === 'REFERENCE')) {
-      const reference = messages.get(source.messageId);
-      if (
-        !reference ||
-        !own.some((entry) => (messages.get(entry.messageId)?.index ?? -1) > reference.index)
-      ) {
-        invalidReview('reference');
-      }
-    }
-  }
+  const kept: Output['lines'] = [];
+  const unresolved = new Set<string>();
   for (const entry of output.needsChoice) {
     if (messages.get(entry.sourceMessageId)?.memberId !== entry.memberId) invalidReview('source');
     represented.add(entry.sourceMessageId);
+    unresolved.add(entry.sourceMessageId);
   }
+
+  for (const line of output.lines) {
+    const own = line.sources.filter((source) => source.sourceType !== 'REFERENCE');
+    if (!own.length) invalidReview('source');
+    if (new Set(line.sources.map((source) => source.messageId)).size !== line.sources.length) {
+      invalidReview('source');
+    }
+    for (const source of own) {
+      if (messages.get(source.messageId)?.memberId !== line.memberId) invalidReview('source');
+    }
+    const ordered = own.map((source) => messages.get(source.messageId)!).sort((a, b) => a.index - b.index);
+    const latest = ordered[ordered.length - 1];
+    const references = line.sources.filter((source) => source.sourceType === 'REFERENCE');
+    const invalidReference = references.some((source) => {
+      const reference = messages.get(source.messageId);
+      return !reference || !ordered.some((message) => message.index > reference.index);
+    });
+    const missingReference = ordered.some((message) => {
+      const content = message.content.normalize('NFC').toLocaleLowerCase('vi');
+      const copied = data.members.filter((member) => {
+        if (member.id === line.memberId || !member.name.trim()) return false;
+        const phrase = 'giống ' + member.name.normalize('NFC').toLocaleLowerCase('vi');
+        const index = content.indexOf(phrase);
+        return index >= 0 && !/^[\p{L}\p{N}]/u.test(content.slice(index + phrase.length));
+      });
+      return (
+        copied.length > 0 &&
+        (copied.length !== 1 ||
+          !references.some((source) => {
+            const reference = messages.get(source.messageId);
+            return reference?.memberId === copied[0].id && reference.index < message.index;
+          }))
+      );
+    });
+    // An unverifiable reference is not evidence of an order. Keep valid lines and move only
+    // this request to confirmation using its actual sender's message, never the guessed item.
+    if (invalidReference || missingReference) {
+      if (!unresolved.has(latest.id)) {
+        if (output.needsChoice.length >= 100) invalidReview('coverage');
+        output.needsChoice.push({
+          memberId: line.memberId,
+          sourceMessageId: latest.id,
+          question: 'Vui lòng xác nhận món được gọi giống và các thay đổi liên quan trong đoạn chat.',
+          candidateMenuItemIds: [],
+        });
+        unresolved.add(latest.id);
+      }
+      for (const message of ordered) represented.add(message.id);
+      continue;
+    }
+    // Derive the redundant flag only after validating the source ownership.
+    line.isChanged = own.some((source) => source.sourceType === 'CHANGE');
+    for (const message of ordered) represented.add(message.id);
+    kept.push(line);
+  }
+  output.lines = kept;
 
   // Derive represented messages from the validated sources, not duplicated AI metadata.
   // Only unrepresented messages need a disposition. An uncertain disposition becomes a buyer
@@ -194,26 +244,6 @@ export function validateReview(data: OrderInput, raw: unknown): Output {
       continue;
     }
     const content = latest.content.normalize('NFC');
-    const normalized = content.toLocaleLowerCase('vi');
-    const copied = data.members.filter((member) => {
-      if (member.id === line.memberId || !member.name.trim()) return false;
-      const phrase = 'giống ' + member.name.normalize('NFC').toLocaleLowerCase('vi');
-      const index = normalized.indexOf(phrase);
-      return index >= 0 && !/^[\p{L}\p{N}]/u.test(normalized.slice(index + phrase.length));
-    });
-    if (
-      copied.length === 1 &&
-      !line.sources.some((source) => {
-        const reference = messages.get(source.messageId);
-        return (
-          source.sourceType === 'REFERENCE' &&
-          reference?.memberId === copied[0].id &&
-          reference.index < latest.index
-        );
-      })
-    ) {
-      invalidReview('reference');
-    }
     const sizes = [...content.matchAll(/\bsize\s+(S|M|L)(?=\s|[,.!?;]|$)/gi)];
     if (sizes.length !== 1 || /(?:^|\s)(?:và|hoặc)(?:\s|$)/iu.test(content)) continue;
     const requested = sizes[0][1].toUpperCase();

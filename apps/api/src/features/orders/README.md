@@ -76,6 +76,9 @@ replays the original chat and corrects it with a per-message coverage ledger. Th
 source ownership and chronology, and explicit S/M/L selection in simple single-line cases.
 The backend derives isChanged from validated own CHANGE sources rather than rejecting redundant flag mismatches.
 Correct semantic classification of those sources still depends on the model.
+If a line has a missing named reference, an unknown reference ID or a reference after the request,
+the line is excluded from pricing and replaced by a buyer confirmation with no guessed candidates.
+Other valid lines remain. An invalid own REQUEST/CHANGE source still fails closed.
 Coverage of represented messages is derived from validated sources and needsChoice. Unrepresented messages
 without a valid disposition (including obvious additions marked NON_ORDER) become buyer confirmations with
 empty candidate lists instead of failing the entire generation. Unknown ledger IDs or exceeding the ambiguity

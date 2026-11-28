@@ -137,15 +137,40 @@ describe('Bedrock order review', () => {
     expect(() => validateReview(data, reviewed)).toThrow('inconsistent: coverage');
   });
 
-  it('rejects a named copy without the earlier reference and a combo missing its explicit size', () => {
+  it('preserves valid lines and turns a missing named reference into a buyer confirmation', () => {
     const { data, reviewed } = scenario();
     reviewed.lines.find((line) => line.menuItemId === id(10))!.sources = [
       { messageId: 'highlands-3', sourceType: 'REQUEST' },
     ];
-    expect(() => validateReview(data, reviewed)).toThrow('Order AI review is incomplete');
-    const noSize = scenario();
-    noSize.reviewed.lines.find((line) => line.menuItemId === id(13))!.optionIds = [];
-    expect(() => validateReview(noSize.data, noSize.reviewed)).toThrow('Order AI review is incomplete');
+    const output = validateReview(data, reviewed);
+    expect(output.lines).toHaveLength(5);
+    expect(output.lines.some((line) => line.menuItemId === id(10))).toBe(false);
+    expect(output.lines.some((line) => line.menuItemId === id(18))).toBe(true);
+    expect(output.needsChoice).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sourceMessageId: 'highlands-3', candidateMenuItemIds: [] }),
+      ]),
+    );
+  });
+
+  it.each(['highlands-6', 'unknown'])('quarantines an invalid reference %s', (messageId) => {
+    const { data, reviewed } = scenario();
+    const copied = reviewed.lines.find((line) => line.menuItemId === id(10))!;
+    copied.sources = [
+      { messageId: 'highlands-3', sourceType: 'REQUEST' },
+      { messageId, sourceType: 'REFERENCE' },
+    ];
+    const output = validateReview(data, reviewed);
+    expect(output.lines.some((line) => line.menuItemId === id(10))).toBe(false);
+    expect(output.needsChoice).toEqual(
+      expect.arrayContaining([expect.objectContaining({ sourceMessageId: 'highlands-3' })]),
+    );
+  });
+
+  it('still rejects a combo missing its explicit size', () => {
+    const { data, reviewed } = scenario();
+    reviewed.lines.find((line) => line.menuItemId === id(13))!.optionIds = [];
+    expect(() => validateReview(data, reviewed)).toThrow('inconsistent: size');
   });
 
   it('derives change flags from validated own sources without an extra AI call', async () => {

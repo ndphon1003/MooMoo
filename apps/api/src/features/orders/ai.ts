@@ -5,7 +5,7 @@ import { orderPrompt } from './prompt';
 import { assertCredentialFree } from './credential-guard';
 import { outputSchema, parseOutput, type Output } from './schema';
 import type { CatalogItem } from './pricing';
-import { InvalidReviewError, reviewPrompt, reviewSchema, validateReview } from './review';
+import { InvalidReviewError, repairInstructions, reviewPrompt, reviewSchema, validateReview } from './review';
 import { highlandsMessages, isHighlandsCatalog, mockHighlands } from './highlands-fixture';
 
 export type Message = { id: string; memberId: string; content: string; createdAt: string };
@@ -138,14 +138,7 @@ export async function buildOrder(data: OrderInput) {
     } catch (error) {
       if (!(error instanceof InvalidReviewError)) throw error;
       // One repair attempt with a bounded, non-sensitive reason. Do not log raw output or fall back.
-      const repairPrompt = reviewPrompt + `
-# Sửa lần cuối
-Kết quả đối soát trước bị backend từ chối. validationReason là mã lỗi cố định:
-schema = sai cấu trúc; source = sai nguồn hoặc thành viên;
-reference = nguồn tham chiếu thiếu/sai thời điểm; coverage = thiếu hoặc sai trạng thái tin nhắn;
-size = size yêu cầu không khớp option. Đọc lại chat và catalog, sửa tất cả lỗi, trả toàn bộ kết quả.
-Nếu món/size không có trong catalog, chuyển yêu cầu sang needsChoice, không bỏ qua hay đoán.
-`;
+      const repairPrompt = reviewPrompt + repairInstructions;
       const previous = reviewSchema.safeParse(reviewed);
       const proposedOrder = previous.success
         ? { lines: previous.data.lines, needsChoice: previous.data.needsChoice }
