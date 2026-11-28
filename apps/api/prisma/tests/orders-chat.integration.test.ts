@@ -570,10 +570,7 @@ describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable Post
     await expect(
       updateItem(owner, planId, order.id, item.id, { memberId: otherMemberId }),
     ).rejects.toMatchObject({ status: 409 });
-    await db.orderAmbiguity.update({
-      where: { id: choice.id },
-      data: { status: 'RESOLVED', resolution: { action: 'DISMISS' } },
-    });
+    await resolveAmbiguity(owner, planId, order.id, choice.id, { action: 'DISMISS' });
     const edited = await updateItem(owner, planId, order.id, item.id, { memberId: otherMemberId });
     expect(edited.items[0]).toMatchObject({
       id: item.id,
