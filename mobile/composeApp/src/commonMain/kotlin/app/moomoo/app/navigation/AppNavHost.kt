@@ -287,6 +287,7 @@ fun AppNavHost(
             PlanScreen(
                 planId = route.planId,
                 plans = container.plans,
+                menus = container.menus,
                 initialTab = route.tab,
                 setAiConsent = container.groups::setAiConsent,
                 formatTime = { GroupText.shortTime(it) },

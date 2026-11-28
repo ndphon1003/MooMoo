@@ -42,6 +42,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.moomoo.app.feature.menus.AddMenuSheet
 import app.moomoo.app.navigation.PlanTab
 import app.moomoo.app.navigation.PocScreen
 import app.moomoo.app.ui.components.MooCard
@@ -49,6 +50,7 @@ import app.moomoo.app.ui.components.MooGlyph
 import app.moomoo.app.ui.components.MooIcon
 import app.moomoo.app.ui.components.MooIconBadge
 import app.moomoo.app.ui.components.PlaceholderSheet
+import app.moomoo.shared.feature.menus.MenuRepository
 import app.moomoo.shared.feature.plans.Conversation
 import app.moomoo.shared.feature.plans.PlanDetail
 import app.moomoo.shared.feature.plans.PlanRepository
@@ -102,6 +104,7 @@ fun GroupChatScreen(
 fun PlanScreen(
     planId: String,
     plans: PlanRepository,
+    menus: MenuRepository,
     initialTab: PlanTab,
     setAiConsent: suspend (String, Boolean) -> Boolean,
     formatTime: (String) -> String,
@@ -119,6 +122,7 @@ fun PlanScreen(
 
     val plan = state.plan
     var tab by rememberSaveable { mutableStateOf(initialTab) }
+    var addingMenu by rememberSaveable { mutableStateOf(false) }
     var sheet by rememberSaveable { mutableStateOf<PocScreen?>(null) }
     Column(Modifier.fillMaxSize()) {
         PlanHeader(
@@ -159,7 +163,7 @@ fun PlanScreen(
                 val buyer = plan.buyerMemberId == plan.myMemberId
                 val action = when {
                     !active -> null
-                    plan.stage == "NO_MENU" -> "Thêm menu" to { sheet = PocScreen.AddMenu }
+                    plan.stage == "NO_MENU" -> "Thêm menu" to { addingMenu = true }
                     ordering && plan.orderStatus == "DRAFT" -> "Duyệt đơn" to { sheet = PocScreen.DraftOrder }
                     ordering && buyer -> (if (state.requestingOrder) "Đang lên đơn…" else "Lên đơn") to vm::requestOrder
                     plan.stage == "ORDER_CONFIRMED" -> "Thêm hóa đơn" to { tab = PlanTab.Bills }
@@ -203,6 +207,17 @@ fun PlanScreen(
     }
     if (plan != null && state.askingConsent) {
         ConsentSheet(plan, state.requestingOrder, state.orderError, vm::dismissConsent, vm::grantAndGenerate)
+    }
+    if (addingMenu && plan?.status == "ACTIVE") {
+        AddMenuSheet(
+            planId = planId,
+            menus = menus,
+            onDismiss = { addingMenu = false },
+            onSaved = {
+                addingMenu = false
+                vm.refresh()
+            },
+        )
     }
     sheet?.let { PlaceholderSheet(it, onDismiss = { sheet = null }) }
 }
@@ -257,7 +272,7 @@ private fun PlanActionBanner(
                     }
                 }
                 Button(onClick = onAction, enabled = enabled) {
-                    if (glyph == MooGlyph.Menu) MooIcon(glyph, colors.onPrimary, 15.dp)
+                    if (glyph == MooGlyph.Menu) MooIcon(MooGlyph.Attach, colors.onPrimary, 15.dp)
                     Text(actionLabel, Modifier.padding(start = if (glyph == MooGlyph.Menu) 5.dp else 0.dp))
                 }
             }
