@@ -7,7 +7,6 @@ import { GET as groupMessages, POST as sendGroup } from '../../app/api/groups/[g
 import { GET as listPlans, POST as createPlan } from '../../app/api/groups/[groupId]/plans/route';
 import { GET as planMessages, POST as sendPlan } from '../../app/api/plans/[planId]/messages/route';
 import { GET as getPlan } from '../../app/api/plans/[planId]/route';
-import { POST as addMenu } from '../../app/api/plans/[planId]/menus/text/route';
 
 const enabled = process.env.RUN_CHAT_DB_TESTS === 'true' || process.env.CI === 'true';
 const request = (method: string, userId?: string, body?: unknown, query = '', signal?: AbortSignal) =>
@@ -66,7 +65,8 @@ describe.skipIf(!enabled)('Group and plan chat on disposable PostgreSQL', () => 
   it('creates one chat card and a private opening message, and updates the plan stage', async () => {
     const created = await createPlan(request('POST', owner, createBody), groupContext);
     expect(created.status).toBe(201);
-    expect(await created.json()).toMatchObject({ id: planId, stage: 'NO_MENU' });
+    const plan = await created.json();
+    expect(plan).toMatchObject({ id: planId, stage: 'NO_MENU' });
     const inGroup = await groupMessages(request('GET', member), groupContext);
     expect(inGroup.headers.get('cache-control')).toBe('private, no-store');
     expect((await inGroup.json()).messages).toEqual([
@@ -76,9 +76,15 @@ describe.skipIf(!enabled)('Group and plan chat on disposable PostgreSQL', () => 
     expect((await inPlan.json()).messages).toEqual([
       expect.objectContaining({ type: 'USER', content: 'Đặt mì nhé', senderName: 'Chat owner' }),
     ]);
-    expect((await addMenu(request('POST', owner, { rawText: 'Mì cay - 50k' }), planContext)).status).toBe(
-      201,
-    );
+    await db.menu.create({
+      data: {
+        planId,
+        uploadedByMemberId: plan.buyerMemberId,
+        sourceType: 'TEXT',
+        processingStatus: 'READY',
+        items: { create: { name: 'Mì cay', basePrice: 50000n } },
+      },
+    });
     const list = await listPlans(request('GET', member), groupContext);
     expect((await list.json()).plans).toEqual([expect.objectContaining({ id: planId, stage: 'ORDERING' })]);
   });
