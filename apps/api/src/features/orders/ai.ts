@@ -1,0 +1,112 @@
+import { BedrockRuntimeClient, ConverseCommand } from '@aws-sdk/client-bedrock-runtime';
+import { z } from 'zod';
+import { HttpError } from '@/lib/http';
+import { orderPrompt } from './prompt';
+import { outputSchema, parseOutput, type Output } from './schema';
+import type { CatalogItem } from './pricing';
+
+export type Message = { id: string; memberId: string; content: string; createdAt: string };
+export type OrderInput = {
+  catalog: CatalogItem[];
+  members: { id: string; name: string }[];
+  messages: Message[];
+};
+
+// A deterministic fixture using the selected menu and real member IDs, but no real chat or names.
+export function fixtureChat(catalog: CatalogItem[], memberIds: string[]): OrderInput {
+  const first = catalog[0];
+  if (!first || !memberIds.length) throw new HttpError(422, 'empty_menu', 'No available menu items');
+  const second = catalog[1] ?? first;
+  const members = memberIds.slice(0, 4).map((id, i) => ({ id, name: 'Thành viên ' + (i + 1) }));
+  const messages: Message[] = [];
+  const add = (i: number, content: string) => {
+    messages.push({
+      id: 'fixture-' + (messages.length + 1),
+      memberId: members[i].id,
+      content,
+      createdAt: new Date(Date.UTC(2026, 0, 1, 12, messages.length)).toISOString(),
+    });
+  };
+  add(0, 'Cho tôi một ' + first.name);
+  if (members.length > 1) add(1, 'Tôi giống Thành viên 1');
+  if (members.length > 2) add(2, 'Cho tôi hai ' + second.name);
+  if (members.length > 3) add(3, 'Cho tôi một ' + first.name);
+  if (second.id !== first.id) add(0, 'Thôi đổi sang ' + second.name);
+  return { catalog, members, messages };
+}
+
+function mockOrder(data: OrderInput): Output {
+  const lines: Output['lines'] = [];
+  const needsChoice: Output['needsChoice'] = [];
+  for (const message of data.messages) {
+    const text = message.content.toLocaleLowerCase('vi');
+    const previous = lines.find((line) => line.memberId === message.memberId);
+    const reference = data.members.find((member) => text.includes('giống ' + member.name.toLowerCase()));
+    const referenced = reference && lines.find((line) => line.memberId === reference.id);
+    const matches = data.catalog.filter((item) => text.includes(item.name.toLocaleLowerCase('vi')));
+    const item = matches.sort((a, b) => b.name.length - a.name.length)[0];
+    if (!item && !referenced) {
+      needsChoice.push({
+        memberId: message.memberId,
+        sourceMessageId: message.id,
+        question: 'Cần xác nhận món',
+        candidateMenuItemIds: data.catalog.slice(0, 20).map((entry) => entry.id),
+      });
+      continue;
+    }
+    const changed = !!previous && text.includes('đổi');
+    const line: Output['lines'][number] = {
+      memberId: message.memberId,
+      menuItemId: referenced?.menuItemId ?? item.id,
+      quantity: text.includes('hai ') ? 2 : 1,
+      optionIds: referenced?.optionIds ?? [],
+      isChanged: changed,
+      sources: [
+        ...(changed ? previous.sources : []),
+        ...(referenced ? referenced.sources.map((entry) => ({ ...entry, sourceType: 'REFERENCE' as const })) : []),
+        { messageId: message.id, sourceType: changed ? 'CHANGE' : 'REQUEST' },
+      ],
+    };
+    if (changed) lines.splice(lines.indexOf(previous), 1);
+    lines.push(line);
+  }
+  return { lines, needsChoice };
+}
+
+export async function buildOrder(data: OrderInput) {
+  const provider = process.env.AI_PROVIDER ?? 'bedrock';
+  if (provider === 'mock') return { output: parseOutput(mockOrder(data)), provider };
+  if (provider !== 'bedrock') throw new HttpError(503, 'ai_unavailable', 'Order AI is not configured');
+  const client = new BedrockRuntimeClient({ region: process.env.APP_REGION ?? 'ap-southeast-1', maxAttempts: 1 });
+  try {
+    const response = await client.send(
+      new ConverseCommand({
+        modelId: process.env.BEDROCK_MODEL_ID ?? 'global.amazon.nova-2-lite-v1:0',
+        system: [{ text: orderPrompt }],
+        messages: [{ role: 'user', content: [{ text: JSON.stringify(data) }] }],
+        inferenceConfig: { maxTokens: 10000, temperature: 0.1 },
+        toolConfig: {
+          tools: [{
+            toolSpec: {
+              name: 'build_order',
+              description: 'Match plan messages to menu items and report ambiguities',
+              inputSchema: { json: JSON.parse(JSON.stringify(z.toJSONSchema(outputSchema))) },
+            },
+          }],
+          toolChoice: { tool: { name: 'build_order' } },
+        },
+      }),
+      { abortSignal: AbortSignal.timeout(60000) },
+    );
+    const calls = response.output?.message?.content?.filter((block) => block.toolUse?.name === 'build_order');
+    if (response.stopReason !== 'tool_use' || calls?.length !== 1) {
+      throw new HttpError(422, 'invalid_ai_output', 'Could not generate order');
+    }
+    return { output: parseOutput(calls[0].toolUse?.input), provider };
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(503, 'ai_unavailable', 'Order AI unavailable; retry');
+  } finally {
+    client.destroy();
+  }
+}
