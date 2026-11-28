@@ -41,6 +41,23 @@ object GroupText {
 
     private fun two(n: Int) = n.toString().padStart(2, '0')
 
+    fun chatTime(iso: String): String {
+        val local = runCatching { Instant.parse(iso).toLocalDateTime(TimeZone.currentSystemDefault()) }.getOrNull()
+            ?: return ""
+        return "${two(local.hour)}:${two(local.minute)}"
+    }
+
+    fun chatDay(iso: String): String? {
+        val zone = TimeZone.currentSystemDefault()
+        val date = runCatching { Instant.parse(iso).toLocalDateTime(zone).date }.getOrNull() ?: return null
+        val today = Clock.System.now().toLocalDateTime(zone).date
+        return when (date) {
+            today -> "Hôm nay"
+            today.minus(DatePeriod(days = 1)) -> "Hôm qua"
+            else -> "${two(date.day)}/${two(date.month.ordinal + 1)}/${date.year}"
+        }
+    }
+
     /** "Phôn: Ok để mình tạo plan"; a system notice has no sender. */
     fun lastMessage(message: LastMessage): String =
         if (message.senderName == null) message.content else "${message.senderName}: ${message.content}"

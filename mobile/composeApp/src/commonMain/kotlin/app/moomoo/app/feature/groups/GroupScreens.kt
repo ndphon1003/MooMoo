@@ -21,13 +21,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,12 +40,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.moomoo.app.navigation.PocScreen
 import app.moomoo.app.ui.components.MemberAvatar
 import app.moomoo.app.ui.components.MooCard
 import app.moomoo.app.ui.components.MooTopBar
+import app.moomoo.app.ui.components.PlanProgressSteps
 import app.moomoo.app.ui.components.PlaceholderLink
 import app.moomoo.app.ui.components.PlaceholderSheet
 import app.moomoo.app.ui.components.RoundButton
@@ -64,7 +65,7 @@ import app.moomoo.shared.feature.groups.GroupText
 /**
  * 02 Trang nhóm (GR-02 #96): the member's balance in the group, quick actions (chat with unread
  * badge, create plan, remind, transfer), the latest message, the group's plans and recent activity.
- * Create plan, remind and transfer belong to CP-01 / PM-01 / PM-02; until then they open placeholders.
+ * The payment actions open placeholders until their payment flows are available.
  */
 @Composable
 fun GroupScreen(
@@ -76,12 +77,16 @@ fun GroupScreen(
     onOpenDebts: () -> Unit,
     onOpenPlan: (planId: String) -> Unit,
     onTransferDone: () -> Unit,
+    createPlanSheet: @Composable (onDismiss: () -> Unit, onCreated: (String) -> Unit) -> Unit,
     vm: GroupViewModel = viewModel(key = "group-$groupId") { GroupViewModel(groups, groupId) },
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val group = state.group
     var sheet by rememberSaveable { mutableStateOf<PocScreen?>(null) }
     var creatingPlan by rememberSaveable { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (vm.state.value.group != null && !vm.state.value.loading) vm.load()
+    }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         if (group == null) {
@@ -148,12 +153,10 @@ fun GroupScreen(
         )
     }
     if (creatingPlan) {
-        AlertDialog(
-            onDismissRequest = { creatingPlan = false },
-            confirmButton = { TextButton(onClick = { creatingPlan = false }) { Text("Đã hiểu") } },
-            title = { Text("Tạo plan") },
-            text = { Text("Tạo plan cho nhóm sẽ có ở task CP-01.") },
-        )
+        createPlanSheet({ creatingPlan = false }) { planId ->
+            creatingPlan = false
+            onOpenPlan(planId)
+        }
     }
 }
 
@@ -408,32 +411,12 @@ private fun PlanRow(
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "${plan.messageCount} tin nhắn · ${GroupText.shortTime(plan.lastMessageAt ?: plan.createdAt)}",
+                    "${plan.messageCount} tin nhắn · ${GroupText.shortTime(plan.lastActivityAt)}",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
-                ProgressSteps(plan.progress, Modifier.weight(1f))
+                PlanProgressSteps(plan.progress, Modifier.weight(1f))
             }
-        }
-    }
-}
-
-/** Five short bars, the first [filled] in brand color (done plans in green). */
-@Composable
-private fun ProgressSteps(
-    filled: Int,
-    modifier: Modifier = Modifier,
-) {
-    val on = if (filled >= GroupPlan.STEPS) MooMooTheme.money.receive else MaterialTheme.colorScheme.primary
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        repeat(GroupPlan.STEPS) { i ->
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(if (i < filled) on else MaterialTheme.colorScheme.surfaceVariant),
-            )
         }
     }
 }

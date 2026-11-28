@@ -121,7 +121,9 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
         .status,
     ).toBe(400);
     expect(await db.plan.count({ where: { groupId } })).toBe(1);
-    expect(await db.groupMessage.count({ where: { groupId } })).toBe(0);
+    expect(await db.groupMessage.findMany({ where: { groupId } })).toMatchObject([
+      { type: 'PLAN', planId, senderMemberId: memberId, content: 'Menu test' },
+    ]);
     expect(await db.planMessage.count({ where: { planId } })).toBe(0);
   });
 

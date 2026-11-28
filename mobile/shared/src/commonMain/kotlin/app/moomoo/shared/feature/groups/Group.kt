@@ -119,6 +119,7 @@ data class GroupDetail(
     val lastMessage: LastMessage? = null,
     val plans: List<GroupPlan> = emptyList(),
     val activity: List<GroupActivity> = emptyList(),
+    val aiConsent: Boolean = false,
 ) : GroupBalance
 
 /**
