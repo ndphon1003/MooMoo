@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { HttpError } from '@/lib/http';
 import { assertCredentialFree } from './credential-guard';
-import { outputSchema, type Output } from './schema';
+import { capacityExceeded, MAX_ORDER_AMBIGUITIES, outputSchema, type Output } from './schema';
 import type { OrderInput } from './ai';
 
 export const reviewSchema = outputSchema.extend({
@@ -140,7 +140,7 @@ export function validateReview(data: OrderInput, raw: unknown): Output {
 
   function confirm(messageId: string, memberId: string, question: string, candidates: string[] = []) {
     if (unresolved.has(messageId)) return;
-    if (output.needsChoice.length >= 100) invalidReview('coverage');
+    if (output.needsChoice.length >= MAX_ORDER_AMBIGUITIES) capacityExceeded();
     output.needsChoice.push({
       memberId,
       sourceMessageId: messageId,
@@ -322,7 +322,7 @@ export function validateReview(data: OrderInput, raw: unknown): Output {
         if (chronological && isExplicitUpdate(update.content) && !relatedNonOrder) continue;
       }
     }
-    if (output.needsChoice.length >= 100) invalidReview('coverage');
+    if (output.needsChoice.length >= MAX_ORDER_AMBIGUITIES) capacityExceeded();
     confirm(
       message.id,
       message.memberId,

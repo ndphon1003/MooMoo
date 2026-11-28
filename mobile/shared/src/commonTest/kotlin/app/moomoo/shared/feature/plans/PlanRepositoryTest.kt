@@ -64,7 +64,7 @@ class PlanRepositoryTest {
         val engine = MockEngine { request ->
             assertEquals("/api/plans/p1", request.url.encodedPath)
             respond(
-                """{"id":"p1","groupId":"g1","title":"Lunch","status":"ACTIVE","stage":"ORDERING","buyerMemberId":"me","myMemberId":"me","orderId":"o2","orderVersion":2,"orderStatus":"DRAFT","orderProcessingStatus":"FAILED"}""",
+                """{"id":"p1","groupId":"g1","title":"Lunch","status":"ACTIVE","stage":"ORDERING","buyerMemberId":"me","myMemberId":"me","orderId":"o2","orderVersion":2,"orderStatus":"DRAFT","orderProcessingStatus":"FAILED","confirmedOrderId":"o1","confirmedOrderVersion":1}""",
                 headers = json,
             )
         }
@@ -72,6 +72,8 @@ class PlanRepositoryTest {
         assertEquals("o2", plan.orderId)
         assertEquals(2, plan.orderVersion)
         assertEquals("FAILED", plan.orderProcessingStatus)
+        assertEquals("o1", plan.confirmedOrderId)
+        assertEquals(1, plan.confirmedOrderVersion)
         assertEquals(OrderAction.RETRY, plan.orderAction())
     }
 

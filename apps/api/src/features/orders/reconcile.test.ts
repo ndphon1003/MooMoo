@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fixtureChat } from './ai';
 import type { CatalogItem } from './pricing';
 import { priceItem } from './pricing';
-import { ambiguityDetails, reconcileExplicitRequests } from './reconcile';
+import { ambiguityDetails, reconcileExplicitRequests, requireGeneratedSizes } from './reconcile';
 import type { Output } from './schema';
 
 const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
@@ -306,5 +306,48 @@ describe('explicit catalog and temporal reconciliation', () => {
       { sourceMessageId: 'compound', candidateMenuItemIds: [id(18)] },
     ]);
     expect(ambiguityDetails(data, fixed.needsChoice[0])).toMatchObject({ quantity: 2 });
+  });
+
+  it('quarantines a sized item without an explicit option instead of pricing the base item', () => {
+    const data = {
+      catalog: menu,
+      members: [{ id: members[0], name: 'Buyer' }],
+      messages: [{ id: 'm1', memberId: members[0], content: 'Cho mình cà phê', createdAt: new Date(0).toISOString() }],
+    };
+    const line: Output['lines'][number] = {
+      memberId: members[0], menuItemId: id(10), quantity: 2, optionIds: [], isChanged: false,
+      sources: [{ messageId: 'm1', sourceType: 'REQUEST' }],
+    };
+    expect(() => priceItem(line, data.catalog, members)).toThrow('Explicitly select a size');
+    expect(requireGeneratedSizes(data, { lines: [line], needsChoice: [] })).toMatchObject({
+      lines: [], needsChoice: [{ sourceMessageId: 'm1', candidateMenuItemIds: [id(10)] }],
+    });
+  });
+
+  it('fails closed at the line cap rather than silently skipping an explicit request', () => {
+    const data = {
+      catalog: menu, members: [{ id: members[0], name: 'Buyer' }],
+      messages: [{ id: 'missing', memberId: members[0], content: 'Cho mình 1 Phin Sữa Đá size M', createdAt: new Date(0).toISOString() }],
+    };
+    const lines: Output['lines'] = Array.from({ length: 200 }, (_, i) => ({
+      memberId: members[0], menuItemId: id(18), quantity: 1, optionIds: [], isChanged: false,
+      sources: [{ messageId: 'other-' + i, sourceType: 'REQUEST' }],
+    }));
+    expect(() => reconcileExplicitRequests(data, { lines, needsChoice: [] })).toThrow(
+      expect.objectContaining({ code: 'order_capacity_exceeded' }),
+    );
+  });
+
+  it('fails closed when a new unresolved request cannot fit in the ambiguity cap', () => {
+    const data = {
+      catalog: menu, members: [{ id: members[0], name: 'Buyer' }],
+      messages: [{ id: 'missing', memberId: members[0], content: 'Cho mình 1 Phin Sữa Đá', createdAt: new Date(0).toISOString() }],
+    };
+    const needsChoice: Output['needsChoice'] = Array.from({ length: 100 }, (_, i) => ({
+      memberId: members[0], sourceMessageId: 'other-' + i, question: 'Cần xác nhận', candidateMenuItemIds: [],
+    }));
+    expect(() => reconcileExplicitRequests(data, { lines: [], needsChoice })).toThrow(
+      expect.objectContaining({ code: 'order_capacity_exceeded' }),
+    );
   });
 });

@@ -29,6 +29,14 @@ describe('order fixture', () => {
     expect(output.lines.find((line) => line.memberId === ids[2])?.quantity).toBe(2);
   });
 
+  it('does not price an unspecified size in the generic mock provider', async () => {
+    vi.stubEnv('AI_PROVIDER', 'mock');
+    const sized = [{ ...catalog[0], options: [{ id: ids[3], name: 'Vừa', optionType: 'SIZE', additionalPrice: '5000' }] }];
+    const { output } = await buildOrder(fixtureChat(sized, [ids[0]]));
+    expect(output.lines).toHaveLength(0);
+    expect(output.needsChoice).toMatchObject([{ candidateMenuItemIds: [ids[0]] }]);
+  });
+
   it('uses database prices and rejects foreign options', () => {
     const line = { memberId: ids[0], menuItemId: ids[0], quantity: 2, optionIds: [] };
     expect(priceItem(line, catalog, ids).unitPrice).toBe(55000n);
