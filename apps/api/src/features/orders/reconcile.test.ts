@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { fixtureChat } from './ai';
 import type { CatalogItem } from './pricing';
 import { priceItem } from './pricing';
-import { ambiguityDetails, classifyAction, reconcileExplicitRequests, requireGeneratedSizes } from './reconcile';
+import {
+  ambiguityDetails,
+  classifyAction,
+  reconcileExplicitRequests,
+  requireGeneratedSizes,
+} from './reconcile';
 import type { Output } from './schema';
 
 const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
