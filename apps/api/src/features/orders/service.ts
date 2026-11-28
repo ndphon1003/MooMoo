@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { badRequest, conflict, HttpError, notFound } from '@/lib/http';
 import { requireGroupMember } from '@/features/users';
+import { requireAiConsent } from '@/features/groups/consent';
 import { buildOrder, fixtureChat, type OrderInput } from './ai';
 import { priceItem, type CatalogItem } from './pricing';
 import { assertCredentialFree } from './credential-guard';
@@ -44,18 +45,6 @@ async function access(tx: Tx, userId: string, planId: string, write = false) {
   }
   if (write && plan.status !== 'ACTIVE') throw conflict('Plan is not active');
   return { plan, member };
-}
-
-// Temporary fail-closed adapter until GR-06 owns the consent contract. Missing column means false.
-// JSON projection allows this code to run before that migration without inventing consent.
-async function requireConsent(tx: Tx, groupId: string) {
-  const rows = await tx.$queryRaw<{ allowed: boolean | null }[]>`
-    SELECT (to_jsonb(g)->'ai_consent') = 'true'::jsonb AS allowed
-    FROM groups g WHERE g.id = ${groupId}::uuid
-  `;
-  if (rows[0]?.allowed !== true) {
-    throw new HttpError(403, 'ai_consent_required', 'AI chat access is not granted');
-  }
 }
 
 // Deterministic ordering is needed for the post-inference snapshot comparison.
@@ -116,7 +105,7 @@ async function latestMessage(tx: Tx, planId: string) {
 
 async function prepare(tx: Tx, userId: string, planId: string, testMode: boolean) {
   const { plan } = await access(tx, userId, planId, true);
-  if (!testMode) await requireConsent(tx, plan.groupId);
+  if (!testMode) await requireAiConsent(tx, plan.groupId);
   const { menuIds, catalog } = await catalogFor(tx, planId);
   if (!catalog.length) throw badRequest('Menus have no available items');
   if (catalog.length > 500) throw badRequest('Too many available menu items for one order');

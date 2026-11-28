@@ -1,0 +1,275 @@
+import { randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '@/lib/db';
+import { issueToken } from '../../src/features/users/auth';
+import { PATCH as changeConsent } from '../../app/api/groups/[groupId]/ai-consent/route';
+import { POST as createPlan } from '../../app/api/groups/[groupId]/plans/route';
+import { POST as sendGroup } from '../../app/api/groups/[groupId]/messages/route';
+import { POST as sendPlan } from '../../app/api/plans/[planId]/messages/route';
+import { POST as generate } from '../../app/api/plans/[planId]/orders/generate/route';
+import { POST as confirm } from '../../app/api/plans/[planId]/orders/[orderId]/confirm/route';
+import { POST as regenerate } from '../../app/api/plans/[planId]/orders/[orderId]/regenerate/route';
+import { resolveAmbiguity } from '@/features/orders';
+import type { OrderInput } from '@/features/orders/ai';
+import type { Output } from '@/features/orders/schema';
+
+const { send, destroy } = vi.hoisted(() => ({ send: vi.fn(), destroy: vi.fn() }));
+vi.mock('@aws-sdk/client-bedrock-runtime', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-bedrock-runtime')>();
+  return {
+    ...actual,
+    BedrockRuntimeClient: class {
+      send = send;
+      destroy = destroy;
+    },
+  };
+});
+
+const enabled = process.env.RUN_ORDER_DB_TESTS === 'true' || process.env.CI === 'true';
+function request(method: string, userId: string, body?: unknown) {
+  return new Request('http://localhost/api/order-chat-test', {
+    method,
+    headers: { authorization: 'Bearer ' + issueToken(userId).accessToken },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+function toolReply(name: string, input: unknown) {
+  return { stopReason: 'tool_use', output: { message: { content: [{ toolUse: { name, input } }] } } };
+}
+
+describe.skipIf(!enabled)('Real plan chat to persisted orders on disposable PostgreSQL', () => {
+  let owner: string;
+  let member: string;
+  let outsider: string;
+  let groupId: string;
+  let buyerMemberId: string;
+  let otherMemberId: string;
+  let groupContext: { params: Promise<{ groupId: string }> };
+
+  beforeAll(async () => {
+    const [database] = await db.$queryRaw<{ name: string }[]>`SELECT current_database() AS name`;
+    if (!['moomoo', 'moomoo_order_test'].includes(database.name)) {
+      throw new Error('Refusing to write order test data outside a disposable database');
+    }
+    vi.stubEnv('JWT_SECRET', randomBytes(32).toString('hex'));
+    vi.stubEnv('AI_ORDER_TEST_MODE', 'false');
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    const users = await Promise.all(
+      ['Order buyer', 'Order member', 'Order outsider'].map((displayName) =>
+        db.user.create({
+          data: {
+            displayName,
+            phoneNumber: '+199' + randomInt(1_000_000_000, 10_000_000_000),
+            passwordHash: 'test-only',
+          },
+        }),
+      ),
+    );
+    [owner, member, outsider] = users.map((user) => user.id);
+    const group = await db.group.create({
+      data: {
+        name: 'Order chat integration',
+        createdById: owner,
+        members: { create: [{ userId: owner, role: 'OWNER' }, { userId: member }] },
+      },
+      include: { members: true },
+    });
+    groupId = group.id;
+    groupContext = { params: Promise.resolve({ groupId }) };
+    buyerMemberId = group.members.find((entry) => entry.userId === owner)!.id;
+    otherMemberId = group.members.find((entry) => entry.userId === member)!.id;
+  });
+
+  beforeEach(async () => {
+    send.mockReset();
+    destroy.mockReset();
+    expect((await changeConsent(request('PATCH', owner, { aiConsent: false }), groupContext)).status).toBe(200);
+  });
+
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    await db.$disconnect();
+  });
+
+  async function newPlan() {
+    const response = await createPlan(request('POST', owner, { title: 'Order chat test' }), groupContext);
+    expect(response.status).toBe(201);
+    const { id: planId } = await response.json();
+    const context = { params: Promise.resolve({ planId: planId as string }) };
+    const menu = await db.menu.create({
+      data: {
+        planId,
+        uploadedByMemberId: buyerMemberId,
+        sourceType: 'TEXT',
+        processingStatus: 'READY',
+        items: {
+          create: [
+            { name: 'Mì bò', basePrice: 45000n },
+            { name: 'Trà', basePrice: 35000n },
+          ],
+        },
+      },
+    });
+    return { planId: planId as string, context, menuId: menu.id };
+  }
+
+  async function post(context: { params: Promise<{ planId: string }> }, actor: string, content: string) {
+    const id = randomUUID();
+    const response = await sendPlan(request('POST', actor, { content, clientMessageId: id }), context);
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ id, content, type: 'USER' });
+    return id;
+  }
+
+  async function enableConsent() {
+    expect((await changeConsent(request('PATCH', owner, { aiConsent: true }), groupContext)).status).toBe(200);
+  }
+
+  // Exercise the real Bedrock-provider orchestration and schema validation with deterministic
+  // tool responses. Only the remote network transport is mocked; chat and persistence are real.
+  function mockInference(expectedIds: string[], mutate?: () => Promise<void>) {
+    const inputs: OrderInput[] = [];
+    send.mockImplementation(async (command) => {
+      const data = JSON.parse(command.input.messages[0].content[0].text) as OrderInput;
+      const name = command.input.toolConfig.toolChoice.tool.name as string;
+      inputs.push(data);
+      expect(data.messages.map((message) => message.id)).toEqual(expectedIds);
+      const lines: Output['lines'] = [];
+      const needsChoice: Output['needsChoice'] = [];
+      for (const message of data.messages) {
+        const item = data.catalog.find((entry) => message.content.endsWith(entry.name));
+        if (item) {
+          lines.push({
+            memberId: message.memberId,
+            menuItemId: item.id,
+            quantity: 1,
+            optionIds: [],
+            note: null,
+            isChanged: false,
+            sources: [{ messageId: message.id, sourceType: 'REQUEST' }],
+          });
+        } else {
+          needsChoice.push({
+            memberId: message.memberId,
+            sourceMessageId: message.id,
+            question: 'Vui lòng xác nhận món.',
+            candidateMenuItemIds: [],
+          });
+        }
+      }
+      if (name === 'build_order') {
+        if (mutate) await mutate();
+        return toolReply(name, { lines, needsChoice });
+      }
+      expect(name).toBe('review_order');
+      return toolReply(name, {
+        lines,
+        needsChoice,
+        coverage: data.messages.map((message) => ({
+          messageId: message.id,
+          disposition: 'REPRESENTED',
+          relatedMessageId: null,
+        })),
+      });
+    });
+    return inputs;
+  }
+
+  it('requires consent and buyer, reads only this plan USER chat, and persists real message references', async () => {
+    const { planId, context, menuId } = await newPlan();
+    const first = await post(context, owner, 'Cho mình 1 Mì bò');
+    const second = await post(context, member, 'Mình lấy 1 Trà');
+    const third = await post(context, member, 'Cho mình thêm 1 Nước cam');
+    await db.planMessage.create({ data: { planId, type: 'SYSTEM', content: 'System-only message' } });
+    const another = await newPlan();
+    await post(another.context, owner, 'Cho mình 1 Mì bò');
+    expect(
+      (await sendGroup(request('POST', owner, { content: 'Cho mình 1 Trà' }), groupContext)).status,
+    ).toBe(201);
+
+    const denied = await generate(request('POST', owner, {}), context);
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toMatchObject({ error: { code: 'ai_consent_required' } });
+    expect(send).not.toHaveBeenCalled();
+    expect(await db.order.count({ where: { planId } })).toBe(0);
+
+    await enableConsent();
+    expect((await generate(request('POST', member, {}), context)).status).toBe(403);
+    expect((await generate(request('POST', outsider, {}), context)).status).toBe(403);
+    const inputs = mockInference([first, second, third]);
+    const response = await generate(request('POST', owner, {}), context);
+    expect(response.status).toBe(200);
+    const result = await response.json();
+    expect(result).toMatchObject({
+      testMode: false,
+      persisted: true,
+      provider: 'bedrock',
+      order: {
+        status: 'DRAFT',
+        processingStatus: 'READY',
+        menuIds: [menuId],
+        subtotal: '80000',
+        lastProcessedMessageId: third,
+        hasNewMessages: false,
+      },
+    });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(inputs[0].messages.map((message) => message.memberId)).toEqual([
+      buyerMemberId,
+      otherMemberId,
+      otherMemberId,
+    ]);
+    const saved = await db.order.findUniqueOrThrow({
+      where: { id: result.order.id },
+      include: { items: { include: { sources: true } }, ambiguities: true },
+    });
+    expect(saved.items).toHaveLength(2);
+    expect(saved.items.flatMap((line) => line.sources.map((source) => source.messageId)).sort()).toEqual(
+      [first, second].sort(),
+    );
+    expect(saved.ambiguities).toMatchObject([{ memberId: otherMemberId, sourceMessageId: third, status: 'OPEN' }]);
+
+    const orderContext = { params: Promise.resolve({ planId, orderId: saved.id }) };
+    expect((await confirm(request('POST', owner), orderContext)).status).toBe(409);
+    await resolveAmbiguity(owner, planId, saved.id, saved.ambiguities[0].id, { menuItemId: null });
+    const fourth = await post(context, owner, 'Cho mình thêm 1 Trà');
+    expect((await confirm(request('POST', owner), orderContext)).status).toBe(409);
+
+    mockInference([first, second, third, fourth]);
+    const updated = await regenerate(request('POST', owner, {}), orderContext);
+    expect(updated.status).toBe(200);
+    expect(await updated.json()).toMatchObject({
+      persisted: true,
+      order: { version: 2, lastProcessedMessageId: fourth, subtotal: '115000', hasNewMessages: false },
+    });
+  });
+
+  it('rejects changed plan chat during inference instead of storing an outdated result', async () => {
+    const { planId, context } = await newPlan();
+    const first = await post(context, owner, 'Cho mình 1 Mì bò');
+    await enableConsent();
+    mockInference([first], async () => {
+      await post(context, member, 'Mình lấy 1 Trà');
+    });
+    expect((await generate(request('POST', owner, {}), context)).status).toBe(409);
+    expect(await db.order.findMany({ where: { planId }, include: { items: true } })).toMatchObject([
+      { processingStatus: 'FAILED', items: [] },
+    ]);
+  });
+
+  it('rechecks consent before persisting an in-flight order', async () => {
+    const { planId, context } = await newPlan();
+    const first = await post(context, owner, 'Cho mình 1 Mì bò');
+    await enableConsent();
+    mockInference([first], async () => {
+      expect((await changeConsent(request('PATCH', owner, { aiConsent: false }), groupContext)).status).toBe(200);
+    });
+    const response = await generate(request('POST', owner, {}), context);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: 'ai_consent_required' } });
+    expect(await db.order.findMany({ where: { planId }, include: { items: true } })).toMatchObject([
+      { processingStatus: 'FAILED', items: [] },
+    ]);
+  });
+});

@@ -34,4 +34,4 @@ POST accepts `content` (1–2,000 characters after trimming) and optional UUID `
 
 ## AI consent
 
-Group and plan detail expose `aiConsent`. It defaults to false for new and existing groups. The group owner may call `PATCH /api/groups/{groupId}/ai-consent` with `{ "aiConsent": true }` or `{ "aiConsent": false }`. Plan detail exposes `canChangeAiConsent` so Android can show the right prompt. AI Order's server-side consent check reads `groups.ai_consent` and reports `ai_consent_required` when access is disabled.
+Group and plan detail expose `aiConsent`. It defaults to false for new and existing groups. The group owner may call `PATCH /api/groups/{groupId}/ai-consent` with `{ "aiConsent": true }` or `{ "aiConsent": false }`. Plan detail exposes `canChangeAiConsent` so Android can show the right prompt. AI Order uses the shared `requireAiConsent` server-side check on Prisma `Group.aiConsent` (`groups.ai_consent`) and reports `ai_consent_required` when access is disabled. Order generation reads the plan's persisted USER messages directly, rather than the paginated chat endpoint.

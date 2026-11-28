@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { requireGroupMember } from '@/features/users';
 import { db } from '@/lib/db';
 import { HttpError } from '@/lib/http';
@@ -26,4 +27,12 @@ export async function updateAiConsent(userId: string, groupId: string, body: Rec
     if (!group) throw forbidden;
     return group;
   });
+}
+
+// Shared server-side consent contract for consumers of real group or plan chat.
+export async function requireAiConsent(tx: Prisma.TransactionClient, groupId: string) {
+  const group = await tx.group.findUnique({ where: { id: groupId }, select: { aiConsent: true } });
+  if (group?.aiConsent !== true) {
+    throw new HttpError(403, 'ai_consent_required', 'AI chat access is not granted');
+  }
 }

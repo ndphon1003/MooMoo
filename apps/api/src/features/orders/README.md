@@ -39,9 +39,11 @@ those still use real persisted orders and ordinary authorization.
 ## Normal generation
 
 Unset the flag or set false. Only USER messages from the plan and active members are used.
-GR-06 is not merged in the base version: the temporary consent adapter reads groups.ai_consent
-via a JSON projection, fails closed when absent, and must be aligned with the final GR-06 contract.
-No real chat is sent to AI without explicit stored true consent.
+GR-06 is integrated through the shared requireAiConsent helper and the Prisma Group.aiConsent field
+(migration 012). The group owner enables access with PATCH /api/groups/{groupId}/ai-consent.
+No real chat is sent to AI without explicit stored true consent. Chat is written by
+POST /api/plans/{planId}/messages and loaded directly from the same plan_messages table,
+not via the paginated chat GET endpoint. General group chat and AI/SYSTEM messages are excluded.
 Generation makes a new draft version, not an in-place edit. Full history is replayed to preserve
 context; manual edits on earlier drafts are not automatically carried over. At most 200 messages,
 100k serialized characters and 20 reservations per plan per rolling day. Concurrent generation
@@ -60,7 +62,7 @@ options, note and unit price; no AI call.
 
 Migration 011 backfills order_menus from existing orders before dropping orders.menu_id. The mock provider is intentionally a limited fixture helper, not a
 production natural-language model. Real Bedrock quality must be measured using issue #11 fixtures.
-Chat system messages and GR-06 integration must be coordinated with Chat/Group Management.
+Chat and consent use the integrated Chat/Group Management contract (migrations 012 and 013).
 
 ## AI structured output
 
@@ -114,3 +116,15 @@ prevent automatic reconstruction. The pass does not implement a general natural-
 Ambiguous variants and missing sizes remain buyer confirmations; no catalog prices or IDs are invented.
 It also removes a CHANGE source from a narrowly recognized cancellation of a different item that
 explicitly keeps the current quantity unchanged. Existing persisted menus are never changed by this pass.
+
+### Real chat smoke test
+
+Apply migrations 011–013 if pending, set AI_ORDER_TEST_MODE=false and AI_PROVIDER=bedrock,
+and restart the API. The group owner enables aiConsent; each member sends their own messages
+using their own access token to POST /api/plans/{planId}/messages with { content }.
+The buyer calls POST /api/plans/{planId}/orders/generate with an empty body or {}.
+The response has testMode:false, persisted:true, provider:bedrock and order (including real source
+message IDs, items, ambiguities, subtotal and lastProcessedMessageId). A new USER message makes
+the draft stale; regenerate before confirmation. Revoking consent during inference prevents
+persistence of the result. The integration tests use disposable PostgreSQL and a mocked Bedrock
+transport; they do not establish live Nova accuracy.

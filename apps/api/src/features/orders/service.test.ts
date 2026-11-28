@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   planMessage: { findMany: vi.fn() },
   order: { create: vi.fn() },
   orderItem: { create: vi.fn() },
-  queryRaw: vi.fn(),
+  group: { findUnique: vi.fn() },
   requireGroupMember: vi.fn(),
 }));
 
@@ -21,7 +21,7 @@ vi.mock('@/lib/db', () => ({
         planMessage: mocks.planMessage,
         order: mocks.order,
         orderItem: mocks.orderItem,
-        $queryRaw: mocks.queryRaw,
+        group: mocks.group,
       }),
   },
 }));
@@ -84,7 +84,7 @@ describe('order dry run and consent', () => {
     expect(mocks.menu.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { planId, processingStatus: 'READY' } }),
     );
-    expect(mocks.queryRaw).not.toHaveBeenCalled();
+    expect(mocks.group.findUnique).not.toHaveBeenCalled();
     expect(mocks.planMessage.findMany).not.toHaveBeenCalled();
     expect(mocks.order.create).not.toHaveBeenCalled();
     expect(mocks.orderItem.create).not.toHaveBeenCalled();
@@ -100,7 +100,7 @@ describe('order dry run and consent', () => {
   it('fails closed before reading chat when normal mode lacks consent', async () => {
     setup();
     vi.stubEnv('AI_ORDER_TEST_MODE', 'false');
-    mocks.queryRaw.mockResolvedValue([{ allowed: null }]);
+    mocks.group.findUnique.mockResolvedValue({ aiConsent: false });
     await expect(generateOrder(buyerId, planId)).rejects.toMatchObject({
       code: 'ai_consent_required',
     });
