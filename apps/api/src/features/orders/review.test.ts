@@ -1,0 +1,136 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildOrder, fixtureChat } from './ai';
+import { mockHighlands } from './highlands-fixture';
+import { priceItem } from './pricing';
+import { validateReview } from './review';
+
+const { send, destroy } = vi.hoisted(() => ({ send: vi.fn(), destroy: vi.fn() }));
+vi.mock('@aws-sdk/client-bedrock-runtime', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-bedrock-runtime')>();
+  return {
+    ...actual,
+    BedrockRuntimeClient: class {
+      send = send;
+      destroy = destroy;
+    },
+  };
+});
+
+const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
+const members = [1, 2, 3, 4].map(id);
+const drink = (n: number, name: string, prices: number[]) => ({
+  id: id(n),
+  name,
+  basePrice: String(prices[0]),
+  options: ['Nhỏ', 'Vừa', 'Lớn'].map((label, i) => ({
+    id: id(n * 10 + i),
+    name: label,
+    optionType: 'SIZE',
+    additionalPrice: String(prices[i] - prices[0]),
+  })),
+});
+const catalog = [
+  drink(10, 'Phin Sữa Đá', [29000, 39000, 45000]),
+  drink(11, 'Trà Sen Vàng', [45000, 55000, 65000]),
+  drink(12, 'Freeze Trà Xanh', [55000, 65000, 69000]),
+  drink(13, 'Combo Hứng Khởi', [39000, 47000, 49000]),
+  drink(14, 'PhinDi Hạnh Nhân', [45000, 49000, 55000]),
+  drink(15, 'PhinDi Kem Sữa', [45000, 49000, 55000]),
+  drink(16, 'PhinDi Choco', [45000, 49000, 55000]),
+  { id: id(17), name: 'Bánh Chuối', basePrice: '29000', options: [] },
+  { id: id(18), name: 'Patê', basePrice: '19000', options: [] },
+];
+
+function scenario() {
+  const data = fixtureChat(catalog, members);
+  const expected = mockHighlands(data);
+  const coverage = data.messages.map((message) => ({
+    messageId: message.id,
+    disposition:
+      message.id === 'highlands-1' || message.id === 'highlands-11'
+        ? 'NON_ORDER'
+        : message.id === 'highlands-7'
+          ? 'CANCEL_OR_UPDATE'
+          : 'REPRESENTED',
+    relatedMessageId: message.id === 'highlands-7' ? 'highlands-4' : null,
+  }));
+  return { data, expected, reviewed: { ...structuredClone(expected), coverage } };
+}
+
+function response(name: string, input: unknown) {
+  return { stopReason: 'tool_use', output: { message: { content: [{ toolUse: { name, input } }] } } };
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.resetAllMocks();
+});
+
+describe('Bedrock order review', () => {
+  it('returns the corrected second pass rather than the incomplete first draft', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    const { data, expected, reviewed } = scenario();
+    const draft = structuredClone(expected);
+    const copied = draft.lines.find((line) => line.memberId === members[1] && line.menuItemId === id(10))!;
+    copied.menuItemId = id(11);
+    copied.optionIds = [id(112)];
+    copied.sources = [{ messageId: 'highlands-3', sourceType: 'REQUEST' }];
+    draft.lines = draft.lines.filter((line) => line.menuItemId !== id(18));
+    draft.lines.find((line) => line.menuItemId === id(13))!.optionIds = [];
+    draft.lines.push({
+      memberId: members[3],
+      menuItemId: id(14),
+      quantity: 1,
+      optionIds: [id(141)],
+      note: null,
+      isChanged: false,
+      sources: [{ messageId: 'highlands-10', sourceType: 'REQUEST' }],
+    });
+    draft.needsChoice = [];
+    send.mockResolvedValueOnce(response('build_order', draft));
+    send.mockResolvedValueOnce(response('review_order', reviewed));
+    const result = await buildOrder(data);
+    expect(result).toEqual({ provider: 'bedrock', output: expected });
+    expect(send).toHaveBeenCalledTimes(2);
+    const command = send.mock.calls[1][0];
+    expect(command.input.toolConfig.toolChoice).toEqual({ tool: { name: 'review_order' } });
+    expect(JSON.parse(command.input.messages[0].content[0].text)).toEqual({ ...data, proposedOrder: draft });
+    const total = result.output.lines.reduce(
+      (sum, line) => sum + priceItem(line, catalog, members).unitPrice * BigInt(line.quantity),
+      0n,
+    );
+    expect(total).toBe(313000n);
+    expect(destroy).toHaveBeenCalledOnce();
+  });
+
+  it('rejects missing coverage or an explicitly added item classified as non-order', () => {
+    const { data, reviewed } = scenario();
+    reviewed.coverage.pop();
+    expect(() => validateReview(data, reviewed)).toThrow('Order AI review is incomplete');
+    const omitted = scenario();
+    omitted.reviewed.lines = omitted.reviewed.lines.filter((line) => line.menuItemId !== id(18));
+    omitted.reviewed.coverage.find((entry) => entry.messageId === 'highlands-9')!.disposition = 'NON_ORDER';
+    expect(() => validateReview(omitted.data, omitted.reviewed)).toThrow('Order AI review is incomplete');
+  });
+
+  it('rejects a named copy without the earlier reference and a combo missing its explicit size', () => {
+    const { data, reviewed } = scenario();
+    reviewed.lines.find((line) => line.menuItemId === id(10))!.sources = [
+      { messageId: 'highlands-3', sourceType: 'REQUEST' },
+    ];
+    expect(() => validateReview(data, reviewed)).toThrow('Order AI review is incomplete');
+    const noSize = scenario();
+    noSize.reviewed.lines.find((line) => line.menuItemId === id(13))!.optionIds = [];
+    expect(() => validateReview(noSize.data, noSize.reviewed)).toThrow('Order AI review is incomplete');
+  });
+
+  it('does not fall back to an unreviewed order when the second call fails', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    const { data, expected } = scenario();
+    send.mockResolvedValueOnce(response('build_order', expected));
+    send.mockResolvedValueOnce(response('review_order', { ...expected, coverage: [] }));
+    await expect(buildOrder(data)).rejects.toMatchObject({ code: 'invalid_ai_review' });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(destroy).toHaveBeenCalledOnce();
+  });
+});

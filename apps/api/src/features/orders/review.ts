@@ -113,6 +113,7 @@ export function validateReview(data: OrderInput, raw: unknown): Output {
 
   // Coverage is internal evidence, not a public API field or a proof of semantic correctness.
   const seen = new Set<string>();
+  const dispositions = new Map(coverage.map((entry) => [entry.messageId, entry.disposition]));
   for (const entry of coverage) {
     const message = messages.get(entry.messageId);
     if (!message || seen.has(entry.messageId)) invalidReview();
@@ -126,13 +127,15 @@ export function validateReview(data: OrderInput, raw: unknown): Output {
       if (entry.relatedMessageId !== null) invalidReview();
       // High precision checks: obvious explicit additions cannot silently disappear.
       const content = message.content.normalize('NFC').toLocaleLowerCase('vi').trim();
-      if (/^(?:cho (?:mình|tôi|tớ|em) thêm|thêm (?:cho|\d|một|hai)|(?:mình|tôi|tớ|em) (?:lấy|gọi|đặt|thêm))\b/u.test(content)) {
+      if (/^(?:cho (?:mình|tôi|tớ|em) thêm|thêm (?:cho|\d|một|hai))\b/u.test(content)) {
         invalidReview();
       }
       continue;
     }
     const related = entry.relatedMessageId ? messages.get(entry.relatedMessageId) : undefined;
-    if (!related || related.memberId !== message.memberId) invalidReview();
+    if (!related || related.memberId !== message.memberId || dispositions.get(related.id) === 'NON_ORDER') {
+      invalidReview();
+    }
     if (entry.disposition === 'REMOVED' ? related.index <= message.index : related.index >= message.index) {
       invalidReview();
     }
@@ -153,12 +156,35 @@ export function validateReview(data: OrderInput, raw: unknown): Output {
     if (ownLines.length !== 1 || output.needsChoice.some((entry) => entry.sourceMessageId === latest.id)) {
       continue;
     }
-    const sizes = [...latest.content.normalize('NFC').matchAll(/\bsize\s+(S|M|L)(?=\s|[,.!?;]|$)/gi)];
-    if (sizes.length !== 1 || /\b(?:và|hoặc)\b/u.test(latest.content)) continue;
+    const content = latest.content.normalize('NFC');
+    const normalized = content.toLocaleLowerCase('vi');
+    const copied = data.members.filter((member) => {
+      if (member.id === line.memberId || !member.name.trim()) return false;
+      const phrase = 'giống ' + member.name.normalize('NFC').toLocaleLowerCase('vi');
+      const index = normalized.indexOf(phrase);
+      return index >= 0 && !/^[\p{L}\p{N}]/u.test(normalized.slice(index + phrase.length));
+    });
+    if (
+      copied.length === 1 &&
+      !line.sources.some((source) => {
+        const reference = messages.get(source.messageId);
+        return (
+          source.sourceType === 'REFERENCE' && reference?.memberId === copied[0].id && reference.index < latest.index
+        );
+      })
+    ) {
+      invalidReview();
+    }
+    const sizes = [...content.matchAll(/\bsize\s+(S|M|L)(?=\s|[,.!?;]|$)/gi)];
+    if (sizes.length !== 1 || /(?:^|\s)(?:và|hoặc)(?:\s|$)/iu.test(content)) continue;
     const requested = sizes[0][1].toUpperCase();
     const item = data.catalog.find((entry) => entry.id === line.menuItemId);
     const selected = item?.options.filter((option) => line.optionIds.includes(option.id));
-    const labels: Record<string, RegExp> = { S: /^(s|nhỏ)(\s|\(|$)/i, M: /^(m|vừa)(\s|\(|$)/i, L: /^(l|lớn)(\s|\(|$)/i };
+    const labels: Record<string, RegExp> = {
+      S: /^(?:size\s+)?(s|nhỏ)(\s|\(|-|$)/i,
+      M: /^(?:size\s+)?(m|vừa)(\s|\(|-|$)/i,
+      L: /^(?:size\s+)?(l|lớn)(\s|\(|-|$)/i,
+    };
     if (!selected?.some((option) => option.optionType === 'SIZE' && labels[requested].test(option.name.trim()))) {
       invalidReview();
     }
