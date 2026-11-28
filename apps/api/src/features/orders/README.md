@@ -6,14 +6,14 @@ Base path: `/api/plans/{planId}`.
 
 | Method | Path                                        | Body                                                                |
 | ------ | ------------------------------------------- | ------------------------------------------------------------------- |
-| POST   | /orders/generate                            | —                                                          |
+| POST   | /orders/generate                            | —                                                                   |
 | GET    | /orders                                     | —                                                                   |
 | GET    | /orders/{orderId}                           | —                                                                   |
 | POST   | /orders/{orderId}/items                     | `{memberId,menuItemId,quantity,optionIds,note?}`                    |
 | PATCH  | /orders/{orderId}/items/{itemId}            | Partial item fields                                                 |
 | DELETE | /orders/{orderId}/items/{itemId}            | —                                                                   |
 | PATCH  | /orders/{orderId}/ambiguities/{ambiguityId} | `{menuItemId,optionIds?,quantity?,note?}` (null rejects the choice) |
-| POST   | /orders/{orderId}/regenerate                | —                                                          |
+| POST   | /orders/{orderId}/regenerate                | —                                                                   |
 | POST   | /orders/{orderId}/confirm                   | —                                                                   |
 | GET    | /orders/{orderId}/merchant-view             | —                                                                   |
 
@@ -30,7 +30,7 @@ fixture oracle, not evidence of Bedrock matching quality. The menu supplies all 
 and prices; missing items or size options become ambiguities. The menu image does not list priced
 toppings, so none are invented.
 No hard-coded database UUIDs, no real chat, no fake plan messages, no database writes.
-The result contains testMode:true, persisted:false, messages, lines, ambiguities and subtotal.
+The result contains testMode:true, persisted:false, menuIds, messages, lines, ambiguities and subtotal.
 Synthetic IDs are not foreign keys; they are only returned in the preview.
 With AI_PROVIDER=mock the fixture runs without AWS; bedrock calls the configured model.
 Test mode is rejected in NODE_ENV=production. It does not make the other endpoints fake:
