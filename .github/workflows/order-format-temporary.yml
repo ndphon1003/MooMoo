@@ -27,7 +27,7 @@ jobs:
           const { execFileSync } = require('node:child_process');
           const names = execFileSync('git', ['diff', '--name-only', '--', 'apps/api/src/features/orders'], { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
           for (const name of names) {
-            if (!/^apps\/api\/src\/features\/orders\/[a-z.-]+\.(ts|md)$/.test(name)) throw new Error('Unexpected file');
+            if (!/^apps\/api\/src\/features\/orders\/[a-z.-]+\.(ts|md)$/i.test(name)) throw new Error('Unexpected file');
             const b64 = fs.readFileSync(name).toString('base64');
             const chunks = b64.match(/.{1,1000}/g) || [];
             for (let index = 0; index < chunks.length; index++) console.log('ORDER_FORMAT ' + JSON.stringify({ name, index, total: chunks.length, chunk: chunks[index] }));
