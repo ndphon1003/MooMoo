@@ -28,13 +28,10 @@ export function allocate(amount: bigint, weights: Weight[]): Map<string, bigint>
     amount: (amount * row.weight) / total,
     remainder: (amount * row.weight) % total,
   }));
-  rows.sort((a, b) =>
-    a.remainder === b.remainder
-      ? a.memberId.localeCompare(b.memberId)
-      : a.remainder > b.remainder
-        ? -1
-        : 1,
-  );
+  rows.sort((a, b) => {
+    if (a.remainder === b.remainder) return a.memberId.localeCompare(b.memberId);
+    return a.remainder > b.remainder ? -1 : 1;
+  });
   const leftover = amount - rows.reduce((sum, row) => sum + row.amount, 0n);
   for (let i = 0; i < Number(leftover); i++) rows[i].amount += 1n;
   return new Map(rows.map((row) => [row.memberId, row.amount]));
@@ -45,10 +42,9 @@ export function validateAllocation(receipt: Receipt, allocation: Allocation) {
   if (indices && (new Set(indices).size !== indices.length || indices.some((i) => !receipt.items[i]))) {
     invalid('Invalid or duplicate discount item indices');
   }
-  const eligible = receipt.items.reduce(
-    (sum, item, i) => sum + (!indices || indices.includes(i) ? BigInt(item.totalAmount) : 0n),
-    0n,
-  );
+  const eligible = receipt.items.reduce((sum, item, i) => {
+    return sum + (!indices || indices.includes(i) ? BigInt(item.totalAmount) : 0n);
+  }, 0n);
   if (indices && BigInt(receipt.totalDiscount) > eligible) invalid('Discount exceeds selected item amounts');
 }
 
@@ -68,14 +64,12 @@ export function billShares(receipt: Receipt, matches: Match[], allocation: Alloc
   if (discount > weights.reduce((sum, row) => sum + row.weight, 0n)) {
     invalid('Discount exceeds eligible item amounts');
   }
-  const discountShares = allocate(
-    discount,
-    allocation.method === 'EQUAL'
-      ? weights.filter((row) => row.weight > 0n).map((row) => ({ ...row, weight: 1n }))
-      : weights,
-  );
+  const equalWeights = weights.filter((row) => row.weight > 0n).map((row) => ({ ...row, weight: 1n }));
+  const discountWeights = allocation.method === 'EQUAL' ? equalWeights : weights;
+  const discountShares = allocate(discount, discountWeights);
   // Never discount a member more than the selected items they actually bought.
-  if (weights.some((row) => (discountShares.get(row.memberId) ?? 0n) > row.weight)) {
+  const excessiveDiscount = weights.some((row) => (discountShares.get(row.memberId) ?? 0n) > row.weight);
+  if (excessiveDiscount) {
     invalid('Equal discount exceeds a member’s eligible items; choose proportional allocation');
   }
   const feeWeights = [...gross].map(([memberId, weight]) => ({

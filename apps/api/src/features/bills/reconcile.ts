@@ -25,7 +25,8 @@ export function normalized(name: string) {
 
 // Match explicit variant labels without losing the original receipt text.
 function label(value: string) {
-  return normalized(value).replace(/[()[\],+–—-]/gu, ' ').replace(/\s+/gu, ' ').trim();
+  const clean = normalized(value).replace(/[()[\],+–—-]/gu, ' ');
+  return clean.replace(/\s+/gu, ' ').trim();
 }
 
 function optionLabels(option: NonNullable<ExpectedItem['selectedOptions']>[number]) {
@@ -41,11 +42,9 @@ function optionLabels(option: NonNullable<ExpectedItem['selectedOptions']>[numbe
 }
 
 function optionKey(item: ExpectedItem) {
-  return JSON.stringify(
-    (item.selectedOptions ?? [])
-      .map((option) => [option.optionType, normalized(option.name)])
-      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
-  );
+  const options = (item.selectedOptions ?? []).map((option) => [option.optionType, normalized(option.name)]);
+  options.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  return JSON.stringify(options);
 }
 
 function variantKey(item: ExpectedItem) {
@@ -57,9 +56,10 @@ function variantSuffix(value: string, item: ExpectedItem) {
   const remaining = [...(item.selectedOptions ?? [])];
   let prefix = label(value);
   while (remaining.length) {
-    const choices = remaining
-      .flatMap((option, index) => optionLabels(option).map((name) => ({ index, name })))
-      .sort((a, b) => b.name.length - a.name.length);
+    const choices = remaining.flatMap((option, index) => {
+      return optionLabels(option).map((name) => ({ index, name }));
+    });
+    choices.sort((a, b) => b.name.length - a.name.length);
     const match = choices.find(({ name }) => prefix.endsWith(' ' + name));
     if (!match) return null;
     prefix = prefix.slice(0, -match.name.length - 1).trim();
@@ -92,13 +92,14 @@ export function proposeMatches(
   const remaining = new Map(order.map((item) => [item.id, item.remaining]));
   const hints = new Map<number, string[]>();
   for (const suggestion of suggestions) {
+    const active = order.filter((item) => item.remaining > 0 && members.has(item.memberId));
+    const validIds = new Set(active.map((item) => item.id));
+    const invalidIds = suggestion.orderItemIds.some((id) => !validIds.has(id));
     if (
       suggestion.billIndex >= receipt.items.length ||
       hints.has(suggestion.billIndex) ||
       new Set(suggestion.orderItemIds).size !== suggestion.orderItemIds.length ||
-      suggestion.orderItemIds.some(
-        (id) => !order.some((item) => item.id === id && item.remaining > 0 && members.has(item.memberId)),
-      )
+      invalidIds
     ) {
       throw badRequest('Invalid AI bill references', 'invalid_bill_ai');
     }
@@ -118,9 +119,10 @@ export function proposeMatches(
     if (exact.length && exact.some((item) => !keys.has(variantKey(item)))) continue;
     if (hinted.some((item) => variantSuffix(line.itemName, item) === null)) continue;
     // Expand only the AI-selected identical configuration to avoid arbitrary ownership assignment.
-    const candidates = order.filter(
-      (item) => keys.has(variantKey(item)) && (remaining.get(item.id) ?? 0) > 0 && members.has(item.memberId),
-    );
+    const candidates = order.filter((item) => {
+      const available = (remaining.get(item.id) ?? 0) > 0;
+      return keys.has(variantKey(item)) && available && members.has(item.memberId);
+    });
     // Never guess which member bought a partial quantity of a shared item.
     const total = candidates.reduce((sum, item) => sum + (remaining.get(item.id) ?? 0), 0);
     if (candidates.length !== 1 && total !== line.quantity) continue;
@@ -210,7 +212,8 @@ export function audit(receipt: Receipt, order: ExpectedItem[], members: Set<stri
     if (assigned < item.remaining) add('QUANTITY', null, item.id, item.remaining, assigned);
   }
   // Multiple members may receive the same extra item; report that discrepancy once.
-  return [...new Map(differences.map((difference) => [JSON.stringify(difference), difference])).values()];
+  const unique = new Map(differences.map((difference) => [JSON.stringify(difference), difference]));
+  return [...unique.values()];
 }
 
 export function blocking(difference: Pick<Difference, 'type'>) {
