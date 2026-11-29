@@ -1,6 +1,8 @@
 package app.moomoo.app.feature.debts
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,9 +26,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -35,6 +41,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.moomoo.app.feature.groups.BalanceCell
 import app.moomoo.app.feature.groups.GroupViewModel
 import app.moomoo.app.ui.components.MooTopBar
+import app.moomoo.app.ui.components.MooGlyph
+import app.moomoo.app.ui.components.MooIcon
+import app.moomoo.app.ui.components.MemberAvatar
+import app.moomoo.shared.core.money.formatVnd
+import app.moomoo.shared.feature.debts.DebtPair
+import app.moomoo.shared.feature.debts.DebtRepository
+import app.moomoo.shared.feature.debts.debtBillDate
 import app.moomoo.app.ui.theme.MooColors
 import app.moomoo.app.ui.theme.MooMooTheme
 import app.moomoo.shared.feature.groups.GroupDetail
@@ -44,17 +57,24 @@ import app.moomoo.shared.feature.groups.GroupRepository
 fun DebtsScreen(
     groupId: String,
     groups: GroupRepository,
+    debts: DebtRepository,
+    onOpenBill: (String) -> Unit,
     onBack: () -> Unit,
     vm: GroupViewModel = viewModel(key = "debts-$groupId") { GroupViewModel(groups, groupId) },
+    debtVm: DebtViewModel = viewModel(key = "debt-list-$groupId") { DebtViewModel(debts, groupId) },
 ) {
     DebtStatusBar()
     val state by vm.state.collectAsStateWithLifecycle()
+    val debtState by debtVm.state.collectAsStateWithLifecycle()
     val group = state.group?.takeUnless { state.notFound }
     val colors = MaterialTheme.colorScheme
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         val current = vm.state.value
-        if (current.group != null && !current.loading) vm.load()
+        if (current.group != null && !current.loading) {
+            vm.load()
+            debtVm.load()
+        }
     }
 
     Column(Modifier.fillMaxSize().background(colors.background)) {
@@ -68,6 +88,59 @@ fun DebtsScreen(
                 Box {
                     Box(Modifier.fillMaxWidth().height(38.dp).background(colors.primary))
                     DebtBalanceCard(group, Modifier.padding(horizontal = 16.dp))
+                }
+            }
+
+            if (group != null && !state.notFound) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PlanFilter("Tất cả plan", debtState.selectedPlan == null) { debtVm.load(null) }
+                    group.plans.forEach { plan ->
+                        PlanFilter(plan.title, debtState.selectedPlan == plan.id) { debtVm.load(plan.id) }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Ai nợ ai", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    val total = debtState.details?.debts?.sumOf { it.amount.toLongOrNull() ?: 0L }
+                    if (total != null) Text("${if (debtState.selectedPlan == null) "Tổng" else "Trong plan"} ${total.formatVnd()}", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                }
+                if (debtState.selectedPlan != null) Text(
+                    "Chọn Tất cả plan để xem một khoản cần chuyển sau bù trừ toàn nhóm.",
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                )
+                when {
+                    debtState.loading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    debtState.error -> Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Không tải được công nợ.")
+                        Button(onClick = { debtVm.load() }) { Text("Thử lại") }
+                    }
+                    debtState.details?.debts.isNullOrEmpty() -> Text(
+                        if (debtState.selectedPlan == null) "Không còn công nợ trong nhóm" else "Plan này không có công nợ",
+                        modifier = Modifier.fillMaxWidth().padding(24.dp), textAlign = TextAlign.Center, color = colors.onSurfaceVariant,
+                    )
+                    else -> {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                            shape = RoundedCornerShape(16.dp), color = colors.surface, shadowElevation = 2.dp,
+                        ) {
+                            Column(Modifier.padding(horizontal = 16.dp)) {
+                                debtState.details!!.debts.forEachIndexed { index, debt ->
+                                    if (index > 0) HorizontalDivider(color = colors.outlineVariant)
+                                    DebtPairRow(debt, debtState.details!!.myMemberId, defaultExpanded = index == 0, onOpenBill = onOpenBill)
+                                }
+                            }
+                        }
+                        Text(
+                            if (debtState.selectedPlan == null)
+                                "Mỗi cặp còn nợ chỉ cần chuyển một khoản sau khi bù trừ tất cả plan. Số trên từng hóa đơn là trước bù trừ."
+                            else "Số trên từng hóa đơn là trước bù trừ.",
+                            Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                            color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                 }
             }
 
@@ -137,6 +210,65 @@ private fun DebtBalanceCard(group: GroupDetail?, modifier: Modifier = Modifier) 
                 color = colors.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
+        }
+    }
+}
+
+
+@Composable
+private fun PlanFilter(label: String, selected: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick, shape = RoundedCornerShape(50),
+        color = if (selected) colors.primary else colors.surface,
+    ) {
+        Text(label, Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            color = if (selected) colors.onPrimary else colors.onSurface,
+            style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+private fun DebtPairRow(debt: DebtPair, myMemberId: String, defaultExpanded: Boolean, onOpenBill: (String) -> Unit) {
+    var expanded by rememberSaveable(debt.payer.memberId, debt.receiver.memberId) { mutableStateOf(defaultExpanded) }
+    val colors = MaterialTheme.colorScheme
+    val payerName = if (debt.payer.memberId == myMemberId) "Bạn" else debt.payer.displayName
+    val receiverName = if (debt.receiver.memberId == myMemberId) "Bạn" else debt.receiver.displayName
+    Column {
+        Row(
+            Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
+                MemberAvatar(debt.payer.displayName, debt.payer.avatarKey, debt.payer.userId, size = 34)
+                MemberAvatar(debt.receiver.displayName, debt.receiver.avatarKey, debt.receiver.userId, size = 34)
+            }
+            Column(Modifier.weight(1f)) {
+                Text("$payerName → $receiverName", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                Text("${debt.bills.size} hóa đơn", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+            Text((debt.amount.toLongOrNull() ?: 0L).formatVnd(), style = MaterialTheme.typography.titleMedium,
+                color = when (myMemberId) { debt.receiver.memberId -> MooColors.ReceiveAmount; debt.payer.memberId -> MooColors.PayAmount; else -> colors.onSurface })
+            MooIcon(if (expanded) MooGlyph.Down else MooGlyph.Right, colors.onSurfaceVariant, 16.dp)
+        }
+        if (expanded) debt.bills.forEach { bill ->
+            Surface(
+                onClick = { onOpenBill(bill.billId) },
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                shape = RoundedCornerShape(12.dp), color = colors.surfaceVariant,
+            ) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(listOfNotNull(bill.planTitle, bill.merchantName).joinToString(" · "),
+                            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        val day = debtBillDate(bill.confirmedAt)
+                        val prefix = if (bill.offset) "Đối trừ" else "Còn thiếu"
+                        Text("${if (day.isNotEmpty()) "Chốt $day · " else ""}$prefix ${(bill.amount.toLongOrNull() ?: 0L).formatVnd()}",
+                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    }
+                    MooIcon(MooGlyph.Right, colors.onSurfaceVariant, 16.dp)
+                }
+            }
         }
     }
 }

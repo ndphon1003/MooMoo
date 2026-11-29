@@ -41,6 +41,9 @@ sealed interface Route {
     /** 20 Công nợ of one group. */
     @Serializable data class Debts(val groupId: String) : Route
 
+    /** A confirmed source bill opened from group debt. */
+    @Serializable data class SourceBill(val groupId: String, val billId: String) : Route
+
     /** 22 Chuyển tiền thành công. */
     @Serializable data class TransferDone(val paymentId: String) : Route
 

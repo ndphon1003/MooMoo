@@ -21,6 +21,7 @@ import androidx.navigation.toRoute
 import app.moomoo.app.AppContainer
 import app.moomoo.app.feature.home.HomeScreen
 import app.moomoo.app.feature.debts.DebtsScreen
+import app.moomoo.app.feature.debts.SourceBillScreen
 import app.moomoo.app.feature.groups.CreateGroupSheet
 import app.moomoo.app.feature.groups.GroupInfoScreen
 import app.moomoo.app.feature.groups.GroupScreen
@@ -338,11 +339,18 @@ fun AppNavHost(
             )
         }
         composable<Route.Debts> { entry ->
+            val groupId = entry.toRoute<Route.Debts>().groupId
             DebtsScreen(
-                groupId = entry.toRoute<Route.Debts>().groupId,
+                groupId = groupId,
                 groups = container.groups,
+                debts = container.debts,
+                onOpenBill = { billId -> nav.navigate(Route.SourceBill(groupId, billId)) },
                 onBack = { nav.popBackStack() },
             )
+        }
+        composable<Route.SourceBill> { entry ->
+            val route = entry.toRoute<Route.SourceBill>()
+            SourceBillScreen(route.groupId, route.billId, container.debts, onBack = { nav.popBackStack() })
         }
         composable<Route.TransferDone> { entry ->
             TransferDoneScreen(
