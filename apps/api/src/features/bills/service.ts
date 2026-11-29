@@ -707,9 +707,13 @@ export async function confirmBill(userId: string, planId: string, billId: string
   const { expectedRevision, resolutions, duplicateReview } = input(confirmSchema, body);
   assertCredentialFree({ resolutions, duplicateReview });
   return transaction(async (tx) => {
-    const { plan, member } = await access(tx, userId, planId, true);
+    const { plan, member } = await access(tx, userId, planId);
     const bill = await findBill(tx, planId, billId);
+    if (plan.buyerMemberId !== member.id) {
+      throw new HttpError(403, 'buyer_required', 'Only the buyer can change bills');
+    }
     if (bill.status === 'CONFIRMED') return publicBill(bill);
+    await access(tx, userId, planId, true);
     draft(bill, expectedRevision);
     ready(bill);
     if (bill.reconcileStartedAt && Date.now() - bill.reconcileStartedAt.getTime() < timeout) {
@@ -749,6 +753,19 @@ export async function confirmBill(userId: string, planId: string, billId: string
       })
     ) {
       throw conflict('Calculate and review the split before confirming', 'bill_split_required');
+    }
+    const adjustmentTotals = (type: string) =>
+      bill.adjustments.filter((row) => row.type === type).reduce((sum, row) => sum + row.amount, 0n);
+    const invalidDetails = bill.splits.some((split) => {
+      const total = (type: string) =>
+        split.details.filter((row) => row.type === type).reduce((sum, row) => sum + row.amount, 0n);
+      return total('ITEM') !== split.itemAmount ||
+        total('DISCOUNT') !== split.discountAmount ||
+        total('FEE') !== split.feeAmount;
+    });
+    if (invalidDetails || adjustmentTotals('DISCOUNT') !== bill.totalDiscount ||
+      adjustmentTotals('FEE') !== bill.totalFee) {
+      throw conflict('Split explanations or adjustments are inconsistent; review again', 'bill_split_required');
     }
     const itemIds = bill.items.map((item) => item.id);
     const current = differences

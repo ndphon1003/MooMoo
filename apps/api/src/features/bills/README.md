@@ -116,3 +116,5 @@ receipt and simulated exact-name/variant suggestions, not real AI; production re
 - Repeated printed lines can be grouped for matching only when their variant, price and discount eligibility are identical; partial shared purchases still require manual assignment.
 
 - For independent promotions, allocation may include discounts: [{ amount, method, billIndices }, ...]. Parts must sum to totalDiscount and have disjoint selected scopes. Multiple overlapping discounts are not supported; enter independent scopes or explicitly choose a single aggregate policy. AI does not infer promotion eligibility. Each part is persisted as its own adjustment and explanation.
+
+- Confirmation revalidates split explanation totals and aggregate adjustment amounts. Duplicate candidate retrieval filters out rows that cannot share checksum, identity or receipt totals; large group histories still need indexed fingerprints and pagination.

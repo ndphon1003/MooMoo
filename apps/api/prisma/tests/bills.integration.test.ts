@@ -621,4 +621,54 @@ describe.skipIf(!enabled)('Bill lifecycle and debt on disposable PostgreSQL', ()
     });
     expect(await discardBill(f.buyer, f.planId, bill.id, updated.revision)).toMatchObject({ discarded: true });
   });
+
+  it('persists independent discounts and confirms their individual member amounts', async () => {
+    const f = await fixture();
+    const own = await db.orderItem.create({
+      data: { orderId: f.order.id, memberId: f.payerId, itemName: 'Tea', quantity: 1, unitPrice: 45000n },
+    });
+    const bill = await createManualBill(f.buyer, f.planId, {
+      ...body(f),
+      receipt: {
+        ...receipt('independent', 20000),
+        subtotal: 90000,
+        totalAmount: 70000,
+        items: [
+          { itemName: 'Coffee', quantity: 1, unitPrice: 45000, totalAmount: 45000 },
+          { itemName: 'Tea', quantity: 1, unitPrice: 45000, totalAmount: 45000 },
+        ],
+      },
+      matches: [...matches(f), { billIndex: 1, orderItemId: own.id, memberId: f.payerId, quantity: 1 }],
+      allocation: {
+        method: 'PROPORTIONAL',
+        discounts: [
+          { amount: 15000, method: 'PROPORTIONAL', billIndices: [0] },
+          { amount: 5000, method: 'PROPORTIONAL', billIndices: [1] },
+        ],
+      },
+    });
+    expect(bill.adjustments).toHaveLength(2);
+    expect(bill.splits.find((row) => row.memberId === f.memberId)?.finalAmount).toBe('30000');
+    expect(bill.splits.find((row) => row.memberId === f.payerId)?.finalAmount).toBe('40000');
+    expect((await confirm(f, bill)).status).toBe('CONFIRMED');
+    expect((await getGroupDebts(f.buyer, f.groupId)).receivable).toBe('30000');
+  });
+
+  it('allows review of reused receipt numbers when the dates are different or unknown', async () => {
+    const f = await fixture(2);
+    const first = await createManualBill(f.buyer, f.planId, {
+      ...body(f), receipt: { ...receipt(), purchasedAt: '2026-11-28T12:00:00+07:00' },
+    });
+    await confirm(f, first);
+    const second = await createManualBill(f.buyer, f.planId, {
+      ...body(f), receipt: { ...receipt(), purchasedAt: '2026-11-29T12:00:00+07:00' },
+    });
+    expect((await getBill(f.buyer, f.planId, second.id)).duplicateCandidates).toEqual([
+      { id: first.id, planId: f.planId, definite: false },
+    ]);
+    expect((await confirmBill(f.buyer, f.planId, second.id, {
+      expectedRevision: second.revision, reviewed: true, resolutions: [],
+      duplicateReview: { ids: [first.id], reason: 'Separate day and purchase' },
+    })).status).toBe('CONFIRMED');
+  });
 });

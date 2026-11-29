@@ -66,8 +66,26 @@ export async function duplicateReceiptCandidates(
   bill: ReceiptRow,
   groupId: string,
 ) {
+  const hash = checksum(bill.imageKey);
+  const sameTotals = {
+    subtotal: bill.subtotal,
+    totalAmount: bill.totalAmount,
+    totalDiscount: bill.totalDiscount,
+    totalFee: bill.totalFee,
+  };
   const others = await tx.bill.findMany({
-    where: { id: { not: bill.id }, plan: { groupId }, status: 'CONFIRMED' },
+    where: {
+      id: { not: bill.id },
+      plan: { groupId },
+      status: 'CONFIRMED',
+      OR: [
+        sameTotals,
+        ...(hash ? [{ imageKey: { contains: '-' + hash + '.' } }] : []),
+        ...(bill.merchantName && bill.billNumber
+          ? [{ merchantName: { not: null }, billNumber: { not: null } }]
+          : []),
+      ],
+    },
     select: {
       id: true,
       planId: true,
