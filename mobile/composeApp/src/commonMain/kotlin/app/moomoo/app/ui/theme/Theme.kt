@@ -25,8 +25,10 @@ object MooColors {
     val TextSecondary = Color(0xFF7A7A85)
     val Divider = Color(0xFFE6E5EB)
     val Receive = Color(0xFF12A150) // "Bạn cần thu", "Cần thu"
+    val ReceiveAmount = Color(0xFF087A44)
     val ReceiveSoft = Color(0xFFE3F6EA)
     val Pay = Color(0xFFE0102F) // "Bạn cần trả", "Bạn nợ"
+    val PayAmount = Color(0xFFB42318)
     val PaySoft = Color(0xFFFDE5E8)
 }
 

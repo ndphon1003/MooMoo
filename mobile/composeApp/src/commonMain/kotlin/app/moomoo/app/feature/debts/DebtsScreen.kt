@@ -35,6 +35,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.moomoo.app.feature.groups.BalanceCell
 import app.moomoo.app.feature.groups.GroupViewModel
 import app.moomoo.app.ui.components.MooTopBar
+import app.moomoo.app.ui.theme.MooColors
 import app.moomoo.app.ui.theme.MooMooTheme
 import app.moomoo.shared.feature.groups.GroupDetail
 import app.moomoo.shared.feature.groups.GroupRepository
@@ -113,7 +114,7 @@ private fun DebtBalanceCard(group: GroupDetail?, modifier: Modifier = Modifier) 
                     group?.receivableVnd,
                     money.receive,
                     Modifier.weight(1f).padding(16.dp),
-                    highlightAmount = false,
+                    amountColor = MooColors.ReceiveAmount,
                 )
                 VerticalDivider(Modifier.fillMaxHeight(), color = colors.outlineVariant)
                 BalanceCell(
@@ -121,7 +122,7 @@ private fun DebtBalanceCard(group: GroupDetail?, modifier: Modifier = Modifier) 
                     group?.payableVnd,
                     money.pay,
                     Modifier.weight(1f).padding(16.dp),
-                    highlightAmount = false,
+                    amountColor = MooColors.PayAmount,
                 )
             }
             HorizontalDivider(color = colors.outlineVariant)
