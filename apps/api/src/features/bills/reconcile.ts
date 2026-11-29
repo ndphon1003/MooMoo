@@ -120,7 +120,9 @@ export function proposeMatches(
     if (exact.length && exact.some((item) => !keys.has(variantKey(item)))) continue;
     if (hinted.some((item) => variantSuffix(line.itemName, item) === null)) continue;
     const variant = [...keys][0];
-    const eligible = !allocation?.billIndices || allocation.billIndices.includes(billIndex);
+    const eligible = allocation?.discounts
+      ? allocation.discounts.map((part) => part.billIndices.includes(billIndex))
+      : !allocation?.billIndices || allocation.billIndices.includes(billIndex);
     const key = JSON.stringify([variant, label(line.itemName), line.unitPrice, eligible]);
     const group = groups.get(key) ?? { variant, indices: [] };
     group.indices.push(billIndex);

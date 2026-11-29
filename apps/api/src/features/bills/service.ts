@@ -6,7 +6,7 @@ import { makeImageKey, readFormImage, storage, verifyImage } from '@/lib/storage
 import { requireGroupMember } from '@/features/users';
 import { assertCredentialFree } from '@/features/orders';
 import { readReceipt, suggestReceiptMatches } from './ai';
-import { billShares, defaultAllocation, validateAllocation } from './split';
+import { billShares, defaultAllocation, discountBreakdown, discountParts, validateAllocation } from './split';
 import { audit, blocking, proposeMatches, type Difference, type ExpectedItem } from './reconcile';
 import { duplicateReceiptCandidates } from './duplicates';
 import {
@@ -263,17 +263,24 @@ function contextRevision(context: OrderContext) {
 }
 
 function allocationFrom(bill: BillRow): Allocation {
-  const discount = bill.adjustments.find((adjustment) => adjustment.type === 'DISCOUNT');
-  if (!discount) return defaultAllocation;
-  const method = discount.allocationMethod;
-  if (method !== 'PROPORTIONAL' && method !== 'EQUAL') {
-    throw conflict('Unsupported saved allocation; review bill again');
-  }
-  if (discount.scope === 'ALL') return { method };
-  const billIndices = discount.items.map((item) =>
-    bill.items.findIndex((line) => line.id === item.billItemId),
-  );
-  return { method, billIndices };
+  const discounts = bill.adjustments.filter((adjustment) => adjustment.type === 'DISCOUNT');
+  if (!discounts.length) return defaultAllocation;
+  const parts = discounts.map((discount) => {
+    const method = discount.allocationMethod;
+    if (method !== 'PROPORTIONAL' && method !== 'EQUAL') {
+      throw conflict('Unsupported saved allocation; review bill again');
+    }
+    const billIndices = discount.scope === 'ALL' ? undefined : discount.items.map((item) =>
+      bill.items.findIndex((line) => line.id === item.billItemId),
+    );
+    return { method: method as 'PROPORTIONAL' | 'EQUAL', billIndices, amount: Number(discount.amount) };
+  });
+  if (parts.length === 1) return { method: parts[0].method, billIndices: parts[0].billIndices };
+  const multiple = parts.map((part) => {
+    if (!part.billIndices) throw conflict('Unsupported overlapping discount scope');
+    return { ...part, billIndices: part.billIndices };
+  });
+  return { method: 'PROPORTIONAL', discounts: multiple };
 }
 
 // Delete dependents before matches or bill items; confirmed bills never enter this path.
@@ -349,24 +356,30 @@ async function saveReconciliation(
     allocatedAmount: BigInt(receipt.items[match.billIndex].unitPrice) * BigInt(match.quantity),
   }));
   if (matchRows.length) await tx.billItemMatch.createMany({ data: matchRows });
-  const discountId = receipt.totalDiscount ? randomUUID() : null;
+  const parts = discountParts(receipt, allocation).map((part) => ({
+    ...part,
+    id: part.amount ? randomUUID() : null,
+  }));
+  const discountShares = shares.length ? discountBreakdown(receipt, matches, allocation) : [];
   const feeId = receipt.totalFee ? randomUUID() : null;
-  if (discountId) {
+  for (const part of parts) {
+    if (!part.id) continue;
+    const adjustmentId = part.id;
     await tx.billAdjustment.create({
       data: {
-        id: discountId,
+        id: adjustmentId,
         billId: bill.id,
         type: 'DISCOUNT',
         name: 'Receipt discount',
-        amount: BigInt(receipt.totalDiscount),
-        scope: allocation.billIndices ? 'SELECTED' : 'ALL',
-        allocationMethod: allocation.method,
+        amount: BigInt(part.amount),
+        scope: part.billIndices ? 'SELECTED' : 'ALL',
+        allocationMethod: part.method,
       },
     });
-    if (allocation.billIndices) {
+    if (part.billIndices) {
       await tx.billAdjustmentItem.createMany({
-        data: allocation.billIndices.map((index) => ({
-          adjustmentId: discountId,
+        data: part.billIndices.map((index) => ({
+          adjustmentId,
           billItemId: itemIds[index],
         })),
       });
@@ -399,14 +412,17 @@ async function saveReconciliation(
           explanation: receipt.items[matches[index].billIndex].itemName,
         });
       }
-      if (discountId && split.discountAmount > 0n) {
-        details.push({
-          billSplitId: split.id,
-          adjustmentId: discountId,
-          type: 'DISCOUNT',
-          amount: split.discountAmount,
-          explanation: 'Receipt discount',
-        });
+      for (const [index, part] of parts.entries()) {
+        const amount = discountShares[index]?.get(split.memberId) ?? 0n;
+        if (part.id && amount > 0n) {
+          details.push({
+            billSplitId: split.id,
+            adjustmentId: part.id,
+            type: 'DISCOUNT',
+            amount,
+            explanation: 'Receipt discount',
+          });
+        }
       }
       if (feeId && split.feeAmount > 0n) {
         details.push({
@@ -440,7 +456,7 @@ export async function createManualBill(userId: string, planId: string, body: unk
   const policy = allocation ?? defaultAllocation;
   const indices = policy.billIndices?.slice().sort((a, b) => a - b);
   const hash = createHash('sha256')
-    .update(JSON.stringify({ orderId, receipt, matches: sortedMatches, method: policy.method, indices }))
+    .update(JSON.stringify({ orderId, receipt, matches: sortedMatches, method: policy.method, indices, ...(policy.discounts ? { discounts: policy.discounts } : {}) }))
     .digest('hex');
   async function existingBill(tx: Tx, memberId: string) {
     const existing = await tx.bill.findUnique({ where: { id: requestId }, include });
@@ -661,7 +677,7 @@ export async function editBill(userId: string, planId: string, billId: string, b
     const previous = allocationFrom(bill);
     if (
       !allocation &&
-      previous.billIndices &&
+      (previous.billIndices || previous.discounts) &&
       receipt.totalDiscount > 0 &&
       JSON.stringify(receipt.items) !== JSON.stringify(receiptFrom(bill).items)
     ) {

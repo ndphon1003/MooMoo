@@ -114,3 +114,5 @@ receipt and simulated exact-name/variant suggestions, not real AI; production re
 - Bill images no longer expire with menu images. Existing deleted objects cannot be restored by deployment.
 
 - Repeated printed lines can be grouped for matching only when their variant, price and discount eligibility are identical; partial shared purchases still require manual assignment.
+
+- For independent promotions, allocation may include discounts: [{ amount, method, billIndices }, ...]. Parts must sum to totalDiscount and have disjoint selected scopes. Multiple overlapping discounts are not supported; enter independent scopes or explicitly choose a single aggregate policy. AI does not infer promotion eligibility. Each part is persisted as its own adjustment and explanation.

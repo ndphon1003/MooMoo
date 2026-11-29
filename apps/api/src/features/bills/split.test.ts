@@ -61,3 +61,29 @@ describe('integer bill splitting', () => {
     ]);
   });
 });
+
+
+describe('independent receipt discounts', () => {
+  it('allocates distinct promotions independently and rejects overlap', () => {
+    const receipt: Receipt = {
+      merchantName: null, billNumber: null, subtotal: 200000, totalDiscount: 40000, totalFee: 0, totalAmount: 160000,
+      items: [
+        { itemName: 'A', quantity: 1, unitPrice: 100000, totalAmount: 100000 },
+        { itemName: 'B', quantity: 1, unitPrice: 100000, totalAmount: 100000 },
+      ],
+    };
+    const matches = [
+      { billIndex: 0, orderItemId: null, memberId: 'a', quantity: 1 },
+      { billIndex: 1, orderItemId: null, memberId: 'b', quantity: 1 },
+    ];
+    const discounts = [
+      { amount: 30000, method: 'PROPORTIONAL' as const, billIndices: [0] },
+      { amount: 10000, method: 'PROPORTIONAL' as const, billIndices: [1] },
+    ];
+    const shares = billShares(receipt, matches, { method: 'PROPORTIONAL', discounts });
+    expect(shares.map((share) => share.finalAmount)).toEqual([70000n, 90000n]);
+    expect(() => billShares(receipt, matches, {
+      method: 'PROPORTIONAL', discounts: [discounts[0], { ...discounts[1], billIndices: [0] }],
+    })).toThrow();
+  });
+});
