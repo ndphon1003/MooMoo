@@ -262,6 +262,7 @@ model PlanMenuImage {
 
   plan       Plan        @relation(fields: [planId], references: [id])
   uploadedBy GroupMember @relation(fields: [uploadedByMemberId], references: [id])
+  menus      MenuImageSource[]
 
   @@index([planId, displayOrder])
   @@index([uploadedByMemberId])
@@ -281,7 +282,7 @@ model Menu {
   /// IMAGE | TEXT | SAMPLE
   sourceType         String   @map("source_type")
   rawText            String?  @map("raw_text")
-  /// PENDING | PROCESSING | READY | FAILED
+  /// PENDING | PROCESSING | READY | FAILED | SUPERSEDED
   processingStatus   String   @default("PENDING") @map("processing_status")
   errorMessage       String?  @map("error_message")
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -291,10 +292,22 @@ model Menu {
   uploadedBy GroupMember @relation(fields: [uploadedByMemberId], references: [id])
   items      MenuItem[]
   orderMenus OrderMenu[]
+  sourceImages MenuImageSource[]
 
   @@index([planId])
   @@index([uploadedByMemberId])
   @@map("menus")
+}
+
+/// The exact photos used for a menu; legacy menus may not have this association.
+model MenuImageSource {
+  menuId String @map("menu_id") @db.Uuid
+  imageId String @map("image_id") @db.Uuid
+  menu Menu @relation(fields: [menuId], references: [id], onDelete: Cascade)
+  image PlanMenuImage @relation(fields: [imageId], references: [id], onDelete: Restrict)
+  @@id([menuId, imageId])
+  @@index([imageId])
+  @@map("menu_image_sources")
 }
 
 model MenuItem {

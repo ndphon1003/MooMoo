@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.moomoo.shared.core.network.ApiException
 import app.moomoo.shared.feature.menus.MenuRepository
+import app.moomoo.shared.feature.menus.PlanMenu
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,8 +36,9 @@ internal data class AddMenuState(
 internal class AddMenuViewModel(
     private val menus: MenuRepository,
     private val planId: String,
+    private val replacing: PlanMenu? = null,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(AddMenuState())
+    private val mutableState = MutableStateFlow(AddMenuState(text = replacing?.rawText.orEmpty()))
     val state = mutableState.asStateFlow()
     private var pendingPhoto: ByteArray? = null
     private var uploadedImageId: String? = null
@@ -68,7 +70,8 @@ internal class AddMenuViewModel(
                 pendingPhoto = null
             }
             mutableState.update { it.copy(work = MenuWork.Extracting) }
-            val menu = menus.extractPhoto(planId, imageId)
+            val menu = replacing?.let { menus.replacePhoto(planId, it, imageId) }
+                ?: menus.extractPhoto(planId, imageId)
             mutableState.update { it.copy(savedItems = menu.itemCount) }
         }
     }
@@ -98,7 +101,8 @@ internal class AddMenuViewModel(
     }
 
     private fun saveText(text: String, merchantName: String? = null) = start(MenuWork.Saving) {
-        val result = menus.saveText(planId, text, merchantName)
+        val result = replacing?.let { menus.replaceText(planId, it, text) }
+            ?: menus.saveText(planId, text, merchantName)
         mutableState.update {
             it.copy(
                 savedItems = result.menu?.itemCount,
@@ -119,6 +123,7 @@ internal class AddMenuViewModel(
             } catch (e: Exception) {
                 val current = state.value.work
                 val message = when {
+                    e is ApiException && e.status == 409 -> "Menu đã thay đổi. Đóng và mở lại để sửa nhé."
                     e is ApiException && e.status == 429 -> "Đã đạt giới hạn đọc ảnh menu. Hãy thử lại sau hoặc dán menu."
                     current == MenuWork.Uploading -> "Chưa tải được ảnh menu. Thử lại hoặc chọn ảnh khác."
                     current == MenuWork.Extracting -> "Chưa đọc được menu. Thử lại, chọn ảnh khác hoặc dán menu."

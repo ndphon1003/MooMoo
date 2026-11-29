@@ -12,6 +12,10 @@ data class PlanMenu(
     val id: String,
     val merchantName: String? = null,
     val processingStatus: String,
+    val sourceType: String = "TEXT",
+    val rawText: String? = null,
+    val updatedAt: String = "",
+    val sourceImageIds: List<String> = emptyList(),
     val items: List<MenuCatalogItem> = emptyList(),
 )
 
@@ -34,7 +38,10 @@ data class MenuOption(
 )
 
 @Serializable
-private data class MenuCatalogResponse(val menus: List<PlanMenu>)
+data class MenuCatalogResponse(val menus: List<PlanMenu>, val images: List<PlanMenuImage> = emptyList())
+
+@Serializable
+data class PlanMenuImage(val id: String)
 
 @Serializable
 data class SavedMenu(val itemCount: Int)
@@ -57,9 +64,30 @@ private data class ExtractedMenu(val menu: SavedMenu)
 @Serializable
 private data class TextMenuRequest(val rawText: String, val merchantName: String? = null)
 
+@Serializable
+private data class ReplaceTextRequest(val rawText: String, val expectedUpdatedAt: String)
+
+@Serializable
+private data class ReplaceImageRequest(val imageIds: List<String>, val expectedUpdatedAt: String)
+
 class MenuRepository(private val api: ApiClient) {
     suspend fun list(planId: String): List<PlanMenu> =
-        api.get<MenuCatalogResponse>("api/plans/$planId/menus").menus
+        catalog(planId).menus
+
+    suspend fun catalog(planId: String): MenuCatalogResponse = api.get("api/plans/$planId/menus")
+
+    suspend fun image(planId: String, imageId: String): ByteArray =
+        api.get("api/plans/$planId/menu-images/$imageId")
+
+    suspend fun replaceText(planId: String, menu: PlanMenu, text: String): SavedTextMenu =
+        api.post("api/plans/$planId/menus/${menu.id}/replace-text", ReplaceTextRequest(text, menu.updatedAt))
+
+    suspend fun replacePhoto(planId: String, menu: PlanMenu, imageId: String): SavedMenu =
+        api.post<ReplaceImageRequest, ExtractedMenu>(
+            "api/plans/$planId/menus/${menu.id}/replace-image",
+            ReplaceImageRequest(listOf(imageId), menu.updatedAt),
+            timeoutMillis = 95_000,
+        ).menu
 
     suspend fun uploadPhoto(planId: String, jpeg: ByteArray): String {
         val form = MultiPartFormDataContent(

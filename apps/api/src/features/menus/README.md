@@ -18,6 +18,13 @@ are private/no-store, including failures. Never paste credentials into shared me
 | POST   | /menus/{menuId}/items          | New item; 201 item                                                                                                              |
 | PATCH  | /menus/{menuId}/items/{itemId} | Partial item update; updated item                                                                                               |
 | DELETE | /menus/{menuId}/items/{itemId} | Soft remove; updated item with `isAvailable:false`                                                                              |
+| POST   | /menus/{menuId}/replace-text   | `{rawText, expectedUpdatedAt}`; replace the whole menu only if all lines are valid                                              |
+| POST   | /menus/{menuId}/replace-image  | `{imageIds, expectedUpdatedAt}`; read replacement photos and atomically replace the menu                                        |
+
+Replacement keeps historical catalog rows for confirmed orders and makes them unavailable for new orders.
+Affected ready drafts are marked pending for regeneration. Concurrent updates return 409; a failed image
+read or invalid text leaves the existing menu unchanged. New photo extractions record `sourceImageIds` on
+the menu. Older plan photos cannot be reliably attributed to individual menus and remain listed at plan level.
 
 ## Quick upload (multipart/form-data)
 
