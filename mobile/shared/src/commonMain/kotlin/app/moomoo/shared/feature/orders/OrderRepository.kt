@@ -85,7 +85,19 @@ data class ResolveOrderChoice(
 )
 
 @Serializable
-data class MerchantOrder(val lines: List<MerchantLine>, val subtotal: String)
+data class MerchantOrder(
+    val lines: List<MerchantLine>,
+    val subtotal: String,
+    val menuGroups: List<MerchantMenuGroup> = emptyList(),
+)
+
+@Serializable
+data class MerchantMenuGroup(
+    val menuId: String,
+    val merchantName: String? = null,
+    val lines: List<MerchantLine>,
+    val subtotal: String,
+)
 
 @Serializable
 data class MerchantLine(

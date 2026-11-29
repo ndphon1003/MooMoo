@@ -117,6 +117,7 @@ fun PlanScreen(
     currentMember: ChatMember?,
     onSwitchAccount: (() -> Unit)?,
     showSampleMenu: Boolean,
+    onOpenMerchant: (orderId: String, planTitle: String) -> Unit,
     onBack: () -> Unit,
 ) {
     val vm: PlanViewModel = viewModel(key = "plan-$planId") { PlanViewModel(plans, orders, menus, groups, planId) }
@@ -131,7 +132,6 @@ fun PlanScreen(
     var tab by rememberSaveable { mutableStateOf(initialTab) }
     var addingMenu by rememberSaveable { mutableStateOf(false) }
     var reviewingOrder by rememberSaveable { mutableStateOf(false) }
-    var showingMerchant by rememberSaveable { mutableStateOf(false) }
     var sheet by rememberSaveable { mutableStateOf<PocScreen?>(null) }
     val openOrder: () -> Unit = { reviewingOrder = true }
     val openBills: () -> Unit = { tab = PlanTab.Bills }
@@ -198,12 +198,7 @@ fun PlanScreen(
                         state,
                         onOpen = openOrder,
                         onRetry = { vm.requestOrder() },
-                        onMerchant = {
-                            order?.let {
-                                vm.loadMerchant(it.id)
-                                showingMerchant = true
-                            }
-                        },
+                        onMerchant = { order?.let { onOpenMerchant(it.id, plan.title) } },
                         onBill = openBills,
                     )
                 } else if (action != null) {
@@ -277,9 +272,6 @@ fun PlanScreen(
     if (reviewingOrder && order != null) {
         val chatState by chat.state.collectAsStateWithLifecycle()
         OrderReviewSheet(state, order, vm, chatState.messages, onDismiss = { reviewingOrder = false })
-    }
-    if (showingMerchant && order?.isConfirmed == true) {
-        MerchantOrderDialog(state, onRetry = { vm.loadMerchant(order.id) }, onDismiss = { showingMerchant = false })
     }
     sheet?.let { PlaceholderSheet(it, onDismiss = { sheet = null }) }
 }

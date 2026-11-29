@@ -39,6 +39,7 @@ import app.moomoo.app.feature.plans.ChatMember
 import app.moomoo.app.feature.plans.ChatPlanPreview
 import app.moomoo.app.feature.plans.CreatePlanSheet
 import app.moomoo.app.feature.plans.PlanScreen
+import app.moomoo.app.feature.plans.MerchantOrderScreen
 import app.moomoo.app.feature.status.DevToolsScreen
 import app.moomoo.app.feature.users.LoginScreen
 import app.moomoo.app.feature.users.ProfileScreen
@@ -297,6 +298,9 @@ fun AppNavHost(
                 },
                 onSwitchAccount = if (isDemo) { { switching = true } } else null,
                 showSampleMenu = isDemo,
+                onOpenMerchant = { orderId, planTitle ->
+                    nav.navigate(Route.MerchantOrder(route.planId, orderId, planTitle)) { launchSingleTop = true }
+                },
                 onBack = { nav.popBackStack() },
             )
             if (switching && isDemo) {
@@ -316,6 +320,16 @@ fun AppNavHost(
                     onDismiss = { switching = false },
                 )
             }
+        }
+        composable<Route.MerchantOrder> { entry ->
+            val route = entry.toRoute<Route.MerchantOrder>()
+            MerchantOrderScreen(
+                planId = route.planId,
+                orderId = route.orderId,
+                planTitle = route.planTitle,
+                orders = container.orders,
+                onClose = { nav.popBackStack() },
+            )
         }
         composable<Route.Debts> { entry ->
             DebtsScreen(

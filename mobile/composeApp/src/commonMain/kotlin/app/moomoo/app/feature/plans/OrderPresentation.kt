@@ -8,9 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -212,32 +209,4 @@ private fun OrderPreviewLine(line: OrderLine, name: String) {
         )
         Text(line.totalPrice.orderMoney(), style = MaterialTheme.typography.labelLarge)
     }
-}
-
-@Composable
-internal fun MerchantOrderDialog(state: PlanScreenState, onRetry: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Đơn đã duyệt · Cho quầy") },
-        text = {
-            val merchant = state.merchantOrder
-            when {
-                merchant != null -> Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    merchant.lines.forEach {
-                        Text("${it.quantity} × ${it.itemName}", style = MaterialTheme.typography.titleMedium)
-                        val detail = (it.selectedOptions.map { option -> option.name } + listOfNotNull(it.note?.takeIf(String::isNotBlank)))
-                        if (detail.isNotEmpty()) Text(detail.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
-                    }
-                    HorizontalDivider()
-                    Text("Tạm tính ${merchant.subtotal.orderMoney()}", fontWeight = FontWeight.Bold)
-                }
-                state.merchantError != null -> Column {
-                    Text(state.merchantError, color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = onRetry) { Text("Thử lại") }
-                }
-                else -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Đóng") } },
-    )
 }
