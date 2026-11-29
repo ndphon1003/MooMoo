@@ -45,10 +45,20 @@ export function duplicateKind(a: ReceiptRow, b: ReceiptRow) {
   const sameNumber = Boolean(number && number === normalized(b.billNumber));
   const sameIdentity = sameMerchant && sameNumber;
   const distinctDates =
-    a.purchasedAt && b.purchasedAt && a.purchasedAt.toISOString().slice(0, 10) !== b.purchasedAt.toISOString().slice(0, 10);
+    a.purchasedAt &&
+    b.purchasedAt &&
+    a.purchasedAt.toISOString().slice(0, 10) !== b.purchasedAt.toISOString().slice(0, 10);
   const exactMerchant = a.merchantName?.toLocaleLowerCase() === b.merchantName?.toLocaleLowerCase();
   const exactNumber = a.billNumber?.toLocaleLowerCase() === b.billNumber?.toLocaleLowerCase();
-  if (sameIdentity && exactMerchant && exactNumber && a.planId === b.planId && a.purchasedAt && b.purchasedAt && !distinctDates) {
+  if (
+    sameIdentity &&
+    exactMerchant &&
+    exactNumber &&
+    a.planId === b.planId &&
+    a.purchasedAt &&
+    b.purchasedAt &&
+    !distinctDates
+  ) {
     return 'DEFINITE';
   }
   const sameTotals =

@@ -27,7 +27,9 @@ describe('bill reconciliation', () => {
     const repeated = { ...receipt, items: [line, line] };
     const hints = mockSuggestions(repeated, order);
     expect(proposeMatches(repeated, order, members, hints)).toHaveLength(2);
-    expect(proposeMatches(repeated, order, members, hints, { method: 'PROPORTIONAL', billIndices: [0] })).toEqual([]);
+    expect(
+      proposeMatches(repeated, order, members, hints, { method: 'PROPORTIONAL', billIndices: [0] }),
+    ).toEqual([]);
   });
   it('does not guess the member for a partial receipt', () => {
     const partial = { ...receipt, items: [{ ...receipt.items[0], quantity: 1, totalAmount: 35000 }] };

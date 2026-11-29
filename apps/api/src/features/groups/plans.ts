@@ -354,7 +354,9 @@ export async function cancelUnpurchasedPlan(userId: string, planId: string, body
 export async function completePurchases(userId: string, planId: string, body: unknown) {
   if (!chatId.safeParse(planId).success) throw notFound('Plan not found');
   const { reason, expectedRevision } = parseGroupInput(
-    completePurchasesInput, body, 'Review remaining purchases',
+    completePurchasesInput,
+    body,
+    'Review remaining purchases',
   );
   try {
     return await db.$transaction(

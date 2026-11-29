@@ -47,11 +47,17 @@ export function validateAllocation(receipt: Receipt, allocation: Allocation) {
     if (allocation.billIndices) invalid('Use either a single discount scope or multiple discounts');
     const indices = allocation.discounts.flatMap((part) => part.billIndices);
     if (new Set(indices).size !== indices.length) invalid('Independent discount scopes must not overlap');
-    if (allocation.discounts.reduce((sum, part) => sum + BigInt(part.amount), 0n) !== BigInt(receipt.totalDiscount)) {
+    if (
+      allocation.discounts.reduce((sum, part) => sum + BigInt(part.amount), 0n) !==
+      BigInt(receipt.totalDiscount)
+    ) {
       invalid('Independent discounts must sum to the printed discount');
     }
     for (const part of allocation.discounts) {
-      validateAllocation({ ...receipt, totalDiscount: part.amount }, { method: part.method, billIndices: part.billIndices });
+      validateAllocation(
+        { ...receipt, totalDiscount: part.amount },
+        { method: part.method, billIndices: part.billIndices },
+      );
     }
     return;
   }

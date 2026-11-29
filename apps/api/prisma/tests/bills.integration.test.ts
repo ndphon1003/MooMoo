@@ -598,10 +598,13 @@ describe.skipIf(!enabled)('Bill lifecycle and debt on disposable PostgreSQL', ()
     const confirmed = await confirm(f, first);
     const plan = await getPlan(f.buyer, f.planId);
     await completePurchases(f.buyer, f.planId, {
-      reviewed: true, reason: 'Sold out', expectedRevision: plan.purchaseRevision,
+      reviewed: true,
+      reason: 'Sold out',
+      expectedRevision: plan.purchaseRevision,
     });
     expect(await getPlan(f.buyer, f.planId)).toMatchObject({
-      stage: 'BILL_CONFIRMED', coverage: { purchased: 1, unpurchased: 1, remaining: 0 },
+      stage: 'BILL_CONFIRMED',
+      coverage: { purchased: 1, unpurchased: 1, remaining: 0 },
     });
     expect((await getBill(f.buyer, f.planId, first.id)).revision).toBe(confirmed.revision);
     await expect(createManualBill(f.buyer, f.planId, body(f, '002'))).rejects.toMatchObject({
@@ -614,12 +617,16 @@ describe.skipIf(!enabled)('Bill lifecycle and debt on disposable PostgreSQL', ()
     const f = await fixture();
     const bill = await createManualBill(f.buyer, f.planId, body(f));
     const updated = await editBill(f.buyer, f.planId, bill.id, {
-      expectedRevision: bill.revision, receipt: receipt(), matches: matches(f),
+      expectedRevision: bill.revision,
+      receipt: receipt(),
+      matches: matches(f),
     });
     await expect(discardBill(f.buyer, f.planId, bill.id, bill.revision)).rejects.toMatchObject({
       code: 'bill_revision_conflict',
     });
-    expect(await discardBill(f.buyer, f.planId, bill.id, updated.revision)).toMatchObject({ discarded: true });
+    expect(await discardBill(f.buyer, f.planId, bill.id, updated.revision)).toMatchObject({
+      discarded: true,
+    });
   });
 
   it('persists independent discounts and confirms their individual member amounts', async () => {
@@ -657,18 +664,26 @@ describe.skipIf(!enabled)('Bill lifecycle and debt on disposable PostgreSQL', ()
   it('allows review of reused receipt numbers when the dates are different or unknown', async () => {
     const f = await fixture(2);
     const first = await createManualBill(f.buyer, f.planId, {
-      ...body(f), receipt: { ...receipt(), purchasedAt: '2026-11-28T12:00:00+07:00' },
+      ...body(f),
+      receipt: { ...receipt(), purchasedAt: '2026-11-28T12:00:00+07:00' },
     });
     await confirm(f, first);
     const second = await createManualBill(f.buyer, f.planId, {
-      ...body(f), receipt: { ...receipt(), purchasedAt: '2026-11-29T12:00:00+07:00' },
+      ...body(f),
+      receipt: { ...receipt(), purchasedAt: '2026-11-29T12:00:00+07:00' },
     });
     expect((await getBill(f.buyer, f.planId, second.id)).duplicateCandidates).toEqual([
       { id: first.id, planId: f.planId, definite: false },
     ]);
-    expect((await confirmBill(f.buyer, f.planId, second.id, {
-      expectedRevision: second.revision, reviewed: true, resolutions: [],
-      duplicateReview: { ids: [first.id], reason: 'Separate day and purchase' },
-    })).status).toBe('CONFIRMED');
+    expect(
+      (
+        await confirmBill(f.buyer, f.planId, second.id, {
+          expectedRevision: second.revision,
+          reviewed: true,
+          resolutions: [],
+          duplicateReview: { ids: [first.id], reason: 'Separate day and purchase' },
+        })
+      ).status,
+    ).toBe('CONFIRMED');
   });
 });

@@ -241,8 +241,11 @@ async function recordAiAttempt(tx: Tx, bill: BillRow, userId: string, groupId: s
 async function capacity(tx: Tx, planId: string) {
   if ((await tx.bill.count({ where: { planId, status: { not: 'DISCARDED' } } })) >= maxBills)
     throw conflict('Maximum 100 bills per plan');
-  const recent = await tx.bill.count({ where: { planId, createdAt: { gte: new Date(Date.now() - 86400000) } } });
-  if (recent >= 200) throw new HttpError(429, 'bill_creation_rate_limit', 'Daily bill creation limit reached');
+  const recent = await tx.bill.count({
+    where: { planId, createdAt: { gte: new Date(Date.now() - 86400000) } },
+  });
+  if (recent >= 200)
+    throw new HttpError(429, 'bill_creation_rate_limit', 'Daily bill creation limit reached');
 }
 function diffData(billId: string, itemIds: string[], difference: Difference) {
   return {
@@ -270,9 +273,10 @@ function allocationFrom(bill: BillRow): Allocation {
     if (method !== 'PROPORTIONAL' && method !== 'EQUAL') {
       throw conflict('Unsupported saved allocation; review bill again');
     }
-    const billIndices = discount.scope === 'ALL' ? undefined : discount.items.map((item) =>
-      bill.items.findIndex((line) => line.id === item.billItemId),
-    );
+    const billIndices =
+      discount.scope === 'ALL'
+        ? undefined
+        : discount.items.map((item) => bill.items.findIndex((line) => line.id === item.billItemId));
     return { method: method as 'PROPORTIONAL' | 'EQUAL', billIndices, amount: Number(discount.amount) };
   });
   if (parts.length === 1) return { method: parts[0].method, billIndices: parts[0].billIndices };
@@ -456,7 +460,16 @@ export async function createManualBill(userId: string, planId: string, body: unk
   const policy = allocation ?? defaultAllocation;
   const indices = policy.billIndices?.slice().sort((a, b) => a - b);
   const hash = createHash('sha256')
-    .update(JSON.stringify({ orderId, receipt, matches: sortedMatches, method: policy.method, indices, ...(policy.discounts ? { discounts: policy.discounts } : {}) }))
+    .update(
+      JSON.stringify({
+        orderId,
+        receipt,
+        matches: sortedMatches,
+        method: policy.method,
+        indices,
+        ...(policy.discounts ? { discounts: policy.discounts } : {}),
+      }),
+    )
     .digest('hex');
   async function existingBill(tx: Tx, memberId: string) {
     const existing = await tx.bill.findUnique({ where: { id: requestId }, include });
@@ -759,13 +772,21 @@ export async function confirmBill(userId: string, planId: string, billId: string
     const invalidDetails = bill.splits.some((split) => {
       const total = (type: string) =>
         split.details.filter((row) => row.type === type).reduce((sum, row) => sum + row.amount, 0n);
-      return total('ITEM') !== split.itemAmount ||
+      return (
+        total('ITEM') !== split.itemAmount ||
         total('DISCOUNT') !== split.discountAmount ||
-        total('FEE') !== split.feeAmount;
+        total('FEE') !== split.feeAmount
+      );
     });
-    if (invalidDetails || adjustmentTotals('DISCOUNT') !== bill.totalDiscount ||
-      adjustmentTotals('FEE') !== bill.totalFee) {
-      throw conflict('Split explanations or adjustments are inconsistent; review again', 'bill_split_required');
+    if (
+      invalidDetails ||
+      adjustmentTotals('DISCOUNT') !== bill.totalDiscount ||
+      adjustmentTotals('FEE') !== bill.totalFee
+    ) {
+      throw conflict(
+        'Split explanations or adjustments are inconsistent; review again',
+        'bill_split_required',
+      );
     }
     const itemIds = bill.items.map((item) => item.id);
     const current = differences
@@ -859,7 +880,10 @@ export async function discardBill(userId: string, planId: string, billId: string
     const { plan, member } = await access(tx, userId, planId);
     const bill = await tx.bill.findFirst({ where: { id: billId, planId }, include });
     if (!bill) throw notFound('Bill not found');
-    if (bill.status === 'DISCARDED' && (member.id === plan.buyerMemberId || member.id === bill.paidByMemberId)) {
+    if (
+      bill.status === 'DISCARDED' &&
+      (member.id === plan.buyerMemberId || member.id === bill.paidByMemberId)
+    ) {
       return bill.imageKey;
     }
     await access(tx, userId, planId, true);

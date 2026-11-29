@@ -57,11 +57,17 @@ const allocationSchema = z.strictObject({
   method: z.enum(['PROPORTIONAL', 'EQUAL']),
   // Omit indices to apply the discount to the whole bill.
   billIndices: z.array(z.number().int().min(0).max(99)).min(1).max(100).optional(),
-  discounts: z.array(z.strictObject({
-    amount: money.min(1),
-    method: z.enum(['PROPORTIONAL', 'EQUAL']),
-    billIndices: z.array(z.number().int().min(0).max(99)).min(1).max(100),
-  })).min(2).max(100).optional(),
+  discounts: z
+    .array(
+      z.strictObject({
+        amount: money.min(1),
+        method: z.enum(['PROPORTIONAL', 'EQUAL']),
+        billIndices: z.array(z.number().int().min(0).max(99)).min(1).max(100),
+      }),
+    )
+    .min(2)
+    .max(100)
+    .optional(),
 });
 export type Allocation = z.infer<typeof allocationSchema>;
 export const createSchema = z.strictObject({
