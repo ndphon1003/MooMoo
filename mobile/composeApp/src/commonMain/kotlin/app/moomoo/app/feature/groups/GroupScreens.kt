@@ -257,6 +257,7 @@ internal fun BalanceCell(
     amount: Vnd?,
     color: Color,
     modifier: Modifier,
+    highlightAmount: Boolean = true,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -267,7 +268,7 @@ internal fun BalanceCell(
             amount?.formatVnd() ?: "—",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
-            color = if (amount != null && amount > 0) color else MaterialTheme.colorScheme.onSurface,
+            color = if (highlightAmount && amount != null && amount > 0) color else MaterialTheme.colorScheme.onSurface,
         )
     }
 }
