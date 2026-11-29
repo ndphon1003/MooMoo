@@ -46,6 +46,7 @@ fun DebtsScreen(
     onBack: () -> Unit,
     vm: GroupViewModel = viewModel(key = "debts-$groupId") { GroupViewModel(groups, groupId) },
 ) {
+    DebtStatusBar()
     val state by vm.state.collectAsStateWithLifecycle()
     val group = state.group?.takeUnless { state.notFound }
     val colors = MaterialTheme.colorScheme
