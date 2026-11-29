@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.moomoo.app.ui.components.MemberAvatar
 import app.moomoo.app.ui.components.MooCard
+import app.moomoo.app.ui.components.MooDialog
 import app.moomoo.app.ui.components.MooGlyph
 import app.moomoo.app.ui.components.MooIcon
 import app.moomoo.app.ui.components.MooIconBadge
@@ -187,53 +188,50 @@ fun GroupInfoScreen(
     }
 
     if (confirmingLeave) {
-        AlertDialog(
-            onDismissRequest = { if (!state.leaving) confirmingLeave = false },
-            title = { Text("Rời nhóm?") },
-            text = {
-                Text(
-                    "Bạn sẽ không còn xem được chat hoặc plan của nhóm." +
-                        if (group != null && group.memberCount > 1) {
-                            " Nếu bạn quản lý nhóm hoặc plan đang hoạt động, quyền quản lý sẽ chuyển cho thành viên vào nhóm sớm nhất."
-                        } else {
-                            ""
-                        },
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { confirmingLeave = false; vm.leave() }, enabled = !state.leaving) {
-                    Text("Rời nhóm", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { confirmingLeave = false }) { Text("Ở lại") } },
-        )
+        MooDialog(
+            title = "Rời nhóm?",
+            onDismiss = { if (!state.leaving) confirmingLeave = false },
+            primaryLabel = "Rời nhóm",
+            onPrimary = { confirmingLeave = false; vm.leave() },
+            secondaryLabel = "Ở lại",
+            destructive = true,
+        ) {
+            Text(
+                "Bạn sẽ không còn xem được chat hoặc plan của nhóm." +
+                    if (group != null && group.memberCount > 1) {
+                        " Nếu bạn quản lý nhóm hoặc plan đang hoạt động, quyền quản lý sẽ chuyển cho thành viên vào nhóm sớm nhất."
+                    } else {
+                        ""
+                    },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
     }
     state.leaveBalance?.let { balance ->
         val payable = balance.payable.toLongOrNull() ?: 0L
         val receivable = balance.receivable.toLongOrNull() ?: 0L
-        AlertDialog(
-            onDismissRequest = vm::dismissLeaveError,
-            title = { Text("Chưa thể rời nhóm") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Bạn còn công nợ trong nhóm.")
-                    if (payable > 0) Text("Bạn cần trả ${payable.formatVnd()}")
-                    if (receivable > 0) Text("Bạn cần thu ${receivable.formatVnd()}")
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { vm.dismissLeaveError(); onOpenDebts() }) { Text("Xem công nợ") }
-            },
-            dismissButton = { TextButton(onClick = vm::dismissLeaveError) { Text("Đóng") } },
-        )
+        MooDialog(
+            title = "Chưa thể rời nhóm",
+            onDismiss = vm::dismissLeaveError,
+            primaryLabel = "Xem công nợ",
+            onPrimary = { vm.dismissLeaveError(); onOpenDebts() },
+            secondaryLabel = "Đóng",
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Bạn còn công nợ trong nhóm.")
+                if (payable > 0) Text("Bạn cần trả ${payable.formatVnd()}")
+                if (receivable > 0) Text("Bạn cần thu ${receivable.formatVnd()}")
+            }
+        }
     }
     state.leaveError?.let { message ->
-        AlertDialog(
-            onDismissRequest = vm::dismissLeaveError,
-            title = { Text("Chưa rời được nhóm") },
-            text = { Text(message) },
-            confirmButton = { TextButton(onClick = vm::dismissLeaveError) { Text("Đóng") } },
-        )
+        MooDialog(
+            title = "Chưa rời được nhóm",
+            onDismiss = vm::dismissLeaveError,
+            primaryLabel = "Đóng",
+            onPrimary = vm::dismissLeaveError,
+        ) { Text(message) }
     }
 
     invite.invite?.let { created ->
