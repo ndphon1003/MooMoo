@@ -24,8 +24,12 @@ describe('plan inputs and stages', () => {
   });
 
   it('keeps partial receipt coverage in the bill-added stage', () => {
-    expect(planStage({ hasMenu: true, billStatuses: ['CONFIRMED'], remainingQuantity: 1 })).toBe('BILL_ADDED');
-    expect(planStage({ hasMenu: true, billStatuses: ['CONFIRMED'], remainingQuantity: 0 })).toBe('BILL_CONFIRMED');
+    expect(planStage({ hasMenu: true, billStatuses: ['CONFIRMED'], remainingQuantity: 1 })).toBe(
+      'BILL_ADDED',
+    );
+    expect(planStage({ hasMenu: true, billStatuses: ['CONFIRMED'], remainingQuantity: 0 })).toBe(
+      'BILL_CONFIRMED',
+    );
   });
 
   it('derives the five stages without storing a duplicate status', () => {

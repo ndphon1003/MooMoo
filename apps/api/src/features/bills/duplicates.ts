@@ -15,7 +15,10 @@ type ReceiptRow = {
 };
 
 function normalized(value: string | null) {
-  return (value ?? '').normalize('NFKC').toLocaleLowerCase('vi').replace(/[^\p{L}\p{N}]/gu, '');
+  return (value ?? '')
+    .normalize('NFKC')
+    .toLocaleLowerCase('vi')
+    .replace(/[^\p{L}\p{N}]/gu, '');
 }
 
 function checksum(key: string | null) {
@@ -50,7 +53,7 @@ export function duplicateKind(a: ReceiptRow, b: ReceiptRow) {
     a.totalDiscount === b.totalDiscount &&
     a.totalFee === b.totalFee;
   if (sameIdentity || receiptFingerprint(a) === receiptFingerprint(b)) return 'SUSPECTED';
-  if (sameTotals && (sameMerchant || sameNumber)) return 'SUSPECTED';
+  if (sameTotals && (sameMerchant || sameNumber || a.planId === b.planId)) return 'SUSPECTED';
   return null;
 }
 

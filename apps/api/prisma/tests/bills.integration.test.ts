@@ -134,7 +134,7 @@ describe.skipIf(!enabled)('Bill lifecycle and debt on disposable PostgreSQL', ()
         matches: matches(f),
       }),
     ).rejects.toMatchObject({ code: 'buyer_required' });
-    await expect(getBill(f.outsider, f.planId, raw.id)).rejects.toMatchObject({ status: 404 });
+    await expect(getBill(f.outsider, f.planId, raw.id)).rejects.toMatchObject({ status: 403 });
     const confirmed = await confirm(f, edited);
     expect(confirmed.status).toBe('CONFIRMED');
     expect(confirmed.adjustments.every((row) => row.status === 'CONFIRMED')).toBe(true);
@@ -199,10 +199,12 @@ describe.skipIf(!enabled)('Bill lifecycle and debt on disposable PostgreSQL', ()
     });
     expect(await leaveGroup(f.member, f.groupId)).toEqual({ left: true });
     const another = await fixture();
-    expect(await cancelUnpurchasedPlan(another.buyer, another.planId, {
-      reviewed: true,
-      reason: 'Order cancelled before purchase',
-    })).toEqual({ status: 'CANCELLED' });
+    expect(
+      await cancelUnpurchasedPlan(another.buyer, another.planId, {
+        reviewed: true,
+        reason: 'Order cancelled before purchase',
+      }),
+    ).toEqual({ status: 'CANCELLED' });
     expect(await leaveGroup(another.member, another.groupId)).toEqual({ left: true });
   });
 
@@ -217,10 +219,14 @@ describe.skipIf(!enabled)('Bill lifecycle and debt on disposable PostgreSQL', ()
     expect(extracted.splits).toEqual([]);
     let entered!: () => void;
     let finish!: (value: unknown) => void;
-    const started = new Promise<void>((resolve) => { entered = resolve; });
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
     ai.suggestReceiptMatches.mockImplementationOnce(() => {
       entered();
-      return new Promise((resolve) => { finish = resolve; });
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
     });
     const running = reconcileBill(f.buyer, f.planId, uploaded.id, { expectedRevision: extracted.revision });
     const settled = running.catch((error: unknown) => error);
@@ -245,13 +251,16 @@ describe.skipIf(!enabled)('Bill lifecycle and debt on disposable PostgreSQL', ()
   it('rejects accidental overwrite and preserves valid reviewed data when AI fails', async () => {
     const f = await fixture();
     const bill = await createManualBill(f.buyer, f.planId, body(f));
-    await expect(reconcileBill(f.buyer, f.planId, bill.id, { expectedRevision: bill.revision }))
-      .rejects.toMatchObject({ code: 'bill_overwrite_required' });
+    await expect(
+      reconcileBill(f.buyer, f.planId, bill.id, { expectedRevision: bill.revision }),
+    ).rejects.toMatchObject({ code: 'bill_overwrite_required' });
     ai.suggestReceiptMatches.mockRejectedValueOnce(new Error('AI unavailable'));
-    await expect(reconcileBill(f.buyer, f.planId, bill.id, {
-      expectedRevision: bill.revision,
-      overwrite: true,
-    })).rejects.toThrow('AI unavailable');
+    await expect(
+      reconcileBill(f.buyer, f.planId, bill.id, {
+        expectedRevision: bill.revision,
+        overwrite: true,
+      }),
+    ).rejects.toThrow('AI unavailable');
     const saved = await getBill(f.buyer, f.planId, bill.id);
     expect(saved.revision).toBe(bill.revision);
     expect(saved.splits).toEqual(bill.splits);

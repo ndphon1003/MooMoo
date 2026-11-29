@@ -229,7 +229,8 @@ async function recordAiAttempt(tx: Tx, bill: BillRow) {
   await tx.billAiAttempt.create({ data: { billId: bill.id } });
 }
 async function capacity(tx: Tx, planId: string) {
-  if ((await tx.bill.count({ where: { planId, status: { not: 'DISCARDED' } } })) >= maxBills) throw conflict('Maximum 100 bills per plan');
+  if ((await tx.bill.count({ where: { planId, status: { not: 'DISCARDED' } } })) >= maxBills)
+    throw conflict('Maximum 100 bills per plan');
 }
 function diffData(billId: string, itemIds: string[], difference: Difference) {
   return {
@@ -440,31 +441,32 @@ export async function createManualBill(userId: string, planId: string, body: unk
     }
     return publicBill(existing);
   }
-  const create = () => transaction(async (tx) => {
-    const { plan, member } = await access(tx, userId, planId, true);
-    const existing = await existingBill(tx, member.id);
-    if (existing) return existing;
-    await requireConfirmedOrder(tx, planId, orderId);
-    await capacity(tx, planId);
-    const bill = await tx.bill.create({
-      data: {
-        id: requestId,
-        planId,
-        orderId,
-        paidByMemberId: member.id,
-        sourceType: 'MANUAL',
-        creationHash: hash,
-      },
-      include,
+  const create = () =>
+    transaction(async (tx) => {
+      const { plan, member } = await access(tx, userId, planId, true);
+      const existing = await existingBill(tx, member.id);
+      if (existing) return existing;
+      await requireConfirmedOrder(tx, planId, orderId);
+      await capacity(tx, planId);
+      const bill = await tx.bill.create({
+        data: {
+          id: requestId,
+          planId,
+          orderId,
+          paidByMemberId: member.id,
+          sourceType: 'MANUAL',
+          creationHash: hash,
+        },
+        include,
+      });
+      const saved = await saveReceipt(tx, bill, receipt);
+      if (matches === undefined) {
+        if (allocation) throw badRequest('Set allocation when reconciling or assigning matches');
+        return publicBill(saved);
+      }
+      const context = await orderContext(tx, planId, orderId, plan.groupId);
+      return publicBill(await saveReconciliation(tx, saved, receipt, context, matches, policy));
     });
-    const saved = await saveReceipt(tx, bill, receipt);
-    if (matches === undefined) {
-      if (allocation) throw badRequest('Set allocation when reconciling or assigning matches');
-      return publicBill(saved);
-    }
-    const context = await orderContext(tx, planId, orderId, plan.groupId);
-    return publicBill(await saveReconciliation(tx, saved, receipt, context, matches, policy));
-  });
   try {
     return await create();
   } catch (error) {
@@ -620,7 +622,13 @@ export async function reconcileBill(userId: string, planId: string, billId: stri
   } catch (error) {
     await db.bill
       .updateMany({
-        where: { id: billId, planId, status: 'DRAFT', reconcileStartedAt: prepared.reservation },
+        where: {
+          id: billId,
+          planId,
+          status: 'DRAFT',
+          reconcileStartedAt: prepared.reservation,
+          updatedAt: new Date(expectedRevision),
+        },
         data: { reconcileStartedAt: null, updatedAt: new Date(expectedRevision) },
       })
       .catch(() => undefined);
@@ -735,7 +743,8 @@ export async function confirmBill(userId: string, planId: string, billId: string
     const now = new Date();
     for (const difference of bill.discrepancies) {
       const resolution = reasons.get(difference.id)!;
-      const missing = difference.type === 'QUANTITY' && difference.billItemId === null && difference.orderItemId;
+      const missing =
+        difference.type === 'QUANTITY' && difference.billItemId === null && difference.orderItemId;
       if (resolution.notPurchased && !missing) {
         throw badRequest('Only missing order quantities can be marked not purchased');
       }
@@ -821,9 +830,10 @@ export async function listBills(userId: string, planId: string) {
 export async function getBill(userId: string, planId: string, billId: string) {
   const { plan } = await access(db, userId, planId);
   const bill = await findBill(db, planId, billId);
-  const duplicateCandidates = bill.status === 'DRAFT' && bill.processingStatus === 'READY'
-    ? await duplicateReceiptCandidates(db, bill, plan.groupId)
-    : [];
+  const duplicateCandidates =
+    bill.status === 'DRAFT' && bill.processingStatus === 'READY'
+      ? await duplicateReceiptCandidates(db, bill, plan.groupId)
+      : [];
   return { ...publicBill(bill), duplicateCandidates };
 }
 export async function getBillImage(userId: string, planId: string, billId: string) {

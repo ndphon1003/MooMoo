@@ -466,7 +466,8 @@ async function editable(tx: Tx, userId: string, planId: string, orderId: string)
   const order = await findOrder(tx, planId, orderId);
   if (order.status !== 'DRAFT' || order.processingStatus !== 'READY') throw conflict('Order is not editable');
   await requireCurrentDraft(tx, order);
-  if (await tx.bill.count({ where: { orderId, status: { not: 'DISCARDED' } } })) throw conflict('Order already has a bill');
+  if (await tx.bill.count({ where: { orderId, status: { not: 'DISCARDED' } } }))
+    throw conflict('Order already has a bill');
   return { plan, order };
 }
 
@@ -817,7 +818,8 @@ export async function confirmOrder(userId: string, planId: string, orderId: stri
     if (order.status === 'CONFIRMED') return publicOrder(order, cursor);
     if (order.status !== 'DRAFT' || order.processingStatus !== 'READY') throw conflict('Order is not ready');
     await requireCurrentDraft(tx, order);
-    if (await tx.bill.count({ where: { orderId, status: { not: 'DISCARDED' } } })) throw conflict('Order already has a bill');
+    if (await tx.bill.count({ where: { orderId, status: { not: 'DISCARDED' } } }))
+      throw conflict('Order already has a bill');
     if (!expectedRevision || expectedRevision !== orderRevision(order)) {
       throw conflict(
         'Order revision changed or is missing; refresh before confirming',

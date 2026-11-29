@@ -54,7 +54,11 @@ export async function leaveGroup(userId: string, groupId: string) {
           select: coverageSelect,
         });
         if (draft || items.some((item) => purchaseCoverage([item]).remaining > 0)) {
-          throw new HttpError(409, 'pending_purchase_obligations', 'Resolve pending orders and draft bills first');
+          throw new HttpError(
+            409,
+            'pending_purchase_obligations',
+            'Resolve pending orders and draft bills first',
+          );
         }
         const successor = await tx.groupMember.findFirst({
           where: { groupId, status: 'ACTIVE', id: { not: member.id } },

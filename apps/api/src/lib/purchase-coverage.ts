@@ -20,11 +20,14 @@ export function purchaseCoverage(items: CoverageItem[]) {
   let ordered = 0;
   let purchased = 0;
   let unpurchased = 0;
+  let remaining = 0;
   for (const item of items) {
+    const matched = item.billMatches.reduce((sum, row) => sum + row.matchedQuantity, 0);
+    const waived = item.discrepancies.reduce((sum, row) => sum + row.unpurchasedQuantity, 0);
     ordered += item.quantity;
-    purchased += item.billMatches.reduce((sum, row) => sum + row.matchedQuantity, 0);
-    unpurchased += item.discrepancies.reduce((sum, row) => sum + row.unpurchasedQuantity, 0);
+    purchased += matched;
+    unpurchased += waived;
+    remaining += Math.max(0, item.quantity - matched - waived);
   }
-  const remaining = Math.max(0, ordered - purchased - unpurchased);
   return { ordered, purchased, unpurchased, remaining };
 }
