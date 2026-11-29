@@ -202,6 +202,8 @@ model Plan {
   /// Only the buyer may ask the AI to build the order.
   buyerMemberId     String   @map("buyer_member_id") @db.Uuid
   title             String
+  purchasesClosedAt DateTime? @map("purchases_closed_at") @db.Timestamptz(6)
+  purchaseClosure   Json?     @map("purchase_closure")
   /// ACTIVE | COMPLETED | CANCELLED
   status            String   @default("ACTIVE")
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -485,9 +487,12 @@ model Bill {
   /// IMAGE | MANUAL | SAMPLE
   sourceType          String    @map("source_type")
   imageKey            String?   @map("image_key")
+  creationHash        String?   @map("creation_hash")
+  reconcileStartedAt  DateTime? @map("reconcile_started_at") @db.Timestamptz(6)
+  duplicateReview     Json?     @map("duplicate_review")
   previousBillId      String?   @unique @map("previous_bill_id") @db.Uuid
   version             Int       @default(1)
-  /// DRAFT | CONFIRMED | SUPERSEDED
+  /// DRAFT | CONFIRMED | SUPERSEDED | DISCARDED
   status              String    @default("DRAFT")
   /// PENDING | PROCESSING | READY | FAILED
   processingStatus    String    @default("PENDING") @map("processing_status")
@@ -513,12 +518,24 @@ model Bill {
   discrepancies BillDiscrepancy[]
   adjustments   BillAdjustment[]
   splits        BillSplit[]
+  aiAttempts    BillAiAttempt[]
 
   @@index([planId, status])
   @@index([orderId])
   @@index([paidByMemberId])
   @@index([confirmedByMemberId])
   @@map("bills")
+}
+
+model BillAiAttempt {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  billId    String   @map("bill_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  bill Bill @relation(fields: [billId], references: [id])
+
+  @@index([billId, createdAt])
+  @@map("bill_ai_attempts")
 }
 
 /// A line on the receipt. previous_bill_item_id keeps its identity across revisions.
@@ -583,6 +600,7 @@ model BillDiscrepancy {
   expectedValue      Json?     @map("expected_value")
   actualValue        Json?     @map("actual_value")
   resolution         Json?
+  unpurchasedQuantity Int      @default(0) @map("unpurchased_quantity")
   /// OPEN | RESOLVED
   status             String    @default("OPEN")
   resolvedByMemberId String?   @map("resolved_by_member_id") @db.Uuid

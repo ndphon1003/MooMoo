@@ -23,6 +23,15 @@ describe('plan inputs and stages', () => {
     expect(planStage({ hasMenu: true, billStatuses: ['CONFIRMED', 'CONFIRMED'] })).toBe('BILL_CONFIRMED');
   });
 
+  it('keeps partial receipt coverage in the bill-added stage', () => {
+    expect(planStage({ hasMenu: true, billStatuses: ['CONFIRMED'], remainingQuantity: 1 })).toBe(
+      'BILL_ADDED',
+    );
+    expect(planStage({ hasMenu: true, billStatuses: ['CONFIRMED'], remainingQuantity: 0 })).toBe(
+      'BILL_CONFIRMED',
+    );
+  });
+
   it('derives the five stages without storing a duplicate status', () => {
     expect(planStage({ hasMenu: false })).toBe('NO_MENU');
     expect(planStage({ hasMenu: true })).toBe('ORDERING');

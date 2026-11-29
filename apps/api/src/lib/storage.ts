@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { HttpError, badRequest, notFound } from './http';
 
@@ -10,12 +16,20 @@ export const IMAGE_UPLOAD_TTL_SECONDS = 300;
 type Mime = 'image/jpeg' | 'image/png' | 'image/webp';
 const extensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' } as const;
 
-export function makeImageKey(planId: string, id: string, mime: Mime, size: number, sha256: string) {
-  return 'menus/' + planId + '/' + id + '-' + size + '-' + sha256 + '.' + extensions[mime];
+export function makeImageKey(
+  planId: string,
+  id: string,
+  mime: Mime,
+  size: number,
+  sha256: string,
+  namespace: 'menus' | 'bills' = 'menus',
+) {
+  return namespace + '/' + planId + '/' + id + '-' + size + '-' + sha256 + '.' + extensions[mime];
 }
 
 function metadata(key: string) {
-  const match = /^menus\/[a-f0-9-]{36}\/[a-f0-9-]{36}-(\d+)-([a-f0-9]{64})\.(jpg|png|webp)$/.exec(key);
+  const pattern = /^(?:menus|bills)\/[a-f0-9-]{36}\/[a-f0-9-]{36}-(\d+)-([a-f0-9]{64})\.(jpg|png|webp)$/;
+  const match = pattern.exec(key);
   if (!match) throw badRequest('Invalid image key');
   const size = Number(match[1]);
   if (!Number.isSafeInteger(size) || size < 1 || size > IMAGE_LIMIT) throw badRequest('Invalid image size');
@@ -46,6 +60,7 @@ export interface StorageService {
   exists(key: string): Promise<boolean>;
   writeLocal(key: string, bytes: Buffer): Promise<void>;
   write(key: string, bytes: Buffer): Promise<void>;
+  remove(key: string): Promise<void>;
 }
 
 function missing(error: unknown) {
@@ -73,6 +88,9 @@ class LocalStorageService implements StorageService {
   }
   async writeLocal(key: string, bytes: Buffer) {
     return this.write(key, bytes);
+  }
+  async remove(key: string) {
+    await rm(this.path(key), { force: true });
   }
   async exists(key: string) {
     try {
@@ -172,13 +190,21 @@ class S3StorageService implements StorageService {
       throw new HttpError(503, 'storage_unavailable', 'Image storage is unavailable');
     }
   }
+  async remove(key: string) {
+    metadata(key);
+    await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }), {
+      abortSignal: AbortSignal.timeout(5000),
+    });
+  }
   async writeLocal(): Promise<void> {
     throw new HttpError(405, 'direct_upload_required', 'Upload directly to the signed S3 URL');
   }
   async read(key: string) {
     const { size } = metadata(key);
     try {
-      const object = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+      const object = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }), {
+        abortSignal: AbortSignal.timeout(25_000),
+      });
       if (!object.Body || object.ContentLength !== size) {
         if (object.Body && 'destroy' in object.Body && typeof object.Body.destroy === 'function')
           object.Body.destroy();

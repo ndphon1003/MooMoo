@@ -215,7 +215,16 @@ async function createFixture(tx: DemoTx, first: boolean) {
     data: { id: id(7), menuId, name: 'Mì cay bò', basePrice: 45000n },
   });
   await tx.order.create({
-    data: { id: orderId, planId, version: 1, processingStatus: 'READY', orderMenus: { create: { menuId } } },
+    data: {
+      id: orderId,
+      planId,
+      version: 1,
+      status: 'CONFIRMED',
+      processingStatus: 'READY',
+      confirmedByMemberId: buyer,
+      confirmedAt: new Date(),
+      orderMenus: { create: { menuId } },
+    },
   });
   await tx.orderItem.create({
     data: {

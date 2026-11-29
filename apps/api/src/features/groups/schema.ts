@@ -14,6 +14,10 @@ export const planInput = z.strictObject({
   clientRequestId: chatId.optional(),
 });
 export const consentInput = z.strictObject({ aiConsent: z.boolean() });
+export const cancelUnpurchasedInput = z.strictObject({ reviewed: z.literal(true), reason: chatText });
+export const completePurchasesInput = cancelUnpurchasedInput.extend({
+  expectedRevision: z.string().datetime(),
+});
 
 export function parseGroupInput<T>(schema: z.ZodType<T>, body: unknown, message: string): T {
   const result = schema.safeParse(body);

@@ -54,8 +54,9 @@ export class MooMooStack extends cdk.Stack {
         },
       ],
       lifecycleRules: [
-        // Photos are only needed while a bill is being settled; old ones cost money for nothing.
-        { expiration: cdk.Duration.days(60), abortIncompleteMultipartUploadAfter: cdk.Duration.days(1) },
+        // Preserve receipt evidence; only menu images expire automatically.
+        { prefix: 'menus/', expiration: cdk.Duration.days(60) },
+        { abortIncompleteMultipartUploadAfter: cdk.Duration.days(1) },
       ],
       removalPolicy: cdk.RemovalPolicy.RETAIN,
     });

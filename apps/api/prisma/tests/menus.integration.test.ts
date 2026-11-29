@@ -315,13 +315,43 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
     await verify();
   });
 
-  it('uses all non-superseded bills across independent revision chains', async () => {
-    const menu = (await createTextMenu(actor, planId, { rawText: 'A - 1000' })).menu!;
-    const order = await db.order.create({
-      data: { planId, version: 3, orderMenus: { create: { menuId: menu.id } } },
+  it('uses all non-superseded bills across independent revision chains and requires full coverage', async () => {
+    const plan = await db.plan.create({
+      data: { groupId, title: 'Receipt coverage', createdByMemberId: memberId, buyerMemberId: memberId },
     });
-    const common = { planId, orderId: order.id, paidByMemberId: memberId, sourceType: 'MANUAL' };
-    const previous = await db.bill.create({ data: { ...common, status: 'SUPERSEDED' } });
+    const menu = (await createTextMenu(actor, plan.id, { rawText: 'A - 1000' })).menu!;
+    const order = await db.order.create({
+      data: {
+        planId: plan.id,
+        version: 1,
+        status: 'CONFIRMED',
+        processingStatus: 'READY',
+        confirmedByMemberId: memberId,
+        confirmedAt: new Date(),
+        orderMenus: { create: { menuId: menu.id } },
+        items: { create: { memberId, itemName: 'A', quantity: 2, unitPrice: 1000n } },
+      },
+      include: { items: true },
+    });
+    const common = { planId: plan.id, orderId: order.id, paidByMemberId: memberId, sourceType: 'MANUAL' };
+    const line = (status: string) => ({
+      itemName: 'A',
+      quantity: 1,
+      unitPrice: 1000n,
+      totalAmount: 1000n,
+      matches: {
+        create: {
+          orderItemId: order.items[0].id,
+          memberId,
+          matchedQuantity: 1,
+          allocatedAmount: 1000n,
+          status,
+        },
+      },
+    });
+    const previous = await db.bill.create({
+      data: { ...common, status: 'SUPERSEDED', items: { create: line('CONFIRMED') } },
+    });
     await db.bill.create({
       data: {
         ...common,
@@ -330,23 +360,38 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
         status: 'CONFIRMED',
         confirmedByMemberId: memberId,
         confirmedAt: new Date(),
+        items: { create: line('CONFIRMED') },
       },
     });
-    const draft = await db.bill.create({ data: common });
+    const draft = await db.bill.create({ data: { ...common, items: { create: line('PROPOSED') } } });
     const token = issueToken(actor).accessToken;
     const request = () =>
       new Request('http://localhost/plans', { headers: { authorization: 'Bearer ' + token } });
-    const context = { params: Promise.resolve({ planId }) };
-    expect(await (await getPlan(request(), context)).json()).toMatchObject({ stage: 'BILL_ADDED' });
+    const context = { params: Promise.resolve({ planId: plan.id }) };
+    expect(await (await getPlan(request(), context)).json()).toMatchObject({
+      stage: 'BILL_ADDED',
+      coverage: { ordered: 2, purchased: 1, remaining: 1 },
+    });
     const listed = await listPlans(request(), { params: Promise.resolve({ groupId }) });
     expect((await listed.json()).plans).toContainEqual(
-      expect.objectContaining({ id: planId, stage: 'BILL_ADDED' }),
+      expect.objectContaining({ id: plan.id, stage: 'BILL_ADDED' }),
     );
     await db.bill.update({
       where: { id: draft.id },
       data: { status: 'CONFIRMED', confirmedByMemberId: memberId, confirmedAt: new Date() },
     });
-    expect(await (await getPlan(request(), context)).json()).toMatchObject({ stage: 'BILL_CONFIRMED' });
+    expect(await (await getPlan(request(), context)).json()).toMatchObject({
+      stage: 'BILL_ADDED',
+      coverage: { ordered: 2, purchased: 1, remaining: 1 },
+    });
+    await db.billItemMatch.updateMany({
+      where: { billItem: { billId: draft.id } },
+      data: { status: 'CONFIRMED' },
+    });
+    expect(await (await getPlan(request(), context)).json()).toMatchObject({
+      stage: 'BILL_CONFIRMED',
+      coverage: { ordered: 2, purchased: 2, remaining: 0 },
+    });
   });
 
   it('accepts multipart image upload with JWT, verifies bytes and allows extraction', async () => {

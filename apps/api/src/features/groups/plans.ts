@@ -1,10 +1,11 @@
 import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
-import { conflict, notFound } from '@/lib/http';
+import { conflict, HttpError, notFound } from '@/lib/http';
 import { ORDER_RESERVATION_TTL_MS } from '@/lib/order-processing';
+import { coverageSelect, purchaseCoverage } from '@/lib/purchase-coverage';
 import { requireGroupMember } from '@/features/users';
 import { appendGroupMessage, lockGroupChat } from './chat';
-import { chatId, parseGroupInput, planInput } from './schema';
+import { cancelUnpurchasedInput, chatId, completePurchasesInput, parseGroupInput, planInput } from './schema';
 
 export function createPlanInput(body: Record<string, unknown>) {
   return parseGroupInput(planInput, body, 'Invalid plan');
@@ -36,6 +37,8 @@ const planSelect = () =>
     buyerMemberId: true,
     title: true,
     status: true,
+    purchasesClosedAt: true,
+    purchaseClosure: true,
     createdAt: true,
     updatedAt: true,
     menus: {
@@ -46,8 +49,14 @@ const planSelect = () =>
     orders: {
       where: stageOrderWhere(),
       orderBy: { version: 'desc' },
-      select: { id: true, version: true, status: true, processingStatus: true, updatedAt: true },
-      take: 1,
+      select: {
+        id: true,
+        version: true,
+        status: true,
+        processingStatus: true,
+        updatedAt: true,
+        items: { select: coverageSelect },
+      },
     },
     bills: {
       where: { status: { in: ['DRAFT', 'CONFIRMED'] } },
@@ -63,10 +72,17 @@ type ActivityDb = {
   >;
 };
 
-export function planStage(input: { hasMenu: boolean; orderStatus?: string; billStatuses?: string[] }) {
+export function planStage(input: {
+  hasMenu: boolean;
+  orderStatus?: string;
+  billStatuses?: string[];
+  remainingQuantity?: number;
+}) {
   const bills = input.billStatuses ?? [];
   if (bills.includes('DRAFT')) return 'BILL_ADDED';
-  if (bills.length && bills.every((status) => status === 'CONFIRMED')) return 'BILL_CONFIRMED';
+  if (bills.length && bills.every((status) => status === 'CONFIRMED')) {
+    return input.remainingQuantity ? 'BILL_ADDED' : 'BILL_CONFIRMED';
+  }
   if (input.orderStatus === 'CONFIRMED') return 'ORDER_CONFIRMED';
   if (input.hasMenu || input.orderStatus === 'DRAFT') return 'ORDERING';
   return 'NO_MENU';
@@ -98,6 +114,12 @@ export async function activityByPlan(tx: ActivityDb, planIds: string[]) {
 
 function publicPlan(row: PlanRow, latestChildActivity = 0) {
   const lastActivityAt = new Date(Math.max(row.updatedAt.getTime(), latestChildActivity));
+  const confirmed = row.orders.find((order) => order.status === 'CONFIRMED');
+  const coverage = confirmed ? purchaseCoverage(confirmed.items) : null;
+  if ((row.status === 'CANCELLED' || row.purchasesClosedAt) && coverage) {
+    coverage.unpurchased += coverage.remaining;
+    coverage.remaining = 0;
+  }
   return {
     id: row.id,
     groupId: row.groupId,
@@ -109,7 +131,12 @@ function publicPlan(row: PlanRow, latestChildActivity = 0) {
       hasMenu: row.menus.length > 0,
       orderStatus: row.orders[0]?.status,
       billStatuses: row.bills.map((bill) => bill.status),
+      remainingQuantity: coverage?.remaining,
     }),
+    coverage,
+    purchasesClosedAt: row.purchasesClosedAt,
+    purchaseClosure: row.purchaseClosure,
+    purchaseRevision: row.updatedAt.toISOString(),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     lastActivityAt,
@@ -201,6 +228,7 @@ export async function activePlans(groupIds: string[]) {
     groupId: row.groupId,
     title: row.title,
     stage: publicPlan(row).stage,
+    coverage: publicPlan(row).coverage,
     updatedAt: row.updatedAt,
   }));
 }
@@ -281,4 +309,101 @@ export async function getPlan(userId: string, planId: string) {
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );
+}
+
+// Explicitly close an entirely unpurchased plan. Never cancel a plan with a live receipt.
+export async function cancelUnpurchasedPlan(userId: string, planId: string, body: unknown) {
+  if (!chatId.safeParse(planId).success) throw notFound('Plan not found');
+  const { reason } = parseGroupInput(cancelUnpurchasedInput, body, 'Confirm no items were purchased');
+  try {
+    return await db.$transaction(
+      async (tx) => {
+        const plan = await tx.plan.findUnique({ where: { id: planId } });
+        if (!plan) throw notFound('Plan not found');
+        const member = await requireGroupMember(userId, plan.groupId, tx);
+        if (member.id !== plan.buyerMemberId) {
+          throw new HttpError(403, 'buyer_required', 'Only the buyer can cancel the plan');
+        }
+        if (plan.status === 'CANCELLED') return { status: plan.status };
+        if (plan.status !== 'ACTIVE') throw conflict('Plan is not active');
+        const bills = await tx.bill.count({ where: { planId, status: { not: 'DISCARDED' } } });
+        if (bills) throw conflict('Resolve or discard all bills before cancelling an unpurchased plan');
+        const updated = await tx.plan.update({ where: { id: planId }, data: { status: 'CANCELLED' } });
+        await tx.planMessage.create({
+          data: {
+            planId,
+            senderMemberId: member.id,
+            type: 'SYSTEM',
+            content: 'Plan cancelled: no items purchased.',
+            metadata: { reason },
+          },
+        });
+        return { status: updated.status };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
+      throw conflict('Plan changed concurrently; refresh and retry', 'plan_conflict');
+    }
+    throw error;
+  }
+}
+
+// Close purchases independently from settlement; never rewrite confirmed receipts.
+export async function completePurchases(userId: string, planId: string, body: unknown) {
+  if (!chatId.safeParse(planId).success) throw notFound('Plan not found');
+  const { reason, expectedRevision } = parseGroupInput(
+    completePurchasesInput,
+    body,
+    'Review remaining purchases',
+  );
+  try {
+    return await db.$transaction(
+      async (tx) => {
+        const plan = await tx.plan.findUnique({ where: { id: planId } });
+        if (!plan) throw notFound('Plan not found');
+        const member = await requireGroupMember(userId, plan.groupId, tx);
+        if (member.id !== plan.buyerMemberId) {
+          throw new HttpError(403, 'buyer_required', 'Only the buyer can close purchases');
+        }
+        if (plan.purchasesClosedAt) {
+          return { purchasesClosedAt: plan.purchasesClosedAt, purchaseClosure: plan.purchaseClosure };
+        }
+        if (plan.status !== 'ACTIVE') throw conflict('Plan is not active');
+        if (plan.updatedAt.toISOString() !== expectedRevision) {
+          throw conflict('Plan changed; review again', 'plan_revision_conflict');
+        }
+        const [drafts, bills, order] = await Promise.all([
+          tx.bill.count({ where: { planId, status: 'DRAFT' } }),
+          tx.bill.count({ where: { planId, status: 'CONFIRMED' } }),
+          tx.order.findFirst({
+            where: { planId, status: 'CONFIRMED' },
+            include: { items: { select: coverageSelect } },
+          }),
+        ]);
+        if (drafts || !bills || !order) {
+          throw conflict('Confirm or discard drafts; use cancellation when nothing was purchased');
+        }
+        const remaining = order.items.flatMap((item) => {
+          const quantity = purchaseCoverage([item]).remaining;
+          return quantity ? [{ orderItemId: item.id, quantity }] : [];
+        });
+        const updated = await tx.plan.update({
+          where: { id: planId },
+          data: {
+            purchasesClosedAt: new Date(),
+            purchaseClosure: { reason, memberId: member.id, orderId: order.id, remaining },
+          },
+        });
+        return { purchasesClosedAt: updated.purchasesClosedAt, purchaseClosure: updated.purchaseClosure };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
+      throw conflict('Plan changed concurrently; refresh and retry', 'plan_conflict');
+    }
+    throw error;
+  }
 }

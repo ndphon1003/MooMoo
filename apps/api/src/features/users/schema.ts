@@ -1,11 +1,28 @@
-import { badRequest } from '@/lib/http';
+import { badRequest, HttpError } from '@/lib/http';
 
 export async function readBody(req: Request): Promise<Record<string, unknown>> {
   let value: unknown;
+  const reader = req.body?.getReader();
+  if (!reader) throw badRequest('Missing JSON body');
+  const chunks: Uint8Array[] = [];
+  let size = 0;
   try {
-    value = await req.json();
-  } catch {
+    while (true) {
+      const { done, value: chunk } = await reader.read();
+      if (done) break;
+      size += chunk.byteLength;
+      if (size > 1_000_000) {
+        await reader.cancel();
+        throw new HttpError(413, 'body_too_large', 'JSON body exceeds 1 MB');
+      }
+      chunks.push(chunk);
+    }
+    value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
     throw badRequest('Invalid JSON');
+  } finally {
+    reader.releaseLock();
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw badRequest('Expected an object');
   return value as Record<string, unknown>;
