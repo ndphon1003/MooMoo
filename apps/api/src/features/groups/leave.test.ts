@@ -7,6 +7,8 @@ const { mockDb, getProfile } = vi.hoisted(() => ({
     $queryRawUnsafe: vi.fn(),
     groupMember: { findFirst: vi.fn(), update: vi.fn() },
     plan: { updateMany: vi.fn() },
+    bill: { findFirst: vi.fn() },
+    orderItem: { findMany: vi.fn() },
   },
   getProfile: vi.fn(),
 }));
@@ -18,6 +20,8 @@ const groupId = '00000000-0000-4000-8000-000000000001';
 beforeEach(() => {
   vi.resetAllMocks();
   mockDb.$transaction.mockImplementation(async (callback) => callback(mockDb));
+  mockDb.bill.findFirst.mockResolvedValue(null);
+  mockDb.orderItem.findMany.mockResolvedValue([]);
   getProfile.mockResolvedValue({ id: 'user' });
   mockDb.$queryRawUnsafe.mockResolvedValue([{ receivable_amount: 0n, payable_amount: 0n }]);
   mockDb.groupMember.findFirst.mockResolvedValueOnce({ id: 'member-id', role: 'MEMBER', status: 'ACTIVE' });

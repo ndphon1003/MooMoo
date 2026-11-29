@@ -73,13 +73,21 @@ export const editSchema = z.strictObject({
 });
 export const reconcileSchema = z.strictObject({
   expectedRevision: z.string().datetime(),
+  overwrite: z.literal(true).optional(),
   allocation: allocationSchema.optional(),
 });
 export const confirmSchema = z.strictObject({
   expectedRevision: z.string().datetime(),
   reviewed: z.literal(true),
+  duplicateReview: z.strictObject({ ids: z.array(uuid).min(1).max(1000), reason: name }).optional(),
   resolutions: z
-    .array(z.strictObject({ discrepancyId: uuid, reason: z.string().trim().min(1).max(500) }))
+    .array(
+      z.strictObject({
+        discrepancyId: uuid,
+        reason: z.string().trim().min(1).max(500),
+        notPurchased: z.literal(true).optional(),
+      }),
+    )
     .max(2000),
 });
 export const suggestionsSchema = z.strictObject({

@@ -1,5 +1,6 @@
 export {
   createManualBill,
+  discardBill,
   uploadBillImage,
   extractBill,
   reconcileBill,

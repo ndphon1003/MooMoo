@@ -80,3 +80,22 @@ Confirmed bills are immutable in this implementation. Historical receipts and so
 readable, but post-confirmation correction/revision, payment
 and Mobile integration are not implemented here. AI_PROVIDER=mock returns a fixed development
 receipt and simulated exact-name/variant suggestions, not real AI; production requires the real provider.
+
+### Lifecycle and safeguards (migration 016)
+
+- DELETE /:billId discards a draft, clears financial children and keeps a tombstone. GET/list hide it;
+  old request IDs cannot recreate it. Images remain private in storage for later lifecycle cleanup.
+- Retrying manual creation with the same normalized payload and request ID returns the current bill.
+  Old bills without a creation hash cannot be safely retried. Discarded IDs cannot be reused.
+- Reconcile requires overwrite: true if any prior matching or discrepancy exists. A durable reservation
+  prevents parallel inference; failed or expired reservations do not erase reviewed data. The daily
+  limit is 30 extraction/reconciliation attempts per plan, including discarded bills.
+- GET bill details reports duplicateCandidates. Same image checksum or same normalized merchant/number
+  in the same plan is rejected at confirmation. Identical receipt content or cross-plan matching identity
+  requires duplicateReview: { ids: [...], reason: "..." } matching all current suspected bill IDs.
+- Missing QUANTITY discrepancies can be resolved with notPurchased: true to explicitly waive the remaining
+  quantity; ordinary acknowledgement means another receipt may cover it. Plan coverage reports ordered,
+  purchased, unpurchased and remaining quantities. Partial coverage remains BILL_ADDED.
+- Group departure blocks draft obligations and outstanding confirmed-order quantities in active plans.
+- AI consent is chat-access consent (groups/consent.ts). Receipt OCR and matching do not read chat;
+  member IDs are not sent to Bedrock for matching. Manual entry remains independent of AI.

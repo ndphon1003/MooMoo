@@ -8,7 +8,8 @@ const mocks = vi.hoisted(() => ({
   bill: { findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
   billItem: { create: vi.fn(), deleteMany: vi.fn() },
   billItemMatch: { findMany: vi.fn(), createMany: vi.fn(), deleteMany: vi.fn() },
-  billDiscrepancy: { createMany: vi.fn(), deleteMany: vi.fn() },
+  billDiscrepancy: { createMany: vi.fn(), deleteMany: vi.fn(), findMany: vi.fn() },
+  billAiAttempt: { count: vi.fn(), create: vi.fn() },
   billSplit: { createMany: vi.fn(), deleteMany: vi.fn() },
   billSplitDetail: { createMany: vi.fn(), deleteMany: vi.fn() },
   billAdjustment: { create: vi.fn(), deleteMany: vi.fn(), updateMany: vi.fn() },
@@ -101,8 +102,15 @@ function setup() {
   });
   mocks.groupMember.findMany.mockResolvedValue([{ id: buyerId }, { id: memberId }]);
   mocks.billItemMatch.findMany.mockResolvedValue([]);
+  mocks.billDiscrepancy.findMany.mockResolvedValue([]);
+  mocks.billAiAttempt.count.mockResolvedValue(0);
   mocks.bill.findFirst.mockResolvedValue(bill);
-  mocks.bill.update.mockImplementation(({ data }) => Promise.resolve({ ...bill, ...data }));
+  mocks.bill.update.mockImplementation(({ data }) => {
+    if (data.reconcileStartedAt instanceof Date) {
+      mocks.bill.findFirst.mockResolvedValueOnce({ ...bill, ...data });
+    }
+    return Promise.resolve({ ...bill, ...data });
+  });
   mocks.readReceipt.mockResolvedValue(receipt);
   mocks.suggestReceiptMatches.mockResolvedValue([{ billIndex: 0, orderItemIds: [orderItemId] }]);
 }
@@ -177,7 +185,7 @@ describe('bill extraction and reconciliation separation', () => {
     });
     expect(mocks.billSplitDetail.createMany).toHaveBeenCalledOnce();
     expect(mocks.bill.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { updatedAt: expect.any(Date) } }),
+      expect.objectContaining({ data: { updatedAt: expect.any(Date), reconcileStartedAt: null } }),
     );
   });
 

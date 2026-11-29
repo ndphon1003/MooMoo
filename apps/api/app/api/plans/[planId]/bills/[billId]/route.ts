@@ -1,6 +1,6 @@
 import { privateRoute as route } from '@/lib/http';
 import { readBody, requireUserId } from '@/features/users';
-import { editBill, getBill } from '@/features/bills';
+import { discardBill, editBill, getBill } from '@/features/bills';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -14,4 +14,9 @@ export const PATCH = route(async (req: Request, { params }: Context) => {
   const userId = requireUserId(req);
   const { planId, billId } = await params;
   return editBill(userId, planId, billId, await readBody(req));
+});
+
+export const DELETE = route(async (req: Request, { params }: Context) => {
+  const { planId, billId } = await params;
+  return discardBill(requireUserId(req), planId, billId);
 });

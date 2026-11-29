@@ -8,6 +8,7 @@ import { assertCredentialFree } from '@/features/orders';
 import { readReceipt, suggestReceiptMatches } from './ai';
 import { billShares, defaultAllocation, validateAllocation } from './split';
 import { audit, blocking, proposeMatches, type Difference, type ExpectedItem } from './reconcile';
+import { duplicateReceiptCandidates } from './duplicates';
 import {
   confirmSchema,
   createSchema,
@@ -31,6 +32,7 @@ const include = {
 type BillRow = Prisma.BillGetPayload<{ include: typeof include }>;
 const maxBills = 100;
 const timeout = 5 * 60_000;
+const dailyAiLimit = 30;
 
 function validId(id: string) {
   if (!uuid.safeParse(id).success) throw notFound('Resource not found');
@@ -63,7 +65,7 @@ async function access(tx: Tx, userId: string, planId: string, write = false) {
 async function findBill(tx: Tx, planId: string, billId: string) {
   validId(billId);
   const bill = await tx.bill.findFirst({ where: { id: billId, planId }, include });
-  if (!bill) throw notFound('Bill not found');
+  if (!bill || bill.status === 'DISCARDED') throw notFound('Bill not found');
   return bill;
 }
 function draft(bill: BillRow, expectedRevision?: string) {
@@ -110,17 +112,26 @@ async function orderContext(tx: Tx, planId: string, orderId: string, groupId: st
     include: { items: { orderBy: { id: 'asc' } } },
   });
   if (!order) throw conflict('A confirmed order in this plan is required', 'confirmed_order_required');
-  const [already, groupMembers] = await Promise.all([
+  const [already, groupMembers, waived] = await Promise.all([
     tx.billItemMatch.findMany({
       where: { status: 'CONFIRMED', billItem: { bill: { orderId, status: 'CONFIRMED' } } },
       select: { orderItemId: true, matchedQuantity: true },
     }),
     tx.groupMember.findMany({ where: { groupId, status: 'ACTIVE' }, select: { id: true } }),
+    tx.billDiscrepancy.findMany({
+      where: { bill: { orderId, status: 'CONFIRMED' }, status: 'RESOLVED', unpurchasedQuantity: { gt: 0 } },
+      select: { orderItemId: true, unpurchasedQuantity: true },
+    }),
   ]);
   const used = new Map<string, number>();
   for (const match of already) {
     if (match.orderItemId) {
       used.set(match.orderItemId, (used.get(match.orderItemId) ?? 0) + match.matchedQuantity);
+    }
+  }
+  for (const row of waived) {
+    if (row.orderItemId) {
+      used.set(row.orderItemId, (used.get(row.orderItemId) ?? 0) + row.unpurchasedQuantity);
     }
   }
   const items: ExpectedItem[] = order.items.map((item) => ({
@@ -163,10 +174,11 @@ function matchesFrom(bill: BillRow): Match[] {
   );
 }
 function publicBill(bill: BillRow) {
-  const { imageKey, items, adjustments, splits, ...rest } = bill;
+  const { imageKey, creationHash: _creationHash, reconcileStartedAt, items, adjustments, splits, ...rest } = bill;
   return {
     ...rest,
     revision: bill.updatedAt.toISOString(),
+    reconciliationRunning: Boolean(reconcileStartedAt && Date.now() - reconcileStartedAt.getTime() < timeout),
     subtotal: bill.subtotal.toString(),
     totalDiscount: bill.totalDiscount.toString(),
     totalFee: bill.totalFee.toString(),
@@ -207,8 +219,15 @@ function publicBill(bill: BillRow) {
     })),
   };
 }
+async function recordAiAttempt(tx: Tx, bill: BillRow) {
+  const attempts = await tx.billAiAttempt.count({
+    where: { bill: { planId: bill.planId }, createdAt: { gte: new Date(Date.now() - 86400000) } },
+  });
+  if (attempts >= dailyAiLimit) throw new HttpError(429, 'bill_ai_rate_limit', 'Daily bill AI limit reached');
+  await tx.billAiAttempt.create({ data: { billId: bill.id } });
+}
 async function capacity(tx: Tx, planId: string) {
-  if ((await tx.bill.count({ where: { planId } })) >= maxBills) throw conflict('Maximum 100 bills per plan');
+  if ((await tx.bill.count({ where: { planId, status: { not: 'DISCARDED' } } })) >= maxBills) throw conflict('Maximum 100 bills per plan');
 }
 function diffData(billId: string, itemIds: string[], difference: Difference) {
   return {
@@ -280,6 +299,7 @@ async function saveReceipt(tx: Tx, bill: BillRow, receipt: Receipt) {
       totalFee: BigInt(receipt.totalFee),
       totalAmount: BigInt(receipt.totalAmount),
       processingStatus: 'READY',
+      reconcileStartedAt: null,
       updatedAt: nextRevision(bill),
     },
     include,
@@ -389,18 +409,50 @@ async function saveReconciliation(
   }
   return tx.bill.update({
     where: { id: bill.id },
-    data: { updatedAt: nextRevision(bill) },
+    data: { updatedAt: nextRevision(bill), reconcileStartedAt: null },
     include,
   });
 }
 export async function createManualBill(userId: string, planId: string, body: unknown) {
-  const { requestId, orderId, receipt, matches, allocation } = input(createSchema, body);
-  return transaction(async (tx) => {
+  const parsed = input(createSchema, body);
+  const { requestId, orderId, receipt, matches, allocation } = parsed;
+  assertCredentialFree(parsed);
+  const sortedMatches = matches?.map((match) => JSON.stringify(match)).sort();
+  const policy = allocation ?? defaultAllocation;
+  const indices = policy.billIndices?.slice().sort((a, b) => a - b);
+  const hash = createHash('sha256')
+    .update(JSON.stringify({ orderId, receipt, matches: sortedMatches, method: policy.method, indices }))
+    .digest('hex');
+  async function existingBill(tx: Tx, memberId: string) {
+    const existing = await tx.bill.findUnique({ where: { id: requestId }, include });
+    if (!existing) return null;
+    if (
+      existing.planId !== planId ||
+      existing.orderId !== orderId ||
+      existing.paidByMemberId !== memberId ||
+      existing.sourceType !== 'MANUAL' ||
+      existing.creationHash !== hash ||
+      existing.status === 'DISCARDED'
+    ) {
+      throw conflict('Request ID already used', 'bill_request_conflict');
+    }
+    return publicBill(existing);
+  }
+  const create = () => transaction(async (tx) => {
     const { plan, member } = await access(tx, userId, planId, true);
+    const existing = await existingBill(tx, member.id);
+    if (existing) return existing;
     await requireConfirmedOrder(tx, planId, orderId);
     await capacity(tx, planId);
     const bill = await tx.bill.create({
-      data: { id: requestId, planId, orderId, paidByMemberId: member.id, sourceType: 'MANUAL' },
+      data: {
+        id: requestId,
+        planId,
+        orderId,
+        paidByMemberId: member.id,
+        sourceType: 'MANUAL',
+        creationHash: hash,
+      },
       include,
     });
     const saved = await saveReceipt(tx, bill, receipt);
@@ -409,9 +461,19 @@ export async function createManualBill(userId: string, planId: string, body: unk
       return publicBill(saved);
     }
     const context = await orderContext(tx, planId, orderId, plan.groupId);
-    const policy = allocation ?? defaultAllocation;
     return publicBill(await saveReconciliation(tx, saved, receipt, context, matches, policy));
   });
+  try {
+    return await create();
+  } catch (error) {
+    if (!(error instanceof HttpError) || error.code !== 'bill_conflict') throw error;
+    return transaction(async (tx) => {
+      const { member } = await access(tx, userId, planId, true);
+      const existing = await existingBill(tx, member.id);
+      if (!existing) throw error;
+      return existing;
+    });
+  }
 }
 export async function uploadBillImage(
   userId: string,
@@ -442,7 +504,7 @@ export async function uploadBillImage(
       return;
     }
     const duplicate = await tx.bill.findFirst({
-      where: { planId, status: { not: 'SUPERSEDED' }, imageKey: { contains: '-' + checksum + '.' } },
+      where: { planId, status: { in: ['DRAFT', 'CONFIRMED'] }, imageKey: { contains: '-' + checksum + '.' } },
     });
     if (duplicate) throw conflict('Receipt image already attached to this plan', 'duplicate_bill_image');
     await capacity(tx, planId);
@@ -465,6 +527,7 @@ export async function extractBill(userId: string, planId: string, billId: string
     if (bill.processingStatus === 'PROCESSING' && Date.now() - bill.updatedAt.getTime() < timeout) {
       throw conflict('Bill extraction already running');
     }
+    await recordAiAttempt(tx, bill);
     const revision = nextRevision(bill);
     await tx.bill.update({
       where: { id: bill.id },
@@ -478,7 +541,9 @@ export async function extractBill(userId: string, planId: string, billId: string
       await access(tx, userId, planId, true);
       const bill = await findBill(tx, planId, billId);
       draft(bill, reserved.revision.toISOString());
-      if (bill.processingStatus !== 'PROCESSING') throw conflict('Extraction reservation lost');
+      if (bill.processingStatus !== 'PROCESSING' || Date.now() - bill.updatedAt.getTime() >= timeout) {
+        throw conflict('Extraction reservation lost');
+      }
       await requireConfirmedOrder(tx, planId, bill.orderId);
       return publicBill(await saveReceipt(tx, bill, receipt));
     });
@@ -497,33 +562,63 @@ export async function extractBill(userId: string, planId: string, billId: string
   }
 }
 export async function reconcileBill(userId: string, planId: string, billId: string, body: unknown) {
-  const { expectedRevision, allocation } = input(reconcileSchema, body);
+  const { expectedRevision, allocation, overwrite } = input(reconcileSchema, body);
   const prepared = await transaction(async (tx) => {
     const { plan } = await access(tx, userId, planId, true);
     const bill = await findBill(tx, planId, billId);
     draft(bill, expectedRevision);
     ready(bill);
+    if (bill.reconcileStartedAt && Date.now() - bill.reconcileStartedAt.getTime() < timeout) {
+      throw conflict('Bill reconciliation already running', 'bill_ai_running');
+    }
+    const hasResults = bill.items.some((item) => item.matches.length) || bill.discrepancies.length > 0;
+    if (hasResults && !overwrite) {
+      throw conflict('Explicit overwrite required for existing reconciliation', 'bill_overwrite_required');
+    }
+    await recordAiAttempt(tx, bill);
+    const reservation = new Date(Math.max(Date.now(), (bill.reconcileStartedAt?.getTime() ?? 0) + 1));
+    await tx.bill.update({
+      where: { id: billId },
+      data: { reconcileStartedAt: reservation, updatedAt: bill.updatedAt },
+    });
     const context = await orderContext(tx, planId, bill.orderId, plan.groupId);
     return {
+      reservation,
       receipt: receiptFrom(bill),
       items: context.items.filter((item) => context.members.has(item.memberId)),
       contextRevision: contextRevision(context),
     };
   });
-  const suggestions = await suggestReceiptMatches(prepared.receipt, prepared.items);
-  return transaction(async (tx) => {
-    const { plan } = await access(tx, userId, planId, true);
-    const bill = await findBill(tx, planId, billId);
-    draft(bill, expectedRevision);
-    ready(bill);
-    const context = await orderContext(tx, planId, bill.orderId, plan.groupId);
-    if (contextRevision(context) !== prepared.contextRevision) {
-      throw conflict('Order coverage changed; reconcile again', 'bill_revision_conflict');
-    }
-    const matches = proposeMatches(prepared.receipt, context.items, context.members, suggestions);
-    const policy = allocation ?? allocationFrom(bill);
-    return publicBill(await saveReconciliation(tx, bill, prepared.receipt, context, matches, policy));
-  });
+  try {
+    const suggestions = await suggestReceiptMatches(prepared.receipt, prepared.items);
+    return await transaction(async (tx) => {
+      const { plan } = await access(tx, userId, planId, true);
+      const bill = await findBill(tx, planId, billId);
+      draft(bill, expectedRevision);
+      ready(bill);
+      if (
+        bill.reconcileStartedAt?.getTime() !== prepared.reservation.getTime() ||
+        Date.now() - prepared.reservation.getTime() >= timeout
+      ) {
+        throw conflict('Reconciliation reservation expired', 'bill_ai_running');
+      }
+      const context = await orderContext(tx, planId, bill.orderId, plan.groupId);
+      if (contextRevision(context) !== prepared.contextRevision) {
+        throw conflict('Order coverage changed; reconcile again', 'bill_revision_conflict');
+      }
+      const matches = proposeMatches(prepared.receipt, context.items, context.members, suggestions);
+      const policy = allocation ?? allocationFrom(bill);
+      return publicBill(await saveReconciliation(tx, bill, prepared.receipt, context, matches, policy));
+    });
+  } catch (error) {
+    await db.bill
+      .updateMany({
+        where: { id: billId, planId, status: 'DRAFT', reconcileStartedAt: prepared.reservation },
+        data: { reconcileStartedAt: null, updatedAt: new Date(expectedRevision) },
+      })
+      .catch(() => undefined);
+    throw error;
+  }
 }
 export async function editBill(userId: string, planId: string, billId: string, body: unknown) {
   const { expectedRevision, receipt, matches, allocation } = input(editSchema, body);
@@ -565,14 +660,17 @@ function fingerprint(difference: {
   ]);
 }
 export async function confirmBill(userId: string, planId: string, billId: string, body: unknown) {
-  const { expectedRevision, resolutions } = input(confirmSchema, body);
-  assertCredentialFree(resolutions);
+  const { expectedRevision, resolutions, duplicateReview } = input(confirmSchema, body);
+  assertCredentialFree({ resolutions, duplicateReview });
   return transaction(async (tx) => {
     const { plan, member } = await access(tx, userId, planId, true);
     const bill = await findBill(tx, planId, billId);
     if (bill.status === 'CONFIRMED') return publicBill(bill);
     draft(bill, expectedRevision);
     ready(bill);
+    if (bill.reconcileStartedAt && Date.now() - bill.reconcileStartedAt.getTime() < timeout) {
+      throw conflict('Bill reconciliation already running', 'bill_ai_running');
+    }
     const context = await orderContext(tx, planId, bill.orderId, plan.groupId);
     const matches = matchesFrom(bill);
     if (!matches.length && !bill.discrepancies.length) {
@@ -610,7 +708,7 @@ export async function confirmBill(userId: string, planId: string, billId: string
     if (JSON.stringify(current) !== JSON.stringify(previous)) {
       throw conflict('Order coverage changed; review bill again', 'bill_revision_conflict');
     }
-    const reasons = new Map(resolutions.map((resolution) => [resolution.discrepancyId, resolution.reason]));
+    const reasons = new Map(resolutions.map((resolution) => [resolution.discrepancyId, resolution]));
     if (
       reasons.size !== resolutions.length ||
       reasons.size !== bill.discrepancies.length ||
@@ -618,25 +716,31 @@ export async function confirmBill(userId: string, planId: string, billId: string
     ) {
       throw conflict('Explicitly resolve all bill discrepancies before confirming');
     }
-    if (bill.billNumber && bill.merchantName) {
-      const duplicate = await tx.bill.findFirst({
-        where: {
-          id: { not: bill.id },
-          planId,
-          status: 'CONFIRMED',
-          billNumber: { equals: bill.billNumber, mode: 'insensitive' },
-          merchantName: { equals: bill.merchantName, mode: 'insensitive' },
-        },
-      });
-      if (duplicate) throw conflict('This merchant receipt is already confirmed', 'duplicate_bill');
+    const candidates = await duplicateReceiptCandidates(tx, bill, plan.groupId);
+    if (candidates.some((candidate) => candidate.definite)) {
+      throw conflict('This receipt is already confirmed', 'duplicate_bill');
+    }
+    const suspectIds = candidates.map((candidate) => candidate.id).sort();
+    const reviewedIds = [...(duplicateReview?.ids ?? [])].sort();
+    if (JSON.stringify(suspectIds) !== JSON.stringify(reviewedIds)) {
+      throw conflict('Review possible duplicate receipts via GET bill details', 'duplicate_bill_review');
     }
     const now = new Date();
     for (const difference of bill.discrepancies) {
+      const resolution = reasons.get(difference.id)!;
+      const missing = difference.type === 'QUANTITY' && difference.billItemId === null && difference.orderItemId;
+      if (resolution.notPurchased && !missing) {
+        throw badRequest('Only missing order quantities can be marked not purchased');
+      }
+      const waived = resolution.notPurchased
+        ? Number(difference.expectedValue) - Number(difference.actualValue)
+        : 0;
       await tx.billDiscrepancy.update({
         where: { id: difference.id },
         data: {
           status: 'RESOLVED',
-          resolution: { reason: reasons.get(difference.id)! },
+          resolution: { reason: resolution.reason, notPurchased: resolution.notPurchased ?? false },
+          unpurchasedQuantity: waived,
           resolvedByMemberId: member.id,
           resolvedAt: now,
         },
@@ -656,6 +760,8 @@ export async function confirmBill(userId: string, planId: string, billId: string
         status: 'CONFIRMED',
         confirmedByMemberId: member.id,
         confirmedAt: now,
+        reconcileStartedAt: null,
+        duplicateReview: duplicateReview ?? Prisma.JsonNull,
         updatedAt: nextRevision(bill),
       },
       include,
@@ -663,18 +769,42 @@ export async function confirmBill(userId: string, planId: string, billId: string
     return publicBill(confirmed);
   });
 }
+// Keep a tombstone to invalidate old request IDs and in-flight AI reservations.
+export async function discardBill(userId: string, planId: string, billId: string) {
+  validId(billId);
+  return transaction(async (tx) => {
+    await access(tx, userId, planId, true);
+    const bill = await tx.bill.findFirst({ where: { id: billId, planId }, include });
+    if (!bill) throw notFound('Bill not found');
+    if (bill.status === 'DISCARDED') return { discarded: true };
+    draft(bill);
+    await clearSplit(tx, billId);
+    await tx.billDiscrepancy.deleteMany({ where: { billId } });
+    await tx.billItemMatch.deleteMany({ where: { billItem: { billId } } });
+    await tx.billItem.deleteMany({ where: { billId } });
+    await tx.bill.update({
+      where: { id: billId },
+      data: { status: 'DISCARDED', reconcileStartedAt: null, updatedAt: nextRevision(bill) },
+    });
+    return { discarded: true };
+  });
+}
 export async function listBills(userId: string, planId: string) {
   await access(db, userId, planId);
   const bills = await db.bill.findMany({
-    where: { planId },
+    where: { planId, status: { not: 'DISCARDED' } },
     include,
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
   });
   return { bills: bills.map(publicBill) };
 }
 export async function getBill(userId: string, planId: string, billId: string) {
-  await access(db, userId, planId);
-  return publicBill(await findBill(db, planId, billId));
+  const { plan } = await access(db, userId, planId);
+  const bill = await findBill(db, planId, billId);
+  const duplicateCandidates = bill.status === 'DRAFT' && bill.processingStatus === 'READY'
+    ? await duplicateReceiptCandidates(db, bill, plan.groupId)
+    : [];
+  return { ...publicBill(bill), duplicateCandidates };
 }
 export async function getBillImage(userId: string, planId: string, billId: string) {
   await access(db, userId, planId);

@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { conflict, notFound } from '@/lib/http';
 import { ORDER_RESERVATION_TTL_MS } from '@/lib/order-processing';
+import { coverageSelect, purchaseCoverage } from '@/lib/purchase-coverage';
 import { requireGroupMember } from '@/features/users';
 import { appendGroupMessage, lockGroupChat } from './chat';
 import { chatId, parseGroupInput, planInput } from './schema';
@@ -46,8 +47,14 @@ const planSelect = () =>
     orders: {
       where: stageOrderWhere(),
       orderBy: { version: 'desc' },
-      select: { id: true, version: true, status: true, processingStatus: true, updatedAt: true },
-      take: 1,
+      select: {
+        id: true,
+        version: true,
+        status: true,
+        processingStatus: true,
+        updatedAt: true,
+        items: { select: coverageSelect },
+      },
     },
     bills: {
       where: { status: { in: ['DRAFT', 'CONFIRMED'] } },
@@ -63,10 +70,17 @@ type ActivityDb = {
   >;
 };
 
-export function planStage(input: { hasMenu: boolean; orderStatus?: string; billStatuses?: string[] }) {
+export function planStage(input: {
+  hasMenu: boolean;
+  orderStatus?: string;
+  billStatuses?: string[];
+  remainingQuantity?: number;
+}) {
   const bills = input.billStatuses ?? [];
   if (bills.includes('DRAFT')) return 'BILL_ADDED';
-  if (bills.length && bills.every((status) => status === 'CONFIRMED')) return 'BILL_CONFIRMED';
+  if (bills.length && bills.every((status) => status === 'CONFIRMED')) {
+    return input.remainingQuantity ? 'BILL_ADDED' : 'BILL_CONFIRMED';
+  }
   if (input.orderStatus === 'CONFIRMED') return 'ORDER_CONFIRMED';
   if (input.hasMenu || input.orderStatus === 'DRAFT') return 'ORDERING';
   return 'NO_MENU';
@@ -98,6 +112,8 @@ export async function activityByPlan(tx: ActivityDb, planIds: string[]) {
 
 function publicPlan(row: PlanRow, latestChildActivity = 0) {
   const lastActivityAt = new Date(Math.max(row.updatedAt.getTime(), latestChildActivity));
+  const confirmed = row.orders.find((order) => order.status === 'CONFIRMED');
+  const coverage = confirmed ? purchaseCoverage(confirmed.items) : null;
   return {
     id: row.id,
     groupId: row.groupId,
@@ -109,7 +125,9 @@ function publicPlan(row: PlanRow, latestChildActivity = 0) {
       hasMenu: row.menus.length > 0,
       orderStatus: row.orders[0]?.status,
       billStatuses: row.bills.map((bill) => bill.status),
+      remainingQuantity: coverage?.remaining,
     }),
+    coverage,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     lastActivityAt,
@@ -201,6 +219,7 @@ export async function activePlans(groupIds: string[]) {
     groupId: row.groupId,
     title: row.title,
     stage: publicPlan(row).stage,
+    coverage: publicPlan(row).coverage,
     updatedAt: row.updatedAt,
   }));
 }
