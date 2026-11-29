@@ -48,12 +48,16 @@ empty receipt fail with bill_unreadable and safe schema field paths; the origina
 Printed variants are retained in itemName; discounts and fees remain aggregate amounts. No voucher
 codes or eligibility are inferred. Printed arithmetic discrepancies are preserved for correction.
 
-After intake, explicit printed name and variant matching is deterministic. The optional reconciliation
-endpoint accepts expectedRevision and uses Nova 2 Lite with confirmed order selectedOptions to
-propose candidate order IDs. Ambiguous variants and partial shared quantities remain unassigned.
-Semantic aliases not verified by deterministic matching remain ITEM discrepancies for human review. It replaces draft matches;
-do it before manual review. AI never calculates payable amounts or selects a member for an ambiguous
-partial line. For review, PATCH accepts expectedRevision, receipt and matches (each entry includes
+Extraction and manual intake without explicit matches save receipt fields and bill_items only.
+READY means the receipt is readable, not reconciled. Call POST /:billId/reconcile with the latest
+expectedRevision after extraction, before confirmation. Nova 2 Lite proposes order IDs for every
+receipt line, including exact names. Backend only validates candidates, expands identical
+configurations conservatively, derives member IDs from confirmed order items and computes discrepancies.
+No model suggestion means no match; ambiguous variants and partial shared quantities remain unassigned.
+Semantic aliases not verified by deterministic checks remain ITEM discrepancies for human review.
+Reconciliation replaces matches/discrepancies only and preserves OCR fields and bill item IDs.
+Run it before manual review. AI never calculates payable amounts or chooses a member for an ambiguous
+partial line. A complete explicit manual assignment can replace the AI step. For review, PATCH accepts expectedRevision, receipt and matches (each entry includes
 billIndex, orderItemId or null for an extra item, memberId and quantity). Bill indices are zero-based
 in the returned items array. The backend recalculates all differences and gross allocated amounts.
 Confirm accepts expectedRevision, reviewed: true and resolutions (each entry includes discrepancyId
@@ -65,4 +69,4 @@ confirmation uses serializable transactions; a stale draft must be reviewed agai
 Confirmed bills are immutable in this implementation. Historical receipts and source images are
 readable, but post-confirmation correction/revision, split generation, voucher allocation, payment
 and Mobile integration are not implemented here. AI_PROVIDER=mock returns a fixed development
-receipt, not OCR; production requires the real provider.
+receipt and simulated exact-name/variant suggestions, not real AI; production requires the real provider.

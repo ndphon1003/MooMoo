@@ -6,7 +6,7 @@ import { assertCredentialFree } from '@/features/orders';
 import { aiReceiptSchema, suggestionsSchema, type Receipt } from './schema';
 import { completeReceipt } from './complete-receipt';
 import { billExtractionPrompt, billReconciliationPrompt } from './prompt';
-import type { ExpectedItem } from './reconcile';
+import { mockSuggestions, type ExpectedItem } from './reconcile';
 
 async function invoke<T>(name: string, prompt: string, content: ContentBlock[], schema: z.ZodType<T>) {
   const client = new BedrockRuntimeClient({
@@ -91,7 +91,7 @@ export async function readReceipt(image: StoredImage): Promise<Receipt> {
 }
 
 export async function suggestReceiptMatches(receipt: Receipt, order: ExpectedItem[]) {
-  if (provider() === 'mock') return [];
+  if (provider() === 'mock') return mockSuggestions(receipt, order);
   const data = {
     receipt: receipt.items.map((item, billIndex) => ({ billIndex, ...item })),
     order: order

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { audit, blocking, proposeMatches, type ExpectedItem } from './reconcile';
+import { audit, blocking, mockSuggestions, proposeMatches, type ExpectedItem } from './reconcile';
 import type { Receipt } from './schema';
 
 const members = new Set(['a', 'b']);
@@ -18,17 +18,17 @@ const receipt: Receipt = {
 };
 describe('bill reconciliation', () => {
   it('matches full shared quantities without inventing members or prices', () => {
-    const matches = proposeMatches(receipt, order, members);
+    const matches = proposeMatches(receipt, order, members, mockSuggestions(receipt, order));
     expect(matches).toHaveLength(2);
     expect(audit(receipt, order, members, matches)).toEqual([]);
   });
   it('does not guess the member for a partial receipt', () => {
     const partial = { ...receipt, items: [{ ...receipt.items[0], quantity: 1, totalAmount: 35000 }] };
-    expect(proposeMatches(partial, order, members)).toEqual([]);
+    expect(proposeMatches(partial, order, members, mockSuggestions(partial, order))).toEqual([]);
   });
   it('does not reuse a quantity already confirmed on another receipt', () => {
     const used = [{ ...order[0], remaining: 0 }, order[1]];
-    const matches = proposeMatches(receipt, used, members);
+    const matches = proposeMatches(receipt, used, members, mockSuggestions(receipt, used));
     expect(matches).toEqual([{ billIndex: 0, orderItemId: '2', memberId: 'b', quantity: 1 }]);
     expect(audit(receipt, used, members, matches).some(blocking)).toBe(true);
     expect(() =>
@@ -47,7 +47,8 @@ describe('bill reconciliation', () => {
   });
   it('blocks incorrect receipt arithmetic', () => {
     const incorrect = { ...receipt, totalAmount: 65001 };
-    expect(audit(incorrect, order, members, proposeMatches(incorrect, order, members))).toEqual([
+    const matches = proposeMatches(incorrect, order, members, mockSuggestions(incorrect, order));
+    expect(audit(incorrect, order, members, matches)).toEqual([
       { type: 'TOTAL', billIndex: null, orderItemId: null, expectedValue: '65000', actualValue: '65001' },
     ]);
   });
@@ -58,7 +59,7 @@ describe('bill reconciliation', () => {
       totalAmount: 75000,
       items: [{ ...receipt.items[0], unitPrice: 40000, totalAmount: 80000 }],
     };
-    expect(audit(changed, order, members, proposeMatches(changed, order, members)).map((d) => d.type)).toEqual([
+    expect(audit(changed, order, members, proposeMatches(changed, order, members, mockSuggestions(changed, order))).map((d) => d.type)).toEqual([
       'PRICE',
       'PRICE',
     ]);
@@ -117,7 +118,7 @@ describe('Highlands receipt variants', () => {
   };
 
   it('matches all four lines with a voucher and no artificial discrepancies', () => {
-    const matches = proposeMatches(highlands, variants, members);
+    const matches = proposeMatches(highlands, variants, members, mockSuggestions(highlands, variants));
     expect(matches.map((match) => match.orderItemId)).toEqual(['small', 'medium', 'pate', 'freeze']);
     expect(audit(highlands, variants, members, matches)).toEqual([]);
   });
@@ -132,9 +133,17 @@ describe('Highlands receipt variants', () => {
         ...highlands.items.slice(1),
       ],
     };
-    const matches = proposeMatches(changed, variants, members, [{ billIndex: 0, orderItemIds: ['medium'] }]);
+    const matches = proposeMatches(changed, variants, members, mockSuggestions(changed, variants));
     expect(matches[0].orderItemId).toBe('small');
     expect(audit(changed, variants, members, matches).map((difference) => difference.type)).toEqual(['PRICE']);
+  });
+
+  it('does not assign any item when AI omits its suggestion', () => {
+    expect(proposeMatches(highlands, variants, members, [])).toEqual([]);
+  });
+
+  it('vetoes a wrong size suggested by AI without choosing a different product', () => {
+    expect(proposeMatches(highlands, variants, members, [{ billIndex: 0, orderItemIds: ['medium'] }])).toEqual([]);
   });
 
   it('never uses a model hint to guess an omitted size', () => {

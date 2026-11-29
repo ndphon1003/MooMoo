@@ -72,12 +72,22 @@ function samePrintedVariant(item: ExpectedItem, name: string) {
   return variantSuffix(name, item) === label(item.itemName);
 }
 
+// Development-only stand-in for the model. Production must use its own proposed IDs.
+export function mockSuggestions(receipt: Receipt, order: ExpectedItem[]): Suggestions {
+  return receipt.items.flatMap((line, billIndex) => {
+    const orderItemIds = order
+      .filter((item) => item.remaining > 0 && samePrintedVariant(item, line.itemName))
+      .map((item) => item.id);
+    return orderItemIds.length ? [{ billIndex, orderItemIds }] : [];
+  });
+}
+
 // AI proposes candidates, never quantities, prices or member assignments.
 export function proposeMatches(
   receipt: Receipt,
   order: ExpectedItem[],
   members: Set<string>,
-  suggestions: Suggestions = [],
+  suggestions: Suggestions,
 ): Match[] {
   const remaining = new Map(order.map((item) => [item.id, item.remaining]));
   const hints = new Map<number, string[]>();
@@ -86,7 +96,9 @@ export function proposeMatches(
       suggestion.billIndex >= receipt.items.length ||
       hints.has(suggestion.billIndex) ||
       new Set(suggestion.orderItemIds).size !== suggestion.orderItemIds.length ||
-      suggestion.orderItemIds.some((id) => !remaining.has(id))
+      suggestion.orderItemIds.some(
+        (id) => !order.some((item) => item.id === id && item.remaining > 0 && members.has(item.memberId)),
+      )
     ) {
       throw badRequest('Invalid AI bill references', 'invalid_bill_ai');
     }
@@ -94,22 +106,21 @@ export function proposeMatches(
   }
   const matches: Match[] = [];
   for (const [billIndex, line] of receipt.items.entries()) {
-    const available = order.filter((item) => (remaining.get(item.id) ?? 0) > 0 && members.has(item.memberId));
+    const ids = hints.get(billIndex);
+    if (!ids) continue; // AI must propose every match, even exact names.
+    const hinted = order.filter((item) => ids.includes(item.id));
+    const keys = new Set(hinted.map(variantKey));
+    if (keys.size !== 1) continue;
     const exact = order.filter((item) => samePrintedVariant(item, line.itemName));
     const baseOnly = order.filter((item) => label(item.itemName) === label(line.itemName));
-    const hinted = order.filter((item) => hints.get(billIndex)?.includes(item.id));
-    const hintedNames = new Set(hinted.map((item) => normalized(item.itemName)));
-    // Expand hints across equivalent members, but never collapse different configurations.
-    // Include exhausted variants when detecting ambiguity so a repeat receipt cannot spill into another size.
-    const semantic = order.filter(
-      (item) =>
-        hintedNames.has(normalized(item.itemName)) &&
-        (!(item.selectedOptions ?? []).length || variantSuffix(line.itemName, item) !== null),
-    );
+    // Deterministic checks only veto unsafe model suggestions; they never choose another product.
     if (baseOnly.some((item) => (item.selectedOptions ?? []).length > 0)) continue;
-    const plausible = exact.length ? exact : semantic;
-    if (new Set(plausible.map(variantKey)).size !== 1) continue;
-    const candidates = available.filter((item) => plausible.some((candidate) => candidate.id === item.id));
+    if (exact.length && exact.some((item) => !keys.has(variantKey(item)))) continue;
+    if (hinted.some((item) => variantSuffix(line.itemName, item) === null)) continue;
+    // Expand only the AI-selected identical configuration to avoid arbitrary ownership assignment.
+    const candidates = order.filter(
+      (item) => keys.has(variantKey(item)) && (remaining.get(item.id) ?? 0) > 0 && members.has(item.memberId),
+    );
     // Never guess which member bought a partial quantity of a shared item.
     const total = candidates.reduce((sum, item) => sum + (remaining.get(item.id) ?? 0), 0);
     if (candidates.length !== 1 && total !== line.quantity) continue;

@@ -17,7 +17,6 @@ import {
   uuid,
   type Match,
   type Receipt,
-  type Suggestions,
 } from './schema';
 
 type Tx = Omit<typeof db, '$connect' | '$disconnect' | '$on' | '$transaction' | '$extends'>;
@@ -91,6 +90,15 @@ function selectedOptions(value: Prisma.JsonValue): NonNullable<ExpectedItem['sel
     return { optionType: option.optionType, name: option.name };
   });
 }
+async function requireConfirmedOrder(tx: Tx, planId: string, orderId: string) {
+  validId(orderId);
+  const order = await tx.order.findFirst({
+    where: { id: orderId, planId, status: 'CONFIRMED', processingStatus: 'READY' },
+    select: { id: true },
+  });
+  if (!order) throw conflict('A confirmed order in this plan is required', 'confirmed_order_required');
+}
+
 async function orderContext(tx: Tx, planId: string, orderId: string, groupId: string) {
   validId(orderId);
   const order = await tx.order.findFirst({
@@ -184,23 +192,22 @@ function diffData(billId: string, itemIds: string[], difference: Difference) {
     actualValue: difference.actualValue,
   };
 }
-async function saveDraft(
-  tx: Tx,
-  bill: BillRow,
-  receipt: Receipt,
-  context: Awaited<ReturnType<typeof orderContext>>,
-  explicit?: Match[],
-  suggestions?: Suggestions,
-) {
+type OrderContext = Awaited<ReturnType<typeof orderContext>>;
+
+function contextRevision(context: OrderContext) {
+  return JSON.stringify({ items: context.items, members: [...context.members].sort() }, (_key, value) =>
+    typeof value === 'bigint' ? value.toString() : value,
+  );
+}
+
+// Intake owns receipt fields and lines only. Replacing a draft invalidates prior matches.
+async function saveReceipt(tx: Tx, bill: BillRow, receipt: Receipt) {
   assertCredentialFree(receipt);
-  const matches = explicit ?? proposeMatches(receipt, context.items, context.members, suggestions);
-  const differences = audit(receipt, context.items, context.members, matches);
   await tx.billDiscrepancy.deleteMany({ where: { billId: bill.id } });
   await tx.billItemMatch.deleteMany({ where: { billItem: { billId: bill.id } } });
   await tx.billItem.deleteMany({ where: { billId: bill.id } });
-  const itemIds: string[] = [];
   for (const [index, item] of receipt.items.entries()) {
-    const row = await tx.billItem.create({
+    await tx.billItem.create({
       data: {
         billId: bill.id,
         itemName: item.itemName,
@@ -211,8 +218,35 @@ async function saveDraft(
         createdAt: new Date(bill.createdAt.getTime() + index),
       },
     });
-    itemIds.push(row.id);
   }
+  return tx.bill.update({
+    where: { id: bill.id },
+    data: {
+      merchantName: receipt.merchantName,
+      billNumber: receipt.billNumber,
+      subtotal: BigInt(receipt.subtotal),
+      totalDiscount: BigInt(receipt.totalDiscount),
+      totalFee: BigInt(receipt.totalFee),
+      totalAmount: BigInt(receipt.totalAmount),
+      processingStatus: 'READY',
+      updatedAt: nextRevision(bill),
+    },
+    include,
+  });
+}
+
+// Reconciliation owns only assignments and discrepancies. Preserve OCR fields and item IDs.
+async function saveReconciliation(
+  tx: Tx,
+  bill: BillRow,
+  receipt: Receipt,
+  context: OrderContext,
+  matches: Match[],
+) {
+  const differences = audit(receipt, context.items, context.members, matches);
+  const itemIds = bill.items.map((item) => item.id);
+  await tx.billDiscrepancy.deleteMany({ where: { billId: bill.id } });
+  await tx.billItemMatch.deleteMany({ where: { billItem: { billId: bill.id } } });
   if (matches.length) {
     await tx.billItemMatch.createMany({
       data: matches.map((match) => ({
@@ -231,16 +265,7 @@ async function saveDraft(
   }
   return tx.bill.update({
     where: { id: bill.id },
-    data: {
-      merchantName: receipt.merchantName,
-      billNumber: receipt.billNumber,
-      subtotal: BigInt(receipt.subtotal),
-      totalDiscount: BigInt(receipt.totalDiscount),
-      totalFee: BigInt(receipt.totalFee),
-      totalAmount: BigInt(receipt.totalAmount),
-      processingStatus: 'READY',
-      updatedAt: nextRevision(bill),
-    },
+    data: { updatedAt: nextRevision(bill) },
     include,
   });
 }
@@ -248,13 +273,16 @@ export async function createManualBill(userId: string, planId: string, body: unk
   const { requestId, orderId, receipt, matches } = input(createSchema, body);
   return transaction(async (tx) => {
     const { plan, member } = await access(tx, userId, planId, true);
-    const context = await orderContext(tx, planId, orderId, plan.groupId);
+    await requireConfirmedOrder(tx, planId, orderId);
     await capacity(tx, planId);
     const bill = await tx.bill.create({
       data: { id: requestId, planId, orderId, paidByMemberId: member.id, sourceType: 'MANUAL' },
       include,
     });
-    return publicBill(await saveDraft(tx, bill, receipt, context, matches));
+    const saved = await saveReceipt(tx, bill, receipt);
+    if (matches === undefined) return publicBill(saved);
+    const context = await orderContext(tx, planId, orderId, plan.groupId);
+    return publicBill(await saveReconciliation(tx, saved, receipt, context, matches));
   });
 }
 export async function uploadBillImage(
@@ -265,8 +293,8 @@ export async function uploadBillImage(
   req: Request,
 ) {
   validId(requestId);
-  const { plan } = await access(db, userId, planId, true);
-  await orderContext(db, planId, orderId, plan.groupId);
+  await access(db, userId, planId, true);
+  await requireConfirmedOrder(db, planId, orderId);
   const { bytes, contentType } = await readFormImage(req);
   if (contentType !== 'image/jpeg' && contentType !== 'image/png' && contentType !== 'image/webp') {
     throw badRequest('Unsupported bill image type', 'invalid_image');
@@ -275,8 +303,8 @@ export async function uploadBillImage(
   const imageKey = makeImageKey(planId, requestId, contentType, bytes.length, checksum, 'bills');
   verifyImage(imageKey, bytes);
   await transaction(async (tx) => {
-    const { plan, member } = await access(tx, userId, planId, true);
-    await orderContext(tx, planId, orderId, plan.groupId);
+    const { member } = await access(tx, userId, planId, true);
+    await requireConfirmedOrder(tx, planId, orderId);
     const existing = await tx.bill.findUnique({ where: { id: requestId } });
     if (existing) {
       if (existing.planId !== planId || existing.orderId !== orderId || existing.imageKey !== imageKey) {
@@ -300,10 +328,10 @@ export async function uploadBillImage(
 }
 export async function extractBill(userId: string, planId: string, billId: string) {
   const reserved = await transaction(async (tx) => {
-    const { plan } = await access(tx, userId, planId, true);
+    await access(tx, userId, planId, true);
     const bill = await findBill(tx, planId, billId);
     draft(bill);
-    await orderContext(tx, planId, bill.orderId, plan.groupId);
+    await requireConfirmedOrder(tx, planId, bill.orderId);
     if (!bill.imageKey || bill.sourceType !== 'IMAGE') throw badRequest('Bill has no receipt image');
     if (bill.processingStatus === 'READY') throw conflict('Bill already extracted; use review');
     if (bill.processingStatus === 'PROCESSING' && Date.now() - bill.updatedAt.getTime() < timeout) {
@@ -319,12 +347,12 @@ export async function extractBill(userId: string, planId: string, billId: string
   try {
     const receipt = await readReceipt(await storage().read(reserved.imageKey));
     return await transaction(async (tx) => {
-      const { plan } = await access(tx, userId, planId, true);
+      await access(tx, userId, planId, true);
       const bill = await findBill(tx, planId, billId);
       draft(bill, reserved.revision.toISOString());
       if (bill.processingStatus !== 'PROCESSING') throw conflict('Extraction reservation lost');
-      const context = await orderContext(tx, planId, bill.orderId, plan.groupId);
-      return publicBill(await saveDraft(tx, bill, receipt, context));
+      await requireConfirmedOrder(tx, planId, bill.orderId);
+      return publicBill(await saveReceipt(tx, bill, receipt));
     });
   } catch (error) {
     await db.bill.updateMany({
@@ -348,7 +376,11 @@ export async function reconcileBill(userId: string, planId: string, billId: stri
     draft(bill, expectedRevision);
     ready(bill);
     const context = await orderContext(tx, planId, bill.orderId, plan.groupId);
-    return { receipt: receiptFrom(bill), items: context.items };
+    return {
+      receipt: receiptFrom(bill),
+      items: context.items.filter((item) => context.members.has(item.memberId)),
+      contextRevision: contextRevision(context),
+    };
   });
   const suggestions = await suggestReceiptMatches(prepared.receipt, prepared.items);
   return transaction(async (tx) => {
@@ -357,7 +389,11 @@ export async function reconcileBill(userId: string, planId: string, billId: stri
     draft(bill, expectedRevision);
     ready(bill);
     const context = await orderContext(tx, planId, bill.orderId, plan.groupId);
-    return publicBill(await saveDraft(tx, bill, prepared.receipt, context, undefined, suggestions));
+    if (contextRevision(context) !== prepared.contextRevision) {
+      throw conflict('Order coverage changed; reconcile again', 'bill_revision_conflict');
+    }
+    const matches = proposeMatches(prepared.receipt, context.items, context.members, suggestions);
+    return publicBill(await saveReconciliation(tx, bill, prepared.receipt, context, matches));
   });
 }
 export async function editBill(userId: string, planId: string, billId: string, body: unknown) {
@@ -370,7 +406,8 @@ export async function editBill(userId: string, planId: string, billId: string, b
       throw conflict('Bill extraction already running');
     }
     const context = await orderContext(tx, planId, bill.orderId, plan.groupId);
-    return publicBill(await saveDraft(tx, bill, receipt, context, matches));
+    const saved = await saveReceipt(tx, bill, receipt);
+    return publicBill(await saveReconciliation(tx, saved, receipt, context, matches));
   });
 }
 function fingerprint(difference: {
@@ -398,7 +435,14 @@ export async function confirmBill(userId: string, planId: string, billId: string
     draft(bill, expectedRevision);
     ready(bill);
     const context = await orderContext(tx, planId, bill.orderId, plan.groupId);
-    const differences = audit(receiptFrom(bill), context.items, context.members, matchesFrom(bill));
+    const matches = matchesFrom(bill);
+    if (!matches.length && !bill.discrepancies.length) {
+      throw conflict(
+        'Reconcile the bill or assign its items manually before confirming',
+        'bill_reconcile_required',
+      );
+    }
+    const differences = audit(receiptFrom(bill), context.items, context.members, matches);
     if (differences.some(blocking))
       throw conflict('Correct totals and assign all receipt quantities before confirming');
     const itemIds = bill.items.map((item) => item.id);
