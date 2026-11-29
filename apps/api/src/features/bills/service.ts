@@ -628,8 +628,8 @@ export async function reconcileBill(userId: string, planId: string, billId: stri
       if (contextRevision(context) !== prepared.contextRevision) {
         throw conflict('Order coverage changed; reconcile again', 'bill_revision_conflict');
       }
-      const matches = proposeMatches(prepared.receipt, context.items, context.members, suggestions);
       const policy = allocation ?? allocationFrom(bill);
+      const matches = proposeMatches(prepared.receipt, context.items, context.members, suggestions, policy);
       return publicBill(await saveReconciliation(tx, bill, prepared.receipt, context, matches, policy));
     });
   } catch (error) {

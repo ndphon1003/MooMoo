@@ -1,5 +1,5 @@
 import { badRequest } from '@/lib/http';
-import type { Match, Receipt, Suggestions } from './schema';
+import type { Allocation, Match, Receipt, Suggestions } from './schema';
 
 export type ExpectedItem = {
   id: string;
@@ -88,6 +88,7 @@ export function proposeMatches(
   order: ExpectedItem[],
   members: Set<string>,
   suggestions: Suggestions,
+  allocation?: Allocation,
 ): Match[] {
   const remaining = new Map(order.map((item) => [item.id, item.remaining]));
   const hints = new Map<number, string[]>();
@@ -106,33 +107,44 @@ export function proposeMatches(
     hints.set(suggestion.billIndex, suggestion.orderItemIds);
   }
   const matches: Match[] = [];
+  const groups = new Map<string, { variant: string; indices: number[] }>();
   for (const [billIndex, line] of receipt.items.entries()) {
     const ids = hints.get(billIndex);
-    if (!ids) continue; // AI must propose every match, even exact names.
+    if (!ids) continue;
     const hinted = order.filter((item) => ids.includes(item.id));
     const keys = new Set(hinted.map(variantKey));
     if (keys.size !== 1) continue;
     const exact = order.filter((item) => samePrintedVariant(item, line.itemName));
     const baseOnly = order.filter((item) => label(item.itemName) === label(line.itemName));
-    // Deterministic checks only veto unsafe model suggestions; they never choose another product.
     if (baseOnly.some((item) => (item.selectedOptions ?? []).length > 0)) continue;
     if (exact.length && exact.some((item) => !keys.has(variantKey(item)))) continue;
     if (hinted.some((item) => variantSuffix(line.itemName, item) === null)) continue;
-    // Expand only the AI-selected identical configuration to avoid arbitrary ownership assignment.
+    const variant = [...keys][0];
+    const eligible = !allocation?.billIndices || allocation.billIndices.includes(billIndex);
+    const key = JSON.stringify([variant, label(line.itemName), line.unitPrice, eligible]);
+    const group = groups.get(key) ?? { variant, indices: [] };
+    group.indices.push(billIndex);
+    groups.set(key, group);
+  }
+  for (const group of groups.values()) {
     const candidates = order.filter((item) => {
       const available = (remaining.get(item.id) ?? 0) > 0;
-      return keys.has(variantKey(item)) && available && members.has(item.memberId);
+      return group.variant === variantKey(item) && available && members.has(item.memberId);
     });
-    // Never guess which member bought a partial quantity of a shared item.
     const total = candidates.reduce((sum, item) => sum + (remaining.get(item.id) ?? 0), 0);
-    if (candidates.length !== 1 && total !== line.quantity) continue;
-    let left = line.quantity;
-    for (const item of candidates) {
-      const quantity = Math.min(left, remaining.get(item.id) ?? 0);
-      if (!quantity) continue;
-      matches.push({ billIndex, orderItemId: item.id, memberId: item.memberId, quantity });
-      remaining.set(item.id, (remaining.get(item.id) ?? 0) - quantity);
-      left -= quantity;
+    const requested = group.indices.reduce((sum, index) => sum + receipt.items[index].quantity, 0);
+    // Equal printed lines with the same discount eligibility are interchangeable.
+    // A partial shared purchase must still be assigned explicitly.
+    if (candidates.length !== 1 && total !== requested) continue;
+    for (const billIndex of group.indices) {
+      let left = receipt.items[billIndex].quantity;
+      for (const item of candidates) {
+        const quantity = Math.min(left, remaining.get(item.id) ?? 0);
+        if (!quantity) continue;
+        matches.push({ billIndex, orderItemId: item.id, memberId: item.memberId, quantity });
+        remaining.set(item.id, (remaining.get(item.id) ?? 0) - quantity);
+        left -= quantity;
+      }
     }
   }
   return matches;

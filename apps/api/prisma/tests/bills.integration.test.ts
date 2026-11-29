@@ -13,7 +13,7 @@ import {
   reconcileBill,
   uploadBillImage,
 } from '@/features/bills';
-import { cancelUnpurchasedPlan, getGroup, getPlan, leaveGroup } from '@/features/groups';
+import { cancelUnpurchasedPlan, completePurchases, getGroup, getPlan, leaveGroup } from '@/features/groups';
 import { getGroupDebts } from '@/features/debts';
 import { confirmOrder, getOrder } from '@/features/orders';
 
@@ -361,7 +361,7 @@ describe.skipIf(!enabled)('Bill lifecycle and debt on disposable PostgreSQL', ()
 
   it('rejects duplicate receipt identity even when the image bytes differ', async () => {
     const f = await fixture(2);
-    ai.readReceipt.mockResolvedValue(receipt());
+    ai.readReceipt.mockResolvedValue({ ...receipt(), purchasedAt: '2026-11-29T12:00:00Z' });
     ai.suggestReceiptMatches.mockResolvedValue([{ billIndex: 0, orderItemIds: [f.order.items[0].id] }]);
     async function reconcileImage(lastByte: number) {
       const uploaded = await upload(f, new Uint8Array([0xff, 0xd8, 0xff, lastByte]));
@@ -590,5 +590,35 @@ describe.skipIf(!enabled)('Bill lifecycle and debt on disposable PostgreSQL', ()
     expect(await leaveGroup(f.buyer, f.groupId)).toEqual({ left: true });
     expect((await db.plan.findUniqueOrThrow({ where: { id: f.planId } })).buyerMemberId).toBe(f.memberId);
     expect((await db.groupMember.findUniqueOrThrow({ where: { id: f.memberId } })).role).toBe('OWNER');
+  });
+
+  it('closes remaining purchases without mutating confirmed financial rows', async () => {
+    const f = await fixture(2);
+    const first = await createManualBill(f.buyer, f.planId, { ...body(f), receipt: receipt('001', 45000) });
+    const confirmed = await confirm(f, first);
+    const plan = await getPlan(f.buyer, f.planId);
+    await completePurchases(f.buyer, f.planId, {
+      reviewed: true, reason: 'Sold out', expectedRevision: plan.purchaseRevision,
+    });
+    expect(await getPlan(f.buyer, f.planId)).toMatchObject({
+      stage: 'BILL_CONFIRMED', coverage: { purchased: 1, unpurchased: 1, remaining: 0 },
+    });
+    expect((await getBill(f.buyer, f.planId, first.id)).revision).toBe(confirmed.revision);
+    await expect(createManualBill(f.buyer, f.planId, body(f, '002'))).rejects.toMatchObject({
+      code: 'purchases_closed',
+    });
+    expect(await leaveGroup(f.member, f.groupId)).toEqual({ left: true });
+  });
+
+  it('rejects stale discard and accepts current revision', async () => {
+    const f = await fixture();
+    const bill = await createManualBill(f.buyer, f.planId, body(f));
+    const updated = await editBill(f.buyer, f.planId, bill.id, {
+      expectedRevision: bill.revision, receipt: receipt(), matches: matches(f),
+    });
+    await expect(discardBill(f.buyer, f.planId, bill.id, bill.revision)).rejects.toMatchObject({
+      code: 'bill_revision_conflict',
+    });
+    expect(await discardBill(f.buyer, f.planId, bill.id, updated.revision)).toMatchObject({ discarded: true });
   });
 });

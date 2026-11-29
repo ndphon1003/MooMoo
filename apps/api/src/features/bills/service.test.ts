@@ -155,7 +155,7 @@ describe('bill extraction and reconciliation separation', () => {
     await reconcileBill(buyerId, planId, billId, { expectedRevision: revision.toISOString() });
     expect(mocks.readReceipt).not.toHaveBeenCalled();
     expect(mocks.readImage).not.toHaveBeenCalled();
-    expect(mocks.suggestReceiptMatches).toHaveBeenCalledWith(receipt, [
+    expect(mocks.suggestReceiptMatches).toHaveBeenCalledWith({ ...receipt, purchasedAt: null }, [
       expect.objectContaining({ id: orderItemId, remaining: 1 }),
     ]);
     expect(mocks.billItem.deleteMany).not.toHaveBeenCalled();

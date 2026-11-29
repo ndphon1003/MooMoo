@@ -112,3 +112,5 @@ receipt and simulated exact-name/variant suggestions, not real AI; production re
 - Optional purchasedAt in receipt is an ISO timestamp with timezone; unknown identity dates require human duplicate review rather than automatic rejection.
 - AI limits: 30 per plan, 100 per user and 200 per group per rolling day. Creation is limited to 200 bills per plan per day, including discarded bills.
 - Bill images no longer expire with menu images. Existing deleted objects cannot be restored by deployment.
+
+- Repeated printed lines can be grouped for matching only when their variant, price and discount eligibility are identical; partial shared purchases still require manual assignment.

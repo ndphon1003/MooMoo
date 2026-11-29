@@ -74,7 +74,7 @@ async function verifyFixture(id: string) {
   expect(plan).toMatchObject({ title: 'Mì cay Sasin', status: 'ACTIVE' });
   expect(plan.messages.map((message) => message.content)).toEqual(['Cho mình một mì cay bò nhé!']);
   expect(plan.menus[0].items[0]).toMatchObject({ name: 'Mì cay bò', basePrice: 45000n });
-  expect(plan.orders[0]).toMatchObject({ status: 'DRAFT', version: 1 });
+  expect(plan.orders[0]).toMatchObject({ status: 'CONFIRMED', version: 1 });
   expect(plan.bills[0]).toMatchObject({ status: 'DRAFT', totalAmount: 45000n });
   return plan;
 }

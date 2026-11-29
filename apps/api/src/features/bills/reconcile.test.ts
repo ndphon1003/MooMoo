@@ -22,6 +22,13 @@ describe('bill reconciliation', () => {
     expect(matches).toHaveLength(2);
     expect(audit(receipt, order, members, matches)).toEqual([]);
   });
+  it('matches identical repeated lines only when discount eligibility is identical', () => {
+    const line = { ...receipt.items[0], quantity: 1, totalAmount: 35000 };
+    const repeated = { ...receipt, items: [line, line] };
+    const hints = mockSuggestions(repeated, order);
+    expect(proposeMatches(repeated, order, members, hints)).toHaveLength(2);
+    expect(proposeMatches(repeated, order, members, hints, { method: 'PROPORTIONAL', billIndices: [0] })).toEqual([]);
+  });
   it('does not guess the member for a partial receipt', () => {
     const partial = { ...receipt, items: [{ ...receipt.items[0], quantity: 1, totalAmount: 35000 }] };
     expect(proposeMatches(partial, order, members, mockSuggestions(partial, order))).toEqual([]);
