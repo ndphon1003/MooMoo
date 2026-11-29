@@ -199,6 +199,9 @@ export function audit(receipt: Receipt, order: ExpectedItem[], members: Set<stri
     if (allocated !== item.quantity) add('MEMBER', index, null, item.quantity, allocated);
   }
   if (subtotal !== BigInt(receipt.subtotal)) add('TOTAL', null, null, subtotal, receipt.subtotal);
+  if (receipt.totalDiscount > receipt.subtotal) {
+    add('TOTAL', null, null, 'Discount at most ' + receipt.subtotal, receipt.totalDiscount);
+  }
   const total = BigInt(receipt.subtotal) - BigInt(receipt.totalDiscount) + BigInt(receipt.totalFee);
   if (total !== BigInt(receipt.totalAmount)) add('TOTAL', null, null, total, receipt.totalAmount);
   for (const item of order) {

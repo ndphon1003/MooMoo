@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { badRequest, conflict, HttpError, notFound } from '@/lib/http';
@@ -6,6 +6,7 @@ import { makeImageKey, readFormImage, storage, verifyImage } from '@/lib/storage
 import { requireGroupMember } from '@/features/users';
 import { assertCredentialFree } from '@/features/orders';
 import { readReceipt, suggestReceiptMatches } from './ai';
+import { billShares, defaultAllocation, validateAllocation } from './split';
 import { audit, blocking, proposeMatches, type Difference, type ExpectedItem } from './reconcile';
 import {
   confirmSchema,
@@ -15,6 +16,7 @@ import {
   reconcileSchema,
   receiptSchema,
   uuid,
+  type Allocation,
   type Match,
   type Receipt,
 } from './schema';
@@ -23,6 +25,8 @@ type Tx = Omit<typeof db, '$connect' | '$disconnect' | '$on' | '$transaction' | 
 const include = {
   items: { include: { matches: { orderBy: { id: 'asc' } } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
   discrepancies: { orderBy: { id: 'asc' } },
+  adjustments: { include: { items: true }, orderBy: { type: 'asc' } },
+  splits: { include: { details: { orderBy: { id: 'asc' } } }, orderBy: { memberId: 'asc' } },
 } as const satisfies Prisma.BillInclude;
 type BillRow = Prisma.BillGetPayload<{ include: typeof include }>;
 const maxBills = 100;
@@ -158,7 +162,7 @@ function matchesFrom(bill: BillRow): Match[] {
   );
 }
 function publicBill(bill: BillRow) {
-  const { imageKey, items, ...rest } = bill;
+  const { imageKey, items, adjustments, splits, ...rest } = bill;
   return {
     ...rest,
     revision: bill.updatedAt.toISOString(),
@@ -167,6 +171,29 @@ function publicBill(bill: BillRow) {
     totalFee: bill.totalFee.toString(),
     totalAmount: bill.totalAmount.toString(),
     imageUrl: imageKey ? '/api/plans/' + bill.planId + '/bills/' + bill.id + '/image' : null,
+    splitStatus: splits.length
+      ? bill.status === 'CONFIRMED'
+        ? 'CONFIRMED'
+        : 'READY'
+      : bill.discrepancies.some((difference) => difference.type === 'TOTAL' || difference.type === 'MEMBER')
+        ? 'BLOCKED'
+        : 'PENDING',
+    adjustments: adjustments.map((adjustment) => ({
+      ...adjustment,
+      amount: adjustment.amount.toString(),
+      items: adjustment.items.map((item) => ({
+        ...item,
+        explicitAmount: item.explicitAmount?.toString() ?? null,
+      })),
+    })),
+    splits: splits.map((split) => ({
+      ...split,
+      itemAmount: split.itemAmount.toString(),
+      discountAmount: split.discountAmount.toString(),
+      feeAmount: split.feeAmount.toString(),
+      finalAmount: split.finalAmount.toString(),
+      details: split.details.map((detail) => ({ ...detail, amount: detail.amount.toString() })),
+    })),
     items: items.map((item) => ({
       ...item,
       unitPrice: item.unitPrice.toString(),
@@ -200,9 +227,30 @@ function contextRevision(context: OrderContext) {
   );
 }
 
+function allocationFrom(bill: BillRow): Allocation {
+  const discount = bill.adjustments.find((adjustment) => adjustment.type === 'DISCOUNT');
+  if (!discount) return defaultAllocation;
+  const method = discount.allocationMethod;
+  if (method !== 'PROPORTIONAL' && method !== 'EQUAL') {
+    throw conflict('Unsupported saved allocation; review bill again');
+  }
+  if (discount.scope === 'ALL') return { method };
+  const billIndices = discount.items.map((item) => bill.items.findIndex((line) => line.id === item.billItemId));
+  return { method, billIndices };
+}
+
+// Delete dependents before matches or bill items; confirmed bills never enter this path.
+async function clearSplit(tx: Tx, billId: string) {
+  await tx.billSplitDetail.deleteMany({ where: { billSplit: { billId } } });
+  await tx.billSplit.deleteMany({ where: { billId } });
+  await tx.billAdjustmentItem.deleteMany({ where: { adjustment: { billId } } });
+  await tx.billAdjustment.deleteMany({ where: { billId } });
+}
+
 // Intake owns receipt fields and lines only. Replacing a draft invalidates prior matches.
 async function saveReceipt(tx: Tx, bill: BillRow, receipt: Receipt) {
   assertCredentialFree(receipt);
+  await clearSplit(tx, bill.id);
   await tx.billDiscrepancy.deleteMany({ where: { billId: bill.id } });
   await tx.billItemMatch.deleteMany({ where: { billItem: { billId: bill.id } } });
   await tx.billItem.deleteMany({ where: { billId: bill.id } });
@@ -235,28 +283,98 @@ async function saveReceipt(tx: Tx, bill: BillRow, receipt: Receipt) {
   });
 }
 
-// Reconciliation owns only assignments and discrepancies. Preserve OCR fields and item IDs.
+// Reconciliation owns assignments, differences and draft split. Preserve OCR fields and item IDs.
 async function saveReconciliation(
   tx: Tx,
   bill: BillRow,
   receipt: Receipt,
   context: OrderContext,
   matches: Match[],
+  allocation: Allocation,
 ) {
   const differences = audit(receipt, context.items, context.members, matches);
+  validateAllocation(receipt, allocation);
+  const shares = differences.some(blocking) ? [] : billShares(receipt, matches, allocation);
   const itemIds = bill.items.map((item) => item.id);
+  await clearSplit(tx, bill.id);
   await tx.billDiscrepancy.deleteMany({ where: { billId: bill.id } });
   await tx.billItemMatch.deleteMany({ where: { billItem: { billId: bill.id } } });
-  if (matches.length) {
-    await tx.billItemMatch.createMany({
-      data: matches.map((match) => ({
-        billItemId: itemIds[match.billIndex],
-        orderItemId: match.orderItemId,
-        memberId: match.memberId,
-        matchedQuantity: match.quantity,
-        allocatedAmount: BigInt(receipt.items[match.billIndex].unitPrice) * BigInt(match.quantity),
-      })),
+  const matchRows = matches.map((match) => ({
+    id: randomUUID(),
+    billItemId: itemIds[match.billIndex],
+    orderItemId: match.orderItemId,
+    memberId: match.memberId,
+    matchedQuantity: match.quantity,
+    allocatedAmount: BigInt(receipt.items[match.billIndex].unitPrice) * BigInt(match.quantity),
+  }));
+  if (matchRows.length) await tx.billItemMatch.createMany({ data: matchRows });
+  const discountId = receipt.totalDiscount ? randomUUID() : null;
+  const feeId = receipt.totalFee ? randomUUID() : null;
+  if (discountId) {
+    await tx.billAdjustment.create({
+      data: {
+        id: discountId,
+        billId: bill.id,
+        type: 'DISCOUNT',
+        name: 'Receipt discount',
+        amount: BigInt(receipt.totalDiscount),
+        scope: allocation.billIndices ? 'SELECTED' : 'ALL',
+        allocationMethod: allocation.method,
+      },
     });
+    if (allocation.billIndices) {
+      await tx.billAdjustmentItem.createMany({
+        data: allocation.billIndices.map((index) => ({ adjustmentId: discountId, billItemId: itemIds[index] })),
+      });
+    }
+  }
+  if (feeId) {
+    await tx.billAdjustment.create({
+      data: {
+        id: feeId,
+        billId: bill.id,
+        type: 'FEE',
+        name: 'Receipt fee',
+        amount: BigInt(receipt.totalFee),
+        allocationMethod: receipt.subtotal === 0 ? 'EQUAL' : 'PROPORTIONAL',
+      },
+    });
+  }
+  if (shares.length) {
+    const splitRows = shares.map((share) => ({ id: randomUUID(), billId: bill.id, ...share }));
+    await tx.billSplit.createMany({ data: splitRows });
+    const details: Prisma.BillSplitDetailCreateManyInput[] = [];
+    for (const split of splitRows) {
+      for (const [index, match] of matchRows.entries()) {
+        if (match.memberId !== split.memberId) continue;
+        details.push({
+          billSplitId: split.id,
+          billItemMatchId: match.id,
+          type: 'ITEM',
+          amount: match.allocatedAmount,
+          explanation: receipt.items[matches[index].billIndex].itemName,
+        });
+      }
+      if (discountId && split.discountAmount > 0n) {
+        details.push({
+          billSplitId: split.id,
+          adjustmentId: discountId,
+          type: 'DISCOUNT',
+          amount: split.discountAmount,
+          explanation: 'Receipt discount',
+        });
+      }
+      if (feeId && split.feeAmount > 0n) {
+        details.push({
+          billSplitId: split.id,
+          adjustmentId: feeId,
+          type: 'FEE',
+          amount: split.feeAmount,
+          explanation: 'Receipt fee',
+        });
+      }
+    }
+    await tx.billSplitDetail.createMany({ data: details });
   }
   if (differences.length) {
     await tx.billDiscrepancy.createMany({
@@ -270,7 +388,7 @@ async function saveReconciliation(
   });
 }
 export async function createManualBill(userId: string, planId: string, body: unknown) {
-  const { requestId, orderId, receipt, matches } = input(createSchema, body);
+  const { requestId, orderId, receipt, matches, allocation } = input(createSchema, body);
   return transaction(async (tx) => {
     const { plan, member } = await access(tx, userId, planId, true);
     await requireConfirmedOrder(tx, planId, orderId);
@@ -280,9 +398,12 @@ export async function createManualBill(userId: string, planId: string, body: unk
       include,
     });
     const saved = await saveReceipt(tx, bill, receipt);
-    if (matches === undefined) return publicBill(saved);
+    if (matches === undefined) {
+      if (allocation) throw badRequest('Set allocation when reconciling or assigning matches');
+      return publicBill(saved);
+    }
     const context = await orderContext(tx, planId, orderId, plan.groupId);
-    return publicBill(await saveReconciliation(tx, saved, receipt, context, matches));
+    return publicBill(await saveReconciliation(tx, saved, receipt, context, matches, allocation ?? defaultAllocation));
   });
 }
 export async function uploadBillImage(
@@ -369,7 +490,7 @@ export async function extractBill(userId: string, planId: string, billId: string
   }
 }
 export async function reconcileBill(userId: string, planId: string, billId: string, body: unknown) {
-  const { expectedRevision } = input(reconcileSchema, body);
+  const { expectedRevision, allocation } = input(reconcileSchema, body);
   const prepared = await transaction(async (tx) => {
     const { plan } = await access(tx, userId, planId, true);
     const bill = await findBill(tx, planId, billId);
@@ -393,11 +514,13 @@ export async function reconcileBill(userId: string, planId: string, billId: stri
       throw conflict('Order coverage changed; reconcile again', 'bill_revision_conflict');
     }
     const matches = proposeMatches(prepared.receipt, context.items, context.members, suggestions);
-    return publicBill(await saveReconciliation(tx, bill, prepared.receipt, context, matches));
+    return publicBill(
+      await saveReconciliation(tx, bill, prepared.receipt, context, matches, allocation ?? allocationFrom(bill)),
+    );
   });
 }
 export async function editBill(userId: string, planId: string, billId: string, body: unknown) {
-  const { expectedRevision, receipt, matches } = input(editSchema, body);
+  const { expectedRevision, receipt, matches, allocation } = input(editSchema, body);
   return transaction(async (tx) => {
     const { plan } = await access(tx, userId, planId, true);
     const bill = await findBill(tx, planId, billId);
@@ -406,8 +529,18 @@ export async function editBill(userId: string, planId: string, billId: string, b
       throw conflict('Bill extraction already running');
     }
     const context = await orderContext(tx, planId, bill.orderId, plan.groupId);
+    const previous = allocationFrom(bill);
+    if (
+      !allocation &&
+      previous.billIndices &&
+      receipt.totalDiscount > 0 &&
+      JSON.stringify(receipt.items) !== JSON.stringify(receiptFrom(bill).items)
+    ) {
+      throw badRequest('Reselect discount items after editing receipt lines', 'invalid_bill_allocation');
+    }
+    const policy = allocation ?? (receipt.totalDiscount ? previous : defaultAllocation);
     const saved = await saveReceipt(tx, bill, receipt);
-    return publicBill(await saveReconciliation(tx, saved, receipt, context, matches));
+    return publicBill(await saveReconciliation(tx, saved, receipt, context, matches, policy));
   });
 }
 function fingerprint(difference: {
@@ -445,6 +578,23 @@ export async function confirmBill(userId: string, planId: string, billId: string
     const differences = audit(receiptFrom(bill), context.items, context.members, matches);
     if (differences.some(blocking))
       throw conflict('Correct totals and assign all receipt quantities before confirming');
+    const expected = billShares(receiptFrom(bill), matches, allocationFrom(bill));
+    if (
+      !bill.splits.length ||
+      bill.splits.length !== expected.length ||
+      expected.some((share) => {
+        const split = bill.splits.find((row) => row.memberId === share.memberId);
+        return (
+          !split ||
+          split.itemAmount !== share.itemAmount ||
+          split.discountAmount !== share.discountAmount ||
+          split.feeAmount !== share.feeAmount ||
+          split.finalAmount !== share.finalAmount
+        );
+      })
+    ) {
+      throw conflict('Calculate and review the split before confirming', 'bill_split_required');
+    }
     const itemIds = bill.items.map((item) => item.id);
     const current = differences.map((difference) => fingerprint(diffData(bill.id, itemIds, difference))).sort();
     const previous = bill.discrepancies.map(fingerprint).sort();
@@ -486,6 +636,10 @@ export async function confirmBill(userId: string, planId: string, billId: string
     await tx.billItemMatch.updateMany({
       where: { billItem: { billId } },
       data: { status: 'CONFIRMED' },
+    });
+    await tx.billAdjustment.updateMany({
+      where: { billId },
+      data: { status: 'CONFIRMED', confirmedByMemberId: member.id },
     });
     const confirmed = await tx.bill.update({
       where: { id: billId },

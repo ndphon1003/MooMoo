@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+import { allocate, billShares, defaultAllocation } from './split';
+import type { Match, Receipt } from './schema';
+
+const receipt: Receipt = {
+  merchantName: 'Highlands',
+  billNumber: null,
+  subtotal: 178000,
+  totalDiscount: 20000,
+  totalFee: 0,
+  totalAmount: 158000,
+  items: [
+    { itemName: 'Small', quantity: 1, unitPrice: 45000, totalAmount: 45000 },
+    { itemName: 'Medium', quantity: 1, unitPrice: 49000, totalAmount: 49000 },
+    { itemName: 'Pate', quantity: 1, unitPrice: 19000, totalAmount: 19000 },
+    { itemName: 'Freeze', quantity: 1, unitPrice: 65000, totalAmount: 65000 },
+  ],
+};
+const matches: Match[] = ['a', 'b', 'b', 'c'].map((memberId, billIndex) => ({
+  memberId,
+  billIndex,
+  orderItemId: null,
+  quantity: 1,
+}));
+
+describe('integer bill splitting', () => {
+  it('splits Highlands by gross with exact VND rounding', () => {
+    const shares = billShares(receipt, matches, defaultAllocation);
+    expect(shares.map((row) => row.discountAmount)).toEqual([5056n, 7641n, 7303n]);
+    expect(shares.map((row) => row.finalAmount)).toEqual([39944n, 60359n, 57697n]);
+  });
+
+  it('limits selected discounts to their owners and divides equally on request', () => {
+    const shares = billShares(receipt, matches, { method: 'EQUAL', billIndices: [0, 2] });
+    expect(shares.map((row) => row.discountAmount)).toEqual([10000n, 10000n, 0n]);
+    expect(shares.map((row) => row.finalAmount)).toEqual([35000n, 58000n, 65000n]);
+  });
+
+  it('uses stable largest remainder for fees and exact arithmetic for large products', () => {
+    const shares = billShares({ ...receipt, totalFee: 1, totalAmount: 158001 }, matches, defaultAllocation);
+    expect(shares.map((row) => row.feeAmount)).toEqual([0n, 1n, 0n]);
+    expect([...allocate(100000000000n, [{ memberId: 'a', weight: 100000000000n }])]).toEqual([
+      ['a', 100000000000n],
+    ]);
+  });
+
+  it('rejects impossible discounts, incomplete assignments and duplicate selected indices', () => {
+    expect(() => billShares(receipt, matches, { method: 'PROPORTIONAL', billIndices: [2] })).toThrow();
+    expect(() => billShares(receipt, matches.slice(1), defaultAllocation)).toThrow();
+    expect(() => billShares(receipt, matches, { method: 'EQUAL', billIndices: [0, 0] })).toThrow();
+  });
+
+  it('handles zero discount and one-member bills', () => {
+    const shares = billShares(
+      { ...receipt, totalDiscount: 0, totalAmount: 178000 },
+      matches.map((match) => ({ ...match, memberId: 'a' })),
+      defaultAllocation,
+    );
+    expect(shares).toEqual([
+      { memberId: 'a', itemAmount: 178000n, discountAmount: 0n, feeAmount: 0n, finalAmount: 178000n },
+    ]);
+  });
+});

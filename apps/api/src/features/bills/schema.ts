@@ -52,18 +52,29 @@ const matchSchema = z.strictObject({
 });
 export type Match = z.infer<typeof matchSchema>;
 const matches = z.array(matchSchema).max(1000);
+const allocationSchema = z.strictObject({
+  method: z.enum(['PROPORTIONAL', 'EQUAL']),
+  // Omit indices to apply the discount to the whole bill.
+  billIndices: z.array(z.number().int().min(0).max(99)).min(1).max(100).optional(),
+});
+export type Allocation = z.infer<typeof allocationSchema>;
 export const createSchema = z.strictObject({
   orderId: uuid,
   requestId: uuid,
   receipt: receiptSchema,
   matches: matches.optional(),
+  allocation: allocationSchema.optional(),
 });
 export const editSchema = z.strictObject({
   expectedRevision: z.string().datetime(),
   receipt: receiptSchema,
   matches,
+  allocation: allocationSchema.optional(),
 });
-export const reconcileSchema = z.strictObject({ expectedRevision: z.string().datetime() });
+export const reconcileSchema = z.strictObject({
+  expectedRevision: z.string().datetime(),
+  allocation: allocationSchema.optional(),
+});
 export const confirmSchema = z.strictObject({
   expectedRevision: z.string().datetime(),
   reviewed: z.literal(true),

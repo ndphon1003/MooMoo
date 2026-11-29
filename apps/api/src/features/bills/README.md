@@ -1,16 +1,16 @@
-# AI Bill Management (BL-01–08)
+# AI Bill Management & Bill Splitting (BL-01–08, SP-01–04)
 
 Backend-only implementation. All endpoints require a bearer token and active group membership;
 only the active plan buyer may mutate receipts. A confirmed order in the same plan is required.
-The existing bill schema and migration 006 are reused.
+The existing bill and split schema (migrations 006 and 007) is reused.
 
 | Method | Path (relative to /api/plans/:planId/bills) | Purpose                                                               |
 | ------ | ------------------------------------------- | --------------------------------------------------------------------- |
 | POST   | /image?orderId=UUID&requestId=UUID          | Upload one multipart file named image (JPEG, PNG or WebP, max 3.5 MB) |
 | POST   | /:billId/extract                            | Read uploaded receipt via Bedrock                                     |
 | POST   | /                                           | Enter receipt manually                                                |
-| POST   | /:billId/reconcile                          | AI-assisted candidate matching                                        |
-| PATCH  | /:billId                                    | Replace draft receipt and member assignments                          |
+| POST   | /:billId/reconcile                          | AI matching, adjustment allocation and split preview                                        |
+| PATCH  | /:billId                                    | Replace draft receipt, assignments and recalculate split                          |
 | POST   | /:billId/confirm                            | Review and confirm                                                    |
 | GET    | /                                           | List plan receipts                                                    |
 | GET    | /:billId                                    | Receipt details                                                       |
@@ -39,7 +39,7 @@ Manual input body:
 ```
 
 Money in requests is integer VND; money in responses is a decimal string. Line amounts are gross
-before discount; discount and fee allocation belongs to module 07. The API preserves the original
+before discount; member split amounts are calculated by the backend. The API preserves the original
 image and allows manual correction if extraction fails.
 
 Extraction uses a dedicated Vietnamese prompt with a nullable AI-only schema. Unreadable essential
@@ -55,18 +55,28 @@ receipt line, including exact names. Backend only validates candidates, expands 
 configurations conservatively, derives member IDs from confirmed order items and computes discrepancies.
 No model suggestion means no match; ambiguous variants and partial shared quantities remain unassigned.
 Semantic aliases not verified by deterministic checks remain ITEM discrepancies for human review.
-Reconciliation replaces matches/discrepancies only and preserves OCR fields and bill item IDs.
+Reconciliation replaces matches, discrepancies, adjustments and splits and preserves OCR fields and bill item IDs.
 Run it before manual review. AI never calculates payable amounts or chooses a member for an ambiguous
 partial line. A complete explicit manual assignment can replace the AI step. For review, PATCH accepts expectedRevision, receipt and matches (each entry includes
 billIndex, orderItemId or null for an extra item, memberId and quantity). Bill indices are zero-based
-in the returned items array. The backend recalculates all differences and gross allocated amounts.
+in the returned items array. The backend recalculates all differences, gross allocated amounts and split previews.
 Confirm accepts expectedRevision, reviewed: true and resolutions (each entry includes discrepancyId
 and a reason). Arithmetic errors and unassigned quantities must be corrected, not acknowledged.
 Missing order quantities can be acknowledged as not present on this receipt because a plan may
 contain multiple receipts. Other confirmed receipts' quantities cannot be reused. Concurrent
 confirmation uses serializable transactions; a stale draft must be reviewed again.
 
+The reconcile and PATCH requests optionally accept allocation: { method: "PROPORTIONAL" | "EQUAL", billIndices?: number[] }.
+Default: proportional discount across all receipt items by member gross; optional indices select eligible
+items. Equal means equal among members with positive eligible amounts; an excessive equal discount is
+rejected rather than producing a negative eligible share. Fees use proportional gross (equal for zero
+subtotal). Integer largest-remainder allocation guarantees the sum of final amounts equals actual paid.
+A prior selected allocation is preserved unless explicitly changed; editing receipt lines requires reselecting
+indices. Blocking discrepancies produce no splits. GET returns splits, adjustment breakdowns and splitStatus.
+Confirm requires the stored split to equal recalculated amounts; it confirms adjustments and the bill
+atomically. Debt views exclude draft bills and the payer's own share.
+
 Confirmed bills are immutable in this implementation. Historical receipts and source images are
-readable, but post-confirmation correction/revision, split generation, voucher allocation, payment
+readable, but post-confirmation correction/revision, payment
 and Mobile integration are not implemented here. AI_PROVIDER=mock returns a fixed development
 receipt and simulated exact-name/variant suggestions, not real AI; production requires the real provider.

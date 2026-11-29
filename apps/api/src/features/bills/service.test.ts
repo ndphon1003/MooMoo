@@ -9,6 +9,10 @@ const mocks = vi.hoisted(() => ({
   billItem: { create: vi.fn(), deleteMany: vi.fn() },
   billItemMatch: { findMany: vi.fn(), createMany: vi.fn(), deleteMany: vi.fn() },
   billDiscrepancy: { createMany: vi.fn(), deleteMany: vi.fn() },
+  billSplit: { createMany: vi.fn(), deleteMany: vi.fn() },
+  billSplitDetail: { createMany: vi.fn(), deleteMany: vi.fn() },
+  billAdjustment: { create: vi.fn(), deleteMany: vi.fn(), updateMany: vi.fn() },
+  billAdjustmentItem: { createMany: vi.fn(), deleteMany: vi.fn() },
   requireGroupMember: vi.fn(),
   readImage: vi.fn(),
   readReceipt: vi.fn(),
@@ -69,6 +73,8 @@ const bill = {
   totalAmount: 40000n,
   items: [savedItem],
   discrepancies: [],
+  splits: [],
+  adjustments: [],
 };
 
 function setup() {
@@ -146,9 +152,24 @@ describe('bill extraction and reconciliation separation', () => {
     expect(mocks.billItem.deleteMany).not.toHaveBeenCalled();
     expect(mocks.billItem.create).not.toHaveBeenCalled();
     expect(mocks.billItemMatch.createMany).toHaveBeenCalledWith({
-      data: [{ billItemId, orderItemId, memberId, matchedQuantity: 1, allocatedAmount: 45000n }],
+      data: [
+        expect.objectContaining({ billItemId, orderItemId, memberId, matchedQuantity: 1, allocatedAmount: 45000n }),
+      ],
     });
     expect(mocks.billDiscrepancy.createMany).not.toHaveBeenCalled();
+    expect(mocks.billSplit.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          billId,
+          memberId,
+          itemAmount: 45000n,
+          discountAmount: 5000n,
+          feeAmount: 0n,
+          finalAmount: 40000n,
+        }),
+      ],
+    });
+    expect(mocks.billSplitDetail.createMany).toHaveBeenCalledOnce();
     expect(mocks.bill.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: { updatedAt: expect.any(Date) } }),
     );
@@ -159,6 +180,7 @@ describe('bill extraction and reconciliation separation', () => {
     mocks.suggestReceiptMatches.mockResolvedValue([]);
     await reconcileBill(buyerId, planId, billId, { expectedRevision: revision.toISOString() });
     expect(mocks.billItemMatch.createMany).not.toHaveBeenCalled();
+    expect(mocks.billSplit.createMany).not.toHaveBeenCalled();
     expect(mocks.billDiscrepancy.createMany).toHaveBeenCalledWith({
       data: expect.arrayContaining([
         expect.objectContaining({ type: 'MEMBER', billItemId }),
