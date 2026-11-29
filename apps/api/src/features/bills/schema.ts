@@ -42,6 +42,7 @@ export const aiReceiptSchema = receiptSchema.extend({
     )
     .max(100),
 });
+export type AiReceipt = z.infer<typeof aiReceiptSchema>;
 
 const matchSchema = z.strictObject({
   billIndex: z.number().int().min(0).max(99),

@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { HttpError } from '@/lib/http';
 import type { StoredImage } from '@/lib/storage';
 import { assertCredentialFree } from '@/features/orders';
-import { aiReceiptSchema, receiptSchema, suggestionsSchema, type Receipt } from './schema';
+import { aiReceiptSchema, suggestionsSchema, type Receipt } from './schema';
+import { completeReceipt } from './complete-receipt';
 import { billExtractionPrompt, billReconciliationPrompt } from './prompt';
 import type { ExpectedItem } from './reconcile';
 
@@ -86,15 +87,7 @@ export async function readReceipt(image: StoredImage): Promise<Receipt> {
     ],
     aiReceiptSchema,
   );
-  const complete = receiptSchema.safeParse(extracted);
-  if (!complete.success) {
-    throw new HttpError(
-      422,
-      'bill_unreadable',
-      'Receipt is incomplete; retry with a clear photo or enter manually',
-    );
-  }
-  return complete.data;
+  return completeReceipt(extracted);
 }
 
 export async function suggestReceiptMatches(receipt: Receipt, order: ExpectedItem[]) {
@@ -115,11 +108,7 @@ export async function suggestReceiptMatches(receipt: Receipt, order: ExpectedIte
   assertCredentialFree(data);
   if (JSON.stringify(data).length > 100_000)
     throw new HttpError(422, 'bill_ai_limit', 'Bill AI input is too large');
-  const result = await invoke(
-    'match_bill',
-    billReconciliationPrompt,
-    [{ text: JSON.stringify(data) }],
-    suggestionsSchema,
-  );
+  const content: ContentBlock[] = [{ text: JSON.stringify(data) }];
+  const result = await invoke('match_bill', billReconciliationPrompt, content, suggestionsSchema);
   return result.suggestions;
 }

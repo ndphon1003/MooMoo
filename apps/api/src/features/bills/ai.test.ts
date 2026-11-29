@@ -39,7 +39,8 @@ const image = { mime: 'image/jpeg' as const, bytes: Buffer.from([0xff, 0xd8, 0xf
 describe('bill AI adapter', () => {
   it('keeps both illustrative outputs aligned with strict tool contracts', () => {
     expect(aiReceiptSchema.parse(example(billExtractionPrompt))).toEqual(receipt);
-    expect(suggestionsSchema.parse(example(billReconciliationPrompt))).toEqual(example(billReconciliationPrompt));
+    const suggestions = example(billReconciliationPrompt);
+    expect(suggestionsSchema.parse(suggestions)).toEqual(suggestions);
   });
 
   it('uses the extraction prompt, image and forced tool with integer amounts', async () => {
@@ -60,12 +61,61 @@ describe('bill AI adapter', () => {
   });
 
   it.each([
-    { ...receipt, totalDiscount: null },
+    { ...receipt, totalDiscount: null, totalFee: null },
     { ...receipt, items: [] },
-    { ...receipt, items: [{ ...receipt.items[0], quantity: null }] },
+    { ...receipt, items: [{ ...receipt.items[0], quantity: null, unitPrice: null }] },
   ])('rejects unreadable essential fields rather than guessing', async (value) => {
     vi.stubEnv('AI_PROVIDER', 'bedrock');
     send.mockResolvedValue(toolResponse('read_bill', value));
+    await expect(readReceipt(image)).rejects.toMatchObject({ code: 'bill_unreadable' });
+  });
+
+  it.each([
+    { ...receipt, totalDiscount: null },
+    { ...receipt, totalFee: null },
+    { ...receipt, totalAmount: null },
+    { ...receipt, subtotal: null },
+    { ...receipt, items: [{ ...receipt.items[0], quantity: null }, receipt.items[1]] },
+    { ...receipt, items: [{ ...receipt.items[0], unitPrice: null }, receipt.items[1]] },
+    { ...receipt, items: [{ ...receipt.items[0], totalAmount: null }, receipt.items[1]] },
+  ])('recovers a uniquely determined field', async (value) => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    send.mockResolvedValue(toolResponse('read_bill', value));
+    expect(await readReceipt(image)).toEqual(receipt);
+  });
+
+  it('recovers absent fee for the Highlands voucher receipt without guessing a fee', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    const highlands = {
+      merchantName: 'HIGHLANDS COFFEE',
+      billNumber: '001',
+      subtotal: 178000,
+      totalDiscount: 20000,
+      totalFee: null,
+      totalAmount: 158000,
+      items: [
+        { itemName: 'Phin Di Hạnh Nhân - Nhỏ', quantity: 1, unitPrice: 45000, totalAmount: 45000 },
+        { itemName: 'Phin Di Hạnh Nhân - Vừa', quantity: 1, unitPrice: 49000, totalAmount: 49000 },
+        { itemName: 'Pate', quantity: 1, unitPrice: 19000, totalAmount: 19000 },
+        { itemName: 'Freeze Trà Xanh - Vừa', quantity: 1, unitPrice: 65000, totalAmount: 65000 },
+      ],
+    };
+    send.mockResolvedValue(toolResponse('read_bill', highlands));
+    expect(await readReceipt(image)).toEqual({ ...highlands, totalFee: 0 });
+  });
+
+  it('reports field paths, not raw OCR values, for unresolved fields', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    send.mockResolvedValue(toolResponse('read_bill', { ...receipt, totalDiscount: null, totalFee: null }));
+    await expect(readReceipt(image)).rejects.toMatchObject({
+      code: 'bill_unreadable',
+      message: expect.stringContaining('totalDiscount, totalFee'),
+    });
+  });
+
+  it('rejects an inferred negative adjustment instead of forcing zero', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    send.mockResolvedValue(toolResponse('read_bill', { ...receipt, totalFee: null, totalAmount: 79000 }));
     await expect(readReceipt(image)).rejects.toMatchObject({ code: 'bill_unreadable' });
   });
 

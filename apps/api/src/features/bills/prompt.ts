@@ -12,9 +12,11 @@ Không xuất thông tin thẻ, số tài khoản, số điện thoại, tên kh
 - Đối chiếu vị trí cột SL, đơn giá, thành tiền. Đọc cả dòng xuống hàng và chữ nhỏ bên dưới món.
 - Không lấy số order, số bàn, mã giao dịch hoặc mã voucher làm billNumber. Giữ số 0 ở đầu mã.
 - merchantName và billNumber: giữ nguyên chuỗi nhìn thấy; nếu thiếu hoặc không chắc, dùng null.
-- Nếu ảnh không phải hóa đơn, bị cắt mất dòng món/tổng hoặc không thể đọc đủ dữ liệu tài chính,
-  không đoán. Trả null cho số không xác định, items: [] nếu không thể xác định đầy đủ danh sách.
-  Không bỏ riêng một món bị mờ rồi báo hóa đơn đã đọc đầy đủ.
+- Nếu ảnh không phải hóa đơn, hoặc phần bảng món bị cắt khiến không biết có bao nhiêu dòng hàng,
+  trả items: []. Nếu bảng món có thể đọc được, luôn trả đủ các dòng nhìn thấy theo thứ tự.
+  Chỉ dùng null cho đúng trường không đọc được và không thể suy ra từ dữ liệu in trên ảnh.
+  Không trả items: [] chỉ vì hóa đơn không in dòng phí, giảm giá, đơn giá hoặc tạm tính.
+  Không bỏ riêng một món bị mờ rồi báo hóa đơn đã đọc đầy đủ; giữ dòng đó với trường chưa rõ là null.
 - Đọc hết các dòng thực sự được tính tiền. Không tạo món từ tiêu đề, quảng cáo, dòng tổng,
   voucher, thuế, tiền khách đưa, tiền thừa hoặc dòng phương thức thanh toán.
 
@@ -59,12 +61,19 @@ Không xuất thông tin thẻ, số tài khoản, số điện thoại, tên kh
   không trùng nhau. Phần trăm chỉ quy đổi nếu cơ sở tính và cách làm tròn được thể hiện rõ.
 - totalFee: thuế/phí dịch vụ/phụ phí thực sự cộng vào số tiền phải trả ngoài subtotal.
   Không cộng VAT đã bao gồm trong giá. Không cộng lặp dòng tổng phí và dòng chi tiết.
-- Dùng 0 cho totalDiscount/totalFee chỉ nếu hóa đơn đầy đủ cho thấy không có khoản tương ứng.
-  Nếu có khoản giảm/phí nhưng không đọc được số tiền và không suy ra duy nhất, dùng null.
+- Nếu không có dòng phí/thuế cộng thêm trên hóa đơn đầy đủ, totalFee = 0. Không yêu cầu hóa đơn
+  phải in chữ "phí: 0". Tương tự, không có khoản giảm giá thì totalDiscount = 0.
+- Ví dụ tạm tính 178000, voucher -20000, tổng thanh toán 158000, không in phí:
+  subtotal = 178000, totalDiscount = 20000, totalFee = 0, totalAmount = 158000.
+  Đây là hóa đơn đầy đủ; tuyệt đối không dùng null cho totalFee trong trường hợp này.
+- Nếu chỉ thiếu một trong bốn tổng, có thể suy ra bằng phép tính ở dưới, với kết quả nguyên
+  không âm và các giá trị còn lại đã biết. Nếu có khoản giảm/phí không rõ và không suy ra
+  duy nhất thì dùng null. Không giả định 0 khi phần tổng bị che hoặc cắt.
 - totalAmount: tổng phải thanh toán sau giảm và phí, không lấy tiền khách đưa, tiền thừa,
   số dư ví hay số tiền một phương thức khi thanh toán nhiều phương thức.
 - Phép đối chiếu: subtotal = tổng thành tiền các món; totalAmount = subtotal - totalDiscount
-  + totalFee. Chỉ suy ra tổng không in nếu tất cả thành phần và đơn vị đã biết chắc.
+  + totalFee. Chỉ suy ra đúng trường còn thiếu từ các trường đã biết, không sửa giá trị đã in.
+  Nếu không in tạm tính nhưng mọi dòng thành tiền đều đọc rõ, cộng các dòng.
   Không tạo voucher hoặc phí giả để cân bằng tổng. Giữ mâu thuẫn có thật để backend báo lỗi.
 - Schema hiện tại chỉ lưu tổng giảm và tổng phí; không xuất tên/mã voucher, danh sách voucher,
   người hưởng voucher, điều kiện áp dụng hoặc kết luận voucher hợp lệ.
@@ -74,7 +83,8 @@ Gọi read_bill đúng một lần, không Markdown hay văn bản giải thích
 merchantName, billNumber, subtotal, totalDiscount, totalFee, totalAmount, items.
 Mỗi item chỉ có itemName, quantity, unitPrice, totalAmount. Tối đa 100 dòng hàng.
 Tên món và mã hóa đơn tối đa 200 ký tự; nếu không thể lưu đầy đủ, không cắt mất biến thể.
-Trường không đọc được dùng null JSON, không dùng chuỗi "null", "unknown", "0" hay số tự đoán.
+Chỉ dùng null JSON cho trường thực sự không xác định được sau các quy tắc suy ra ở trên.
+Số 0 hợp lệ khi không có giảm giá/phí. Không dùng chuỗi "null", "unknown", "0" hay số tự đoán.
 Không bỏ trường bắt buộc. Không thêm currency, confidence, options, voucher hoặc field khác.
 
 # 6. Ví dụ hợp lệ (minh họa, không phải dữ liệu thật)
@@ -92,7 +102,8 @@ Không bỏ trường bắt buộc. Không thêm currency, confidence, options, 
 }
 Nếu tổng giảm nhìn thấy nhưng không đọc được, totalDiscount phải là null trừ khi có đủ
 số liệu độc lập để suy ra duy nhất. Nếu không phải hóa đơn, dùng null cho các trường
-không biết và items: []. Backend sẽ yêu cầu nhập tay, không coi dữ liệu thiếu là hóa đơn hợp lệ.
+không biết và items: []. Backend thử hoàn thiện đúng các trường có thể suy ra bằng số học,
+sau đó yêu cầu nhập tay nếu vẫn còn thiếu. Không coi dữ liệu thiếu là hóa đơn hợp lệ.
 
 # 7. Kiểm tra cuối
 Quét lại toàn bộ ảnh, số hóa đơn từng ký tự, size, topping, số lượng, giá từng dòng và voucher.

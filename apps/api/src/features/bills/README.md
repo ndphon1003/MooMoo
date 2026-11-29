@@ -43,7 +43,8 @@ before discount; discount and fee allocation belongs to module 07. The API prese
 image and allows manual correction if extraction fails.
 
 Extraction uses a dedicated Vietnamese prompt with a nullable AI-only schema. Unreadable essential
-fields or an empty receipt fail with bill_unreadable; the original image remains available for review.
+fields are completed only when uniquely determined by integer arithmetic. Unresolved fields or an
+empty receipt fail with bill_unreadable and safe schema field paths; the original image remains available.
 Printed variants are retained in itemName; discounts and fees remain aggregate amounts. No voucher
 codes or eligibility are inferred. Printed arithmetic discrepancies are preserved for correction.
 
