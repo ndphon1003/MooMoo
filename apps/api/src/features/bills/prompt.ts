@@ -80,7 +80,8 @@ Không xuất thông tin thẻ, số tài khoản, số điện thoại, tên kh
 
 # 5. Hợp đồng đầu ra
 Gọi read_bill đúng một lần, không Markdown hay văn bản giải thích. Chỉ xuất các trường:
-merchantName, billNumber, subtotal, totalDiscount, totalFee, totalAmount, items.
+merchantName, billNumber, purchasedAt, subtotal, totalDiscount, totalFee, totalAmount, items.
+- purchasedAt: ISO 8601 with timezone only if purchase date/time is printed and unambiguous; otherwise null.
 Mỗi item chỉ có itemName, quantity, unitPrice, totalAmount. Tối đa 100 dòng hàng.
 Tên món và mã hóa đơn tối đa 200 ký tự; nếu không thể lưu đầy đủ, không cắt mất biến thể.
 Chỉ dùng null JSON cho trường thực sự không xác định được sau các quy tắc suy ra ở trên.

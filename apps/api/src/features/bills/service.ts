@@ -152,6 +152,7 @@ function receiptFrom(bill: BillRow): Receipt {
   return input(receiptSchema, {
     merchantName: bill.merchantName,
     billNumber: bill.billNumber,
+    purchasedAt: bill.purchasedAt?.toISOString() ?? null,
     subtotal: Number(bill.subtotal),
     totalDiscount: Number(bill.totalDiscount),
     totalFee: Number(bill.totalFee),
@@ -222,16 +223,26 @@ function publicBill(bill: BillRow) {
     })),
   };
 }
-async function recordAiAttempt(tx: Tx, bill: BillRow) {
+async function recordAiAttempt(tx: Tx, bill: BillRow, userId: string, groupId: string) {
   const attempts = await tx.billAiAttempt.count({
     where: { bill: { planId: bill.planId }, createdAt: { gte: new Date(Date.now() - 86400000) } },
   });
   if (attempts >= dailyAiLimit) throw new HttpError(429, 'bill_ai_rate_limit', 'Daily bill AI limit reached');
+  const since = { gte: new Date(Date.now() - 86400000) };
+  const [payerAttempts, groupAttempts] = await Promise.all([
+    tx.billAiAttempt.count({ where: { bill: { paidBy: { userId } }, createdAt: since } }),
+    tx.billAiAttempt.count({ where: { bill: { plan: { groupId } }, createdAt: since } }),
+  ]);
+  if (payerAttempts >= 100 || groupAttempts >= 200) {
+    throw new HttpError(429, 'bill_ai_rate_limit', 'Daily user or group bill AI limit reached');
+  }
   await tx.billAiAttempt.create({ data: { billId: bill.id } });
 }
 async function capacity(tx: Tx, planId: string) {
   if ((await tx.bill.count({ where: { planId, status: { not: 'DISCARDED' } } })) >= maxBills)
     throw conflict('Maximum 100 bills per plan');
+  const recent = await tx.bill.count({ where: { planId, createdAt: { gte: new Date(Date.now() - 86400000) } } });
+  if (recent >= 200) throw new HttpError(429, 'bill_creation_rate_limit', 'Daily bill creation limit reached');
 }
 function diffData(billId: string, itemIds: string[], difference: Difference) {
   return {
@@ -298,6 +309,9 @@ async function saveReceipt(tx: Tx, bill: BillRow, receipt: Receipt) {
     data: {
       merchantName: receipt.merchantName,
       billNumber: receipt.billNumber,
+      ...(receipt.purchasedAt !== undefined
+        ? { purchasedAt: receipt.purchasedAt ? new Date(receipt.purchasedAt) : null }
+        : {}),
       subtotal: BigInt(receipt.subtotal),
       totalDiscount: BigInt(receipt.totalDiscount),
       totalFee: BigInt(receipt.totalFee),
@@ -526,7 +540,7 @@ export async function uploadBillImage(
 }
 export async function extractBill(userId: string, planId: string, billId: string) {
   const reserved = await transaction(async (tx) => {
-    await access(tx, userId, planId, true);
+    const { plan } = await access(tx, userId, planId, true);
     const bill = await findBill(tx, planId, billId);
     draft(bill);
     await requireConfirmedOrder(tx, planId, bill.orderId);
@@ -535,7 +549,7 @@ export async function extractBill(userId: string, planId: string, billId: string
     if (bill.processingStatus === 'PROCESSING' && Date.now() - bill.updatedAt.getTime() < timeout) {
       throw conflict('Bill extraction already running');
     }
-    await recordAiAttempt(tx, bill);
+    await recordAiAttempt(tx, bill, userId, plan.groupId);
     const revision = nextRevision(bill);
     await tx.bill.update({
       where: { id: bill.id },
@@ -583,7 +597,7 @@ export async function reconcileBill(userId: string, planId: string, billId: stri
     if (hasResults && !overwrite) {
       throw conflict('Explicit overwrite required for existing reconciliation', 'bill_overwrite_required');
     }
-    await recordAiAttempt(tx, bill);
+    await recordAiAttempt(tx, bill, userId, plan.groupId);
     const reservation = new Date(Math.max(Date.now(), (bill.reconcileStartedAt?.getTime() ?? 0) + 1));
     await tx.bill.update({
       where: { id: billId },
@@ -806,14 +820,17 @@ async function removeDiscardedImage(imageKey: string | null) {
 }
 
 // Keep a tombstone to invalidate old request IDs and in-flight AI reservations.
-export async function discardBill(userId: string, planId: string, billId: string) {
+export async function discardBill(userId: string, planId: string, billId: string, expectedRevision?: string) {
   validId(billId);
   const imageKey = await transaction(async (tx) => {
-    await access(tx, userId, planId, true);
+    const { plan, member } = await access(tx, userId, planId);
     const bill = await tx.bill.findFirst({ where: { id: billId, planId }, include });
     if (!bill) throw notFound('Bill not found');
-    if (bill.status === 'DISCARDED') return bill.imageKey;
-    draft(bill);
+    if (bill.status === 'DISCARDED' && (member.id === plan.buyerMemberId || member.id === bill.paidByMemberId)) {
+      return bill.imageKey;
+    }
+    await access(tx, userId, planId, true);
+    draft(bill, expectedRevision);
     await clearSplit(tx, billId);
     await tx.billDiscrepancy.deleteMany({ where: { billId } });
     await tx.billItemMatch.deleteMany({ where: { billItem: { billId } } });

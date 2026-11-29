@@ -45,10 +45,10 @@ export function duplicateKind(a: ReceiptRow, b: ReceiptRow) {
   const sameNumber = Boolean(number && number === normalized(b.billNumber));
   const sameIdentity = sameMerchant && sameNumber;
   const distinctDates =
-    a.purchasedAt && b.purchasedAt && Math.abs(a.purchasedAt.getTime() - b.purchasedAt.getTime()) > 86400000;
+    a.purchasedAt && b.purchasedAt && a.purchasedAt.toISOString().slice(0, 10) !== b.purchasedAt.toISOString().slice(0, 10);
   const exactMerchant = a.merchantName?.toLocaleLowerCase() === b.merchantName?.toLocaleLowerCase();
   const exactNumber = a.billNumber?.toLocaleLowerCase() === b.billNumber?.toLocaleLowerCase();
-  if (sameIdentity && exactMerchant && exactNumber && a.planId === b.planId && !distinctDates) {
+  if (sameIdentity && exactMerchant && exactNumber && a.planId === b.planId && a.purchasedAt && b.purchasedAt && !distinctDates) {
     return 'DEFINITE';
   }
   const sameTotals =
@@ -68,7 +68,19 @@ export async function duplicateReceiptCandidates(
 ) {
   const others = await tx.bill.findMany({
     where: { id: { not: bill.id }, plan: { groupId }, status: 'CONFIRMED' },
-    include: { items: true },
+    select: {
+      id: true,
+      planId: true,
+      merchantName: true,
+      billNumber: true,
+      purchasedAt: true,
+      imageKey: true,
+      subtotal: true,
+      totalDiscount: true,
+      totalFee: true,
+      totalAmount: true,
+      items: { select: { itemName: true, quantity: true, unitPrice: true } },
+    },
     orderBy: { id: 'asc' },
   });
   return others.flatMap((other) => {

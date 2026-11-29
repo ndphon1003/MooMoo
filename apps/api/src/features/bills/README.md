@@ -85,7 +85,7 @@ receipt and simulated exact-name/variant suggestions, not real AI; production re
 
 - DELETE /:billId discards a draft, clears financial children and keeps a tombstone. GET/list hide it;
   old request IDs cannot recreate it. The image is removed after commit; cleanup failures are reported
-  as cleanupPending and can be retried by DELETE. S3 also expires old uploads after 60 days.
+  as cleanupPending and can be retried by DELETE. Receipt objects are retained separately from menus.
 - Retrying manual creation with the same normalized payload and request ID returns the current bill.
   Old bills without a creation hash cannot be safely retried. Discarded IDs cannot be reused.
 - Reconcile requires overwrite: true if any prior matching or discrepancy exists. A durable reservation
@@ -104,3 +104,11 @@ receipt and simulated exact-name/variant suggestions, not real AI; production re
   receipts, after the buyer verifies nothing was purchased.
 - AI consent is chat-access consent (groups/consent.ts). Receipt OCR and matching do not read chat;
   member IDs are not sent to Bedrock for matching. Manual entry remains independent of AI.
+
+### Review hardening (017)
+
+- POST /api/plans/:planId/complete-purchases accepts reviewed: true, reason and expectedRevision from purchaseRevision in GET plan. Closes only purchases, not settlement; remaining quantities are audited on the plan. Confirmed financial rows remain immutable.
+- DELETE /:billId?expectedRevision=<revision> requires the current revision; retrying a discarded bill remains idempotent, including after plan closure.
+- Optional purchasedAt in receipt is an ISO timestamp with timezone; unknown identity dates require human duplicate review rather than automatic rejection.
+- AI limits: 30 per plan, 100 per user and 200 per group per rolling day. Creation is limited to 200 bills per plan per day, including discarded bills.
+- Bill images no longer expire with menu images. Existing deleted objects cannot be restored by deployment.

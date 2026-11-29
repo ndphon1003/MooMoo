@@ -7,6 +7,7 @@ const money = z.number().int().min(0).max(100_000_000_000);
 export const receiptSchema = z.strictObject({
   merchantName: name.nullable(),
   billNumber: name.nullable(),
+  purchasedAt: z.string().datetime({ offset: true }).nullable().optional(),
   subtotal: money,
   totalDiscount: money,
   totalFee: money,

@@ -202,7 +202,9 @@ class S3StorageService implements StorageService {
   async read(key: string) {
     const { size } = metadata(key);
     try {
-      const object = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+      const object = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }), {
+        abortSignal: AbortSignal.timeout(25_000),
+      });
       if (!object.Body || object.ContentLength !== size) {
         if (object.Body && 'destroy' in object.Body && typeof object.Body.destroy === 'function')
           object.Body.destroy();
