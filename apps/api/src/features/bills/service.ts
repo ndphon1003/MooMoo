@@ -685,6 +685,12 @@ export async function confirmBill(userId: string, planId: string, billId: string
       throw conflict('Bill reconciliation already running', 'bill_ai_running');
     }
     const context = await orderContext(tx, planId, bill.orderId, plan.groupId);
+    if (!context.members.has(bill.paidByMemberId)) {
+      throw conflict(
+        'Bill payer is no longer active; restore membership or discard bill',
+        'bill_payer_inactive',
+      );
+    }
     const matches = matchesFrom(bill);
     if (!matches.length && !bill.discrepancies.length) {
       throw conflict(

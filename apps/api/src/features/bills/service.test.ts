@@ -61,6 +61,7 @@ const bill = {
   planId,
   orderId,
   status: 'DRAFT',
+  paidByMemberId: buyerId,
   sourceType: 'IMAGE',
   imageKey: 'receipt-image',
   processingStatus: 'READY',

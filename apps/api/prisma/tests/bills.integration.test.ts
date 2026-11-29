@@ -423,6 +423,12 @@ describe.skipIf(!enabled)('Bill lifecycle and debt on disposable PostgreSQL', ()
       reconcileBill(f.buyer, f.planId, bill.id, { expectedRevision: recovered.revision, overwrite: true }),
     ).rejects.toMatchObject({ code: 'bill_ai_rate_limit' });
     expect(ai.suggestReceiptMatches).toHaveBeenCalledOnce();
+    const image = await upload(f, new Uint8Array([0xff, 0xd8, 0xff, 0x06]));
+    await expect(extractBill(f.buyer, f.planId, image.id)).rejects.toMatchObject({
+      code: 'bill_ai_rate_limit',
+    });
+    expect(ai.readReceipt).not.toHaveBeenCalled();
+    await discardBill(f.buyer, f.planId, image.id);
   });
 
   it('persists largest-remainder rounding over multiple members', async () => {
@@ -512,5 +518,77 @@ describe.skipIf(!enabled)('Bill lifecycle and debt on disposable PostgreSQL', ()
     expect(results.filter((row) => row.status === 'fulfilled')).toHaveLength(1);
     const bills = await db.bill.count({ where: { plan: { groupId: f.groupId }, status: 'CONFIRMED' } });
     expect(bills).toBe(1);
+  });
+
+  it('blocks leaving with draft extra items even after all confirmed order quantities are covered', async () => {
+    const f = await fixture();
+    const first = await createManualBill(f.buyer, f.planId, {
+      ...body(f),
+      receipt: receipt('001', 45000),
+    });
+    await confirm(f, first);
+    const extra = await createManualBill(f.buyer, f.planId, {
+      ...body(f, 'extra'),
+      receipt: {
+        ...receipt('extra', 0),
+        subtotal: 10000,
+        totalAmount: 10000,
+        items: [{ itemName: 'Extra', quantity: 1, unitPrice: 10000, totalAmount: 10000 }],
+      },
+      matches: [{ billIndex: 0, orderItemId: null, memberId: f.memberId, quantity: 1 }],
+    });
+    await expect(leaveGroup(f.member, f.groupId)).rejects.toMatchObject({
+      code: 'pending_purchase_obligations',
+    });
+    await expect(discardBill(f.member, f.planId, extra.id)).rejects.toMatchObject({
+      code: 'buyer_required',
+    });
+    await discardBill(f.buyer, f.planId, extra.id);
+    expect(await leaveGroup(f.member, f.groupId)).toEqual({ left: true });
+  });
+
+  it('prevents debt to a previously inactive payer', async () => {
+    const f = await fixture();
+    const bill = await createManualBill(f.buyer, f.planId, body(f));
+    // Simulate a historical draft created before departure guards were deployed.
+    await db.plan.update({ where: { id: f.planId }, data: { buyerMemberId: f.memberId } });
+    await db.groupMember.update({
+      where: { id: f.payerId },
+      data: { status: 'LEFT', leftAt: new Date() },
+    });
+    await expect(
+      confirmBill(f.member, f.planId, bill.id, {
+        expectedRevision: bill.revision,
+        reviewed: true,
+        resolutions: [],
+      }),
+    ).rejects.toMatchObject({ code: 'bill_payer_inactive' });
+    expect((await getGroupDebts(f.member, f.groupId)).payable).toBe('0');
+  });
+
+  it('keeps a racing departing member active until a confirmed debt has been settled', async () => {
+    const f = await fixture();
+    const draft = await createManualBill(f.buyer, f.planId, body(f));
+    const [confirmation, departure] = await Promise.allSettled([
+      confirm(f, draft),
+      leaveGroup(f.member, f.groupId),
+    ]);
+    if (departure.status === 'fulfilled') expect(departure.value.left).toBe(false);
+    const approved = confirmation.status === 'fulfilled' ? confirmation.value : await confirm(f, draft);
+    expect(approved.status).toBe('CONFIRMED');
+    expect((await db.groupMember.findUniqueOrThrow({ where: { id: f.memberId } })).status).toBe('ACTIVE');
+    const split = approved.splits[0];
+    await db.paymentSettlement.create({
+      data: {
+        billSplitId: split.id,
+        type: 'PAYMENT',
+        amount: BigInt(split.finalAmount),
+        idempotencyKey: randomUUID(),
+        createdByMemberId: f.payerId,
+      },
+    });
+    expect(await leaveGroup(f.buyer, f.groupId)).toEqual({ left: true });
+    expect((await db.plan.findUniqueOrThrow({ where: { id: f.planId } })).buyerMemberId).toBe(f.memberId);
+    expect((await db.groupMember.findUniqueOrThrow({ where: { id: f.memberId } })).role).toBe('OWNER');
   });
 });

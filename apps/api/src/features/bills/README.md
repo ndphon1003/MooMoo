@@ -99,6 +99,7 @@ receipt and simulated exact-name/variant suggestions, not real AI; production re
   quantity; ordinary acknowledgement means another receipt may cover it. Plan coverage reports ordered,
   purchased, unpurchased and remaining quantities. Partial coverage remains BILL_ADDED.
 - Group departure blocks draft obligations and outstanding confirmed-order quantities in active plans.
+  Confirmation also rejects a draft whose original payer was already inactive.
   POST /api/plans/:planId/cancel-unpurchased with reviewed: true and a reason cancels a plan with no live
   receipts, after the buyer verifies nothing was purchased.
 - AI consent is chat-access consent (groups/consent.ts). Receipt OCR and matching do not read chat;
