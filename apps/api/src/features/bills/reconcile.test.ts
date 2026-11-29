@@ -31,11 +31,21 @@ describe('bill reconciliation', () => {
     const matches = proposeMatches(receipt, used, members);
     expect(matches).toEqual([{ billIndex: 0, orderItemId: '2', memberId: 'b', quantity: 1 }]);
     expect(audit(receipt, used, members, matches).some(blocking)).toBe(true);
-    expect(() => audit(receipt, used, members, [{ billIndex: 0, orderItemId: '1', memberId: 'a', quantity: 1 }])).toThrow();
+    expect(() =>
+      audit(receipt, used, members, [{ billIndex: 0, orderItemId: '1', memberId: 'a', quantity: 1 }]),
+    ).toThrow();
+  });
+  it('does not trust AI to select one of several members ordering the same item', () => {
+    const alias = { ...receipt, items: [{ ...receipt.items[0], itemName: 'Milk tea', quantity: 1 }] };
+    expect(proposeMatches(alias, order, members, [{ billIndex: 0, orderItemIds: ['1'] }])).toEqual([]);
   });
   it('rejects out-of-scope AI references and wrong-member assignments', () => {
-    expect(() => proposeMatches(receipt, order, members, [{ billIndex: 0, orderItemIds: ['unknown'] }])).toThrow();
-    expect(() => audit(receipt, order, members, [{ billIndex: 0, orderItemId: '1', memberId: 'b', quantity: 1 }])).toThrow();
+    expect(() =>
+      proposeMatches(receipt, order, members, [{ billIndex: 0, orderItemIds: ['unknown'] }]),
+    ).toThrow();
+    expect(() =>
+      audit(receipt, order, members, [{ billIndex: 0, orderItemId: '1', memberId: 'b', quantity: 1 }]),
+    ).toThrow();
   });
   it('blocks incorrect receipt arithmetic', () => {
     const incorrect = { ...receipt, totalAmount: 65001 };
@@ -44,8 +54,16 @@ describe('bill reconciliation', () => {
     ]);
   });
   it('flags price differences and unrecognized receipt items for explicit review', () => {
-    const changed = { ...receipt, subtotal: 80000, totalAmount: 75000, items: [{ ...receipt.items[0], unitPrice: 40000, totalAmount: 80000 }] };
-    expect(audit(changed, order, members, proposeMatches(changed, order, members)).map((d) => d.type)).toEqual(['PRICE', 'PRICE']);
+    const changed = {
+      ...receipt,
+      subtotal: 80000,
+      totalAmount: 75000,
+      items: [{ ...receipt.items[0], unitPrice: 40000, totalAmount: 80000 }],
+    };
+    expect(audit(changed, order, members, proposeMatches(changed, order, members)).map((d) => d.type)).toEqual([
+      'PRICE',
+      'PRICE',
+    ]);
     const alias = { ...receipt, items: [{ ...receipt.items[0], itemName: 'Milk tea' }] };
     const matches = proposeMatches(alias, order, members, [{ billIndex: 0, orderItemIds: ['1', '2'] }]);
     expect(audit(alias, order, members, matches).map((d) => d.type)).toEqual(['ITEM', 'ITEM']);

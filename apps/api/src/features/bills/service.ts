@@ -20,7 +20,7 @@ import {
   type Suggestions,
 } from './schema';
 
-type Tx = Prisma.TransactionClient;
+type Tx = Omit<typeof db, '$connect' | '$disconnect' | '$on' | '$transaction' | '$extends'>;
 const include = {
   items: { include: { matches: { orderBy: { id: 'asc' } } }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
   discrepancies: { orderBy: { id: 'asc' } },
@@ -91,7 +91,8 @@ async function orderContext(tx: Tx, planId: string, orderId: string, groupId: st
   ]);
   const used = new Map<string, number>();
   for (const match of already) {
-    if (match.orderItemId) used.set(match.orderItemId, (used.get(match.orderItemId) ?? 0) + match.matchedQuantity);
+    if (match.orderItemId)
+      used.set(match.orderItemId, (used.get(match.orderItemId) ?? 0) + match.matchedQuantity);
   }
   const items: ExpectedItem[] = order.items.map((item) => ({
     id: item.id,
@@ -206,7 +207,9 @@ async function saveDraft(
     });
   }
   if (differences.length) {
-    await tx.billDiscrepancy.createMany({ data: differences.map((difference) => diffData(bill.id, itemIds, difference)) });
+    await tx.billDiscrepancy.createMany({
+      data: differences.map((difference) => diffData(bill.id, itemIds, difference)),
+    });
   }
   return tx.bill.update({
     where: { id: bill.id },
@@ -236,7 +239,13 @@ export async function createManualBill(userId: string, planId: string, body: unk
     return publicBill(await saveDraft(tx, bill, receipt, context, matches));
   });
 }
-export async function uploadBillImage(userId: string, planId: string, orderId: string, requestId: string, req: Request) {
+export async function uploadBillImage(
+  userId: string,
+  planId: string,
+  orderId: string,
+  requestId: string,
+  req: Request,
+) {
   validId(requestId);
   const { plan } = await access(db, userId, planId, true);
   await orderContext(db, planId, orderId, plan.groupId);
@@ -301,7 +310,13 @@ export async function extractBill(userId: string, planId: string, billId: string
     });
   } catch (error) {
     await db.bill.updateMany({
-      where: { id: billId, planId, status: 'DRAFT', processingStatus: 'PROCESSING', updatedAt: reserved.revision },
+      where: {
+        id: billId,
+        planId,
+        status: 'DRAFT',
+        processingStatus: 'PROCESSING',
+        updatedAt: reserved.revision,
+      },
       data: { processingStatus: 'FAILED' },
     });
     throw error;
@@ -366,8 +381,10 @@ export async function confirmBill(userId: string, planId: string, billId: string
     ready(bill);
     const context = await orderContext(tx, planId, bill.orderId, plan.groupId);
     const differences = audit(receiptFrom(bill), context.items, context.members, matchesFrom(bill));
-    if (differences.some(blocking)) throw conflict('Correct totals and assign all receipt quantities before confirming');
-    const current = differences.map((difference) => fingerprint(diffData(bill.id, bill.items.map((item) => item.id), difference))).sort();
+    if (differences.some(blocking))
+      throw conflict('Correct totals and assign all receipt quantities before confirming');
+    const itemIds = bill.items.map((item) => item.id);
+    const current = differences.map((difference) => fingerprint(diffData(bill.id, itemIds, difference))).sort();
     const previous = bill.discrepancies.map(fingerprint).sort();
     if (JSON.stringify(current) !== JSON.stringify(previous)) {
       throw conflict('Order coverage changed; review bill again', 'bill_revision_conflict');
@@ -408,16 +425,26 @@ export async function confirmBill(userId: string, planId: string, billId: string
       where: { billItem: { billId } },
       data: { status: 'CONFIRMED' },
     });
-    return publicBill(await tx.bill.update({
+    const confirmed = await tx.bill.update({
       where: { id: billId },
-      data: { status: 'CONFIRMED', confirmedByMemberId: member.id, confirmedAt: now, updatedAt: nextRevision(bill) },
+      data: {
+        status: 'CONFIRMED',
+        confirmedByMemberId: member.id,
+        confirmedAt: now,
+        updatedAt: nextRevision(bill),
+      },
       include,
-    }));
+    });
+    return publicBill(confirmed);
   });
 }
 export async function listBills(userId: string, planId: string) {
   await access(db, userId, planId);
-  const bills = await db.bill.findMany({ where: { planId }, include, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+  const bills = await db.bill.findMany({
+    where: { planId },
+    include,
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+  });
   return { bills: bills.map(publicBill) };
 }
 export async function getBill(userId: string, planId: string, billId: string) {

@@ -4,17 +4,17 @@ Backend-only implementation. All endpoints require a bearer token and active gro
 only the active plan buyer may mutate receipts. A confirmed order in the same plan is required.
 The existing bill schema and migration 006 are reused.
 
-| Method | Path (relative to /api/plans/:planId/bills) | Purpose |
-| ------ | -------------------------------------------- | ------- |
-| POST | /image?orderId=UUID&requestId=UUID | Upload one multipart file named image (JPEG, PNG or WebP, max 3.5 MB) |
-| POST | /:billId/extract | Read uploaded receipt via Bedrock |
-| POST | / | Enter receipt manually |
-| POST | /:billId/reconcile | AI-assisted candidate matching |
-| PATCH | /:billId | Replace draft receipt and member assignments |
-| POST | /:billId/confirm | Review and confirm |
-| GET | / | List plan receipts |
-| GET | /:billId | Receipt details |
-| GET | /:billId/image | Authorized original image |
+| Method | Path (relative to /api/plans/:planId/bills) | Purpose                                                               |
+| ------ | ------------------------------------------- | --------------------------------------------------------------------- |
+| POST   | /image?orderId=UUID&requestId=UUID          | Upload one multipart file named image (JPEG, PNG or WebP, max 3.5 MB) |
+| POST   | /:billId/extract                            | Read uploaded receipt via Bedrock                                     |
+| POST   | /                                           | Enter receipt manually                                                |
+| POST   | /:billId/reconcile                          | AI-assisted candidate matching                                        |
+| PATCH  | /:billId                                    | Replace draft receipt and member assignments                          |
+| POST   | /:billId/confirm                            | Review and confirm                                                    |
+| GET    | /                                           | List plan receipts                                                    |
+| GET    | /:billId                                    | Receipt details                                                       |
+| GET    | /:billId/image                              | Authorized original image                                             |
 
 Use a client-generated UUID requestId for each new receipt. A repeated image upload with the same
 request ID and bytes is safe; if a manual creation times out, retrieve it by request ID before retrying.

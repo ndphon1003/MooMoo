@@ -45,7 +45,11 @@ export function proposeMatches(
   for (const [billIndex, line] of receipt.items.entries()) {
     const available = order.filter((item) => (remaining.get(item.id) ?? 0) > 0 && members.has(item.memberId));
     const exact = available.filter((item) => normalized(item.itemName) === normalized(line.itemName));
-    const candidates = exact.length ? exact : available.filter((item) => hints.get(billIndex)?.includes(item.id));
+    const hinted = available.filter((item) => hints.get(billIndex)?.includes(item.id));
+    const hintedNames = new Set(hinted.map((item) => normalized(item.itemName)));
+    const candidates = exact.length
+      ? exact
+      : available.filter((item) => hintedNames.has(normalized(item.itemName)));
     // Never guess which member bought a partial quantity of a shared item.
     if (new Set(candidates.map((item) => normalized(item.itemName))).size > 1) continue;
     const total = candidates.reduce((sum, item) => sum + (remaining.get(item.id) ?? 0), 0);
@@ -75,7 +79,13 @@ export function audit(receipt: Receipt, order: ExpectedItem[], members: Set<stri
     expectedValue: string | number | bigint,
     actualValue: string | number | bigint,
   ) {
-    differences.push({ type, billIndex, orderItemId, expectedValue: String(expectedValue), actualValue: String(actualValue) });
+    differences.push({
+      type,
+      billIndex,
+      orderItemId,
+      expectedValue: String(expectedValue),
+      actualValue: String(actualValue),
+    });
   }
   for (const match of matches) {
     const line = receipt.items[match.billIndex];
@@ -95,9 +105,11 @@ export function audit(receipt: Receipt, order: ExpectedItem[], members: Set<stri
     usedLine.set(match.billIndex, lineQuantity);
     if (item) {
       const quantity = (usedOrder.get(item.id) ?? 0) + match.quantity;
-      if (quantity > item.remaining) throw badRequest('Order quantity already allocated', 'invalid_bill_match');
+      if (quantity > item.remaining)
+        throw badRequest('Order quantity already allocated', 'invalid_bill_match');
       usedOrder.set(item.id, quantity);
-      if (item.unitPrice !== BigInt(line.unitPrice)) add('PRICE', match.billIndex, item.id, item.unitPrice, line.unitPrice);
+      if (item.unitPrice !== BigInt(line.unitPrice))
+        add('PRICE', match.billIndex, item.id, item.unitPrice, line.unitPrice);
       if (normalized(item.itemName) !== normalized(line.itemName)) {
         add('ITEM', match.billIndex, item.id, item.itemName, line.itemName);
       }

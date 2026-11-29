@@ -10,6 +10,10 @@ export const GET = route(async (req: Request, { params }: Context) => {
   const { planId, billId } = await params;
   const image = await getBillImage(requireUserId(req), planId, billId);
   return new Response(new Uint8Array(image.bytes), {
-    headers: { 'Content-Type': image.mime, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' },
+    headers: {
+      'Content-Type': image.mime,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    },
   });
 });
