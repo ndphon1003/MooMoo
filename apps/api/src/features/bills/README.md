@@ -17,7 +17,7 @@ The existing bill and split schema (migrations 006 and 007) is reused.
 | GET    | /:billId/image                              | Authorized original image                                             |
 
 Use a client-generated UUID requestId for each new receipt. A repeated image upload with the same
-request ID and bytes is safe; if a manual creation times out, retrieve it by request ID before retrying.
+request ID and bytes is safe. Manual creation retries return the current equivalent resource.
 A different request ID with the same image checksum is rejected.
 
 Manual input body:
@@ -84,7 +84,8 @@ receipt and simulated exact-name/variant suggestions, not real AI; production re
 ### Lifecycle and safeguards (migration 016)
 
 - DELETE /:billId discards a draft, clears financial children and keeps a tombstone. GET/list hide it;
-  old request IDs cannot recreate it. Images remain private in storage for later lifecycle cleanup.
+  old request IDs cannot recreate it. The image is removed after commit; cleanup failures are reported
+  as cleanupPending and can be retried by DELETE. S3 also expires old uploads after 60 days.
 - Retrying manual creation with the same normalized payload and request ID returns the current bill.
   Old bills without a creation hash cannot be safely retried. Discarded IDs cannot be reused.
 - Reconcile requires overwrite: true if any prior matching or discrepancy exists. A durable reservation
@@ -97,5 +98,7 @@ receipt and simulated exact-name/variant suggestions, not real AI; production re
   quantity; ordinary acknowledgement means another receipt may cover it. Plan coverage reports ordered,
   purchased, unpurchased and remaining quantities. Partial coverage remains BILL_ADDED.
 - Group departure blocks draft obligations and outstanding confirmed-order quantities in active plans.
+  POST /api/plans/:planId/cancel-unpurchased with reviewed: true and a reason cancels a plan with no live
+  receipts, after the buyer verifies nothing was purchased.
 - AI consent is chat-access consent (groups/consent.ts). Receipt OCR and matching do not read chat;
   member IDs are not sent to Bedrock for matching. Manual entry remains independent of AI.

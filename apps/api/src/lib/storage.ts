@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { HttpError, badRequest, notFound } from './http';
 
@@ -54,6 +60,7 @@ export interface StorageService {
   exists(key: string): Promise<boolean>;
   writeLocal(key: string, bytes: Buffer): Promise<void>;
   write(key: string, bytes: Buffer): Promise<void>;
+  remove(key: string): Promise<void>;
 }
 
 function missing(error: unknown) {
@@ -81,6 +88,9 @@ class LocalStorageService implements StorageService {
   }
   async writeLocal(key: string, bytes: Buffer) {
     return this.write(key, bytes);
+  }
+  async remove(key: string) {
+    await rm(this.path(key), { force: true });
   }
   async exists(key: string) {
     try {
@@ -179,6 +189,12 @@ class S3StorageService implements StorageService {
       // A 403 or transient storage failure is not proof that the object is missing.
       throw new HttpError(503, 'storage_unavailable', 'Image storage is unavailable');
     }
+  }
+  async remove(key: string) {
+    metadata(key);
+    await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }), {
+      abortSignal: AbortSignal.timeout(5000),
+    });
   }
   async writeLocal(): Promise<void> {
     throw new HttpError(405, 'direct_upload_required', 'Upload directly to the signed S3 URL');

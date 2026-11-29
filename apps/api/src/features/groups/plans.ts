@@ -1,11 +1,11 @@
 import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
-import { conflict, notFound } from '@/lib/http';
+import { conflict, HttpError, notFound } from '@/lib/http';
 import { ORDER_RESERVATION_TTL_MS } from '@/lib/order-processing';
 import { coverageSelect, purchaseCoverage } from '@/lib/purchase-coverage';
 import { requireGroupMember } from '@/features/users';
 import { appendGroupMessage, lockGroupChat } from './chat';
-import { chatId, parseGroupInput, planInput } from './schema';
+import { cancelUnpurchasedInput, chatId, parseGroupInput, planInput } from './schema';
 
 export function createPlanInput(body: Record<string, unknown>) {
   return parseGroupInput(planInput, body, 'Invalid plan');
@@ -300,4 +300,43 @@ export async function getPlan(userId: string, planId: string) {
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );
+}
+
+// Explicitly close an entirely unpurchased plan. Never cancel a plan with a live receipt.
+export async function cancelUnpurchasedPlan(userId: string, planId: string, body: unknown) {
+  if (!chatId.safeParse(planId).success) throw notFound('Plan not found');
+  const { reason } = parseGroupInput(cancelUnpurchasedInput, body, 'Confirm no items were purchased');
+  try {
+    return await db.$transaction(
+      async (tx) => {
+        const plan = await tx.plan.findUnique({ where: { id: planId } });
+        if (!plan) throw notFound('Plan not found');
+        const member = await requireGroupMember(userId, plan.groupId, tx);
+        if (member.id !== plan.buyerMemberId) {
+          throw new HttpError(403, 'buyer_required', 'Only the buyer can cancel the plan');
+        }
+        if (plan.status === 'CANCELLED') return { status: plan.status };
+        if (plan.status !== 'ACTIVE') throw conflict('Plan is not active');
+        const bills = await tx.bill.count({ where: { planId, status: { not: 'DISCARDED' } } });
+        if (bills) throw conflict('Resolve or discard all bills before cancelling an unpurchased plan');
+        const updated = await tx.plan.update({ where: { id: planId }, data: { status: 'CANCELLED' } });
+        await tx.planMessage.create({
+          data: {
+            planId,
+            senderMemberId: member.id,
+            type: 'SYSTEM',
+            content: 'Plan cancelled: no items purchased.',
+            metadata: { reason },
+          },
+        });
+        return { status: updated.status };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
+      throw conflict('Plan changed concurrently; refresh and retry', 'plan_conflict');
+    }
+    throw error;
+  }
 }

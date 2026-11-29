@@ -5,6 +5,7 @@ type ReceiptRow = {
   planId: string;
   merchantName: string | null;
   billNumber: string | null;
+  purchasedAt?: Date | null;
   imageKey: string | null;
   subtotal: bigint;
   totalDiscount: bigint;
@@ -37,10 +38,19 @@ export function duplicateKind(a: ReceiptRow, b: ReceiptRow) {
   if (hash && hash === checksum(b.imageKey)) return 'DEFINITE';
   const merchant = normalized(a.merchantName);
   const number = normalized(a.billNumber);
-  const sameIdentity = Boolean(merchant && number &&
-    merchant === normalized(b.merchantName) && number === normalized(b.billNumber));
-  if (sameIdentity && a.planId === b.planId) return 'DEFINITE';
+  const sameMerchant = Boolean(merchant && merchant === normalized(b.merchantName));
+  const sameNumber = Boolean(number && number === normalized(b.billNumber));
+  const sameIdentity = sameMerchant && sameNumber;
+  const distinctDates =
+    a.purchasedAt && b.purchasedAt && Math.abs(a.purchasedAt.getTime() - b.purchasedAt.getTime()) > 86400000;
+  if (sameIdentity && a.planId === b.planId && !distinctDates) return 'DEFINITE';
+  const sameTotals =
+    a.subtotal === b.subtotal &&
+    a.totalAmount === b.totalAmount &&
+    a.totalDiscount === b.totalDiscount &&
+    a.totalFee === b.totalFee;
   if (sameIdentity || receiptFingerprint(a) === receiptFingerprint(b)) return 'SUSPECTED';
+  if (sameTotals && (sameMerchant || sameNumber)) return 'SUSPECTED';
   return null;
 }
 

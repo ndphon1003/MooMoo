@@ -174,7 +174,9 @@ function matchesFrom(bill: BillRow): Match[] {
   );
 }
 function publicBill(bill: BillRow) {
-  const { imageKey, creationHash: _creationHash, reconcileStartedAt, items, adjustments, splits, ...rest } = bill;
+  const { imageKey, creationHash, reconcileStartedAt, items, adjustments, splits, ...rest } = bill;
+  // Internal idempotency hash is not part of the public contract.
+  void creationHash;
   return {
     ...rest,
     revision: bill.updatedAt.toISOString(),
@@ -514,6 +516,11 @@ export async function uploadBillImage(
   });
   // Persist reservation before storage: same request ID and checksum can retry safely.
   await storage().write(imageKey, bytes);
+  const current = await db.bill.findUnique({ where: { id: requestId }, select: { status: true } });
+  if (current?.status === 'DISCARDED') {
+    await removeDiscardedImage(imageKey);
+    throw notFound('Bill not found');
+  }
   return getBill(userId, planId, requestId);
 }
 export async function extractBill(userId: string, planId: string, billId: string) {
@@ -769,14 +776,25 @@ export async function confirmBill(userId: string, planId: string, billId: string
     return publicBill(confirmed);
   });
 }
+async function removeDiscardedImage(imageKey: string | null) {
+  if (!imageKey) return true;
+  try {
+    await storage().remove(imageKey);
+    return true;
+  } catch {
+    // DB tombstone remains authoritative; repeated discard retries cleanup.
+    return false;
+  }
+}
+
 // Keep a tombstone to invalidate old request IDs and in-flight AI reservations.
 export async function discardBill(userId: string, planId: string, billId: string) {
   validId(billId);
-  return transaction(async (tx) => {
+  const imageKey = await transaction(async (tx) => {
     await access(tx, userId, planId, true);
     const bill = await tx.bill.findFirst({ where: { id: billId, planId }, include });
     if (!bill) throw notFound('Bill not found');
-    if (bill.status === 'DISCARDED') return { discarded: true };
+    if (bill.status === 'DISCARDED') return bill.imageKey;
     draft(bill);
     await clearSplit(tx, billId);
     await tx.billDiscrepancy.deleteMany({ where: { billId } });
@@ -786,8 +804,10 @@ export async function discardBill(userId: string, planId: string, billId: string
       where: { id: billId },
       data: { status: 'DISCARDED', reconcileStartedAt: null, updatedAt: nextRevision(bill) },
     });
-    return { discarded: true };
+    return bill.imageKey;
   });
+  const cleaned = await removeDiscardedImage(imageKey);
+  return { discarded: true, cleanupPending: !cleaned };
 }
 export async function listBills(userId: string, planId: string) {
   await access(db, userId, planId);

@@ -55,10 +55,18 @@ jobs:
       - name: Lint
         run: pnpm lint
       - name: Formatting
+        id: formatting
         run: pnpm format:check
+      - name: Formatting diagnostics
+        if: failure() && steps.formatting.outcome == 'failure'
+        run: |
+          pnpm exec prettier --write apps/api/src/features/bills apps/api/src/features/groups apps/api/src/features/orders/service.ts apps/api/src/lib/purchase-coverage.ts apps/api/src/lib/storage.ts apps/api/prisma/tests/bills.integration.test.ts
+          git diff -- apps/api/src apps/api/prisma/tests/bills.integration.test.ts
       - name: Typecheck
         run: pnpm typecheck
       - name: Tests
+        env:
+          RUN_BILL_DB_TESTS: 'true'
         run: pnpm test
       - name: User Management integration (isolated demo database)
         run: |
