@@ -48,7 +48,7 @@ export async function leaveGroup(userId: string, groupId: string) {
         });
         const items = await tx.orderItem.findMany({
           where: {
-            order: { status: 'CONFIRMED', plan: { groupId, status: 'ACTIVE' } },
+            order: { status: 'CONFIRMED', plan: { groupId, status: 'ACTIVE', purchasesClosedAt: null } },
             OR: [{ memberId: member.id }, { order: { plan: { buyerMemberId: member.id } } }],
           },
           select: coverageSelect,

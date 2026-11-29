@@ -60,6 +60,7 @@ async function access(tx: Tx, userId: string, planId: string, write = false) {
     throw new HttpError(403, 'buyer_required', 'Only the buyer can change bills');
   }
   if (write && plan.status !== 'ACTIVE') throw conflict('Plan is not active');
+  if (write && plan.purchasesClosedAt) throw conflict('Purchases are closed', 'purchases_closed');
   return { plan, member };
 }
 async function findBill(tx: Tx, planId: string, billId: string) {
@@ -785,6 +786,10 @@ export async function confirmBill(userId: string, planId: string, billId: string
         updatedAt: nextRevision(bill),
       },
       include,
+    });
+    await tx.plan.update({
+      where: { id: planId },
+      data: { updatedAt: new Date(Math.max(Date.now(), plan.updatedAt.getTime() + 1)) },
     });
     return publicBill(confirmed);
   });

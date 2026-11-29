@@ -114,6 +114,7 @@ async function groupPlans(groupId: string) {
       id: true,
       title: true,
       status: true,
+      purchasesClosedAt: true,
       createdAt: true,
       updatedAt: true,
       _count: { select: { messages: true } },
@@ -147,6 +148,10 @@ async function groupPlans(groupId: string) {
     .map((plan) => {
       const confirmed = plan.orders.find((order) => order.status === 'CONFIRMED');
       const coverage = confirmed ? purchaseCoverage(confirmed.items) : null;
+      if (plan.purchasesClosedAt && coverage) {
+        coverage.unpurchased += coverage.remaining;
+        coverage.remaining = 0;
+      }
       const stage = planStage({
         hasMenu: plan.menus.length > 0,
         orderStatus: plan.orders[0]?.status,
@@ -165,6 +170,7 @@ async function groupPlans(groupId: string) {
         status: plan.status,
         stage,
         coverage,
+        purchasesClosedAt: plan.purchasesClosedAt,
         paidOff,
         progress,
         messageCount: plan._count.messages,

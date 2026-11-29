@@ -59,6 +59,7 @@ async function access(tx: Tx, userId: string, planId: string, write = false) {
     throw new HttpError(403, 'buyer_required', 'Only the buyer can change the order');
   }
   if (write && plan.status !== 'ACTIVE') throw conflict('Plan is not active');
+  if (write && plan.purchasesClosedAt) throw conflict('Purchases are closed', 'purchases_closed');
   return { plan, member };
 }
 

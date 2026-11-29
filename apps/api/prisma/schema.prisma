@@ -202,6 +202,8 @@ model Plan {
   /// Only the buyer may ask the AI to build the order.
   buyerMemberId     String   @map("buyer_member_id") @db.Uuid
   title             String
+  purchasesClosedAt DateTime? @map("purchases_closed_at") @db.Timestamptz(6)
+  purchaseClosure   Json?     @map("purchase_closure")
   /// ACTIVE | COMPLETED | CANCELLED
   status            String   @default("ACTIVE")
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
