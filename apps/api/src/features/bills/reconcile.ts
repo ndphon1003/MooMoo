@@ -5,6 +5,8 @@ export type ExpectedItem = {
   id: string;
   memberId: string;
   itemName: string;
+  menuItemId?: string | null;
+  selectedOptions?: { optionType: string; name: string }[];
   unitPrice: bigint;
   quantity: number;
   remaining: number;
@@ -19,6 +21,55 @@ export type Difference = {
 
 export function normalized(name: string) {
   return name.normalize('NFC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase('vi');
+}
+
+// Match explicit variant labels without losing the original receipt text.
+function label(value: string) {
+  return normalized(value).replace(/[()[\],+–—-]/gu, ' ').replace(/\s+/gu, ' ').trim();
+}
+
+function optionLabels(option: NonNullable<ExpectedItem['selectedOptions']>[number]) {
+  const name = label(option.name);
+  if (option.optionType !== 'SIZE') return [name];
+  const groups = [
+    ['nhỏ', 'nho', 's', 'small'],
+    ['vừa', 'vua', 'm', 'medium'],
+    ['lớn', 'lon', 'l', 'large'],
+  ];
+  const group = groups.find((sizes) => sizes.includes(name)) ?? [name];
+  return group.flatMap((size) => [size, 'size ' + size]);
+}
+
+function optionKey(item: ExpectedItem) {
+  return JSON.stringify(
+    (item.selectedOptions ?? [])
+      .map((option) => [option.optionType, normalized(option.name)])
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+  );
+}
+
+function variantKey(item: ExpectedItem) {
+  return JSON.stringify([item.menuItemId ?? null, normalized(item.itemName), optionKey(item)]);
+}
+
+// Consume only printed suffixes, in any order. Do not infer a missing size or topping from price.
+function variantSuffix(value: string, item: ExpectedItem) {
+  const remaining = [...(item.selectedOptions ?? [])];
+  let prefix = label(value);
+  while (remaining.length) {
+    const choices = remaining
+      .flatMap((option, index) => optionLabels(option).map((name) => ({ index, name })))
+      .sort((a, b) => b.name.length - a.name.length);
+    const match = choices.find(({ name }) => prefix.endsWith(' ' + name));
+    if (!match) return null;
+    prefix = prefix.slice(0, -match.name.length - 1).trim();
+    remaining.splice(match.index, 1);
+  }
+  return prefix;
+}
+
+function samePrintedVariant(item: ExpectedItem, name: string) {
+  return variantSuffix(name, item) === label(item.itemName);
 }
 
 // AI proposes candidates, never quantities, prices or member assignments.
@@ -44,14 +95,22 @@ export function proposeMatches(
   const matches: Match[] = [];
   for (const [billIndex, line] of receipt.items.entries()) {
     const available = order.filter((item) => (remaining.get(item.id) ?? 0) > 0 && members.has(item.memberId));
-    const exact = available.filter((item) => normalized(item.itemName) === normalized(line.itemName));
-    const hinted = available.filter((item) => hints.get(billIndex)?.includes(item.id));
+    const exact = order.filter((item) => samePrintedVariant(item, line.itemName));
+    const baseOnly = order.filter((item) => label(item.itemName) === label(line.itemName));
+    const hinted = order.filter((item) => hints.get(billIndex)?.includes(item.id));
     const hintedNames = new Set(hinted.map((item) => normalized(item.itemName)));
-    const candidates = exact.length
-      ? exact
-      : available.filter((item) => hintedNames.has(normalized(item.itemName)));
+    // Expand hints across equivalent members, but never collapse different configurations.
+    // Include exhausted variants when detecting ambiguity so a repeat receipt cannot spill into another size.
+    const semantic = order.filter(
+      (item) =>
+        hintedNames.has(normalized(item.itemName)) &&
+        (!(item.selectedOptions ?? []).length || variantSuffix(line.itemName, item) !== null),
+    );
+    if (baseOnly.some((item) => (item.selectedOptions ?? []).length > 0)) continue;
+    const plausible = exact.length ? exact : semantic;
+    if (new Set(plausible.map(variantKey)).size !== 1) continue;
+    const candidates = available.filter((item) => plausible.some((candidate) => candidate.id === item.id));
     // Never guess which member bought a partial quantity of a shared item.
-    if (new Set(candidates.map((item) => normalized(item.itemName))).size > 1) continue;
     const total = candidates.reduce((sum, item) => sum + (remaining.get(item.id) ?? 0), 0);
     if (candidates.length !== 1 && total !== line.quantity) continue;
     let left = line.quantity;
@@ -110,8 +169,11 @@ export function audit(receipt: Receipt, order: ExpectedItem[], members: Set<stri
       usedOrder.set(item.id, quantity);
       if (item.unitPrice !== BigInt(line.unitPrice))
         add('PRICE', match.billIndex, item.id, item.unitPrice, line.unitPrice);
-      if (normalized(item.itemName) !== normalized(line.itemName)) {
-        add('ITEM', match.billIndex, item.id, item.itemName, line.itemName);
+      if (!samePrintedVariant(item, line.itemName)) {
+        const expectedName = [item.itemName, ...(item.selectedOptions ?? []).map((option) => option.name)].join(
+          ' - ',
+        );
+        add('ITEM', match.billIndex, item.id, expectedName, line.itemName);
       }
     } else {
       add('ITEM', match.billIndex, null, 'Not in confirmed order', line.itemName);

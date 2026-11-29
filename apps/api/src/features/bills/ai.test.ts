@@ -1,0 +1,122 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readReceipt, suggestReceiptMatches } from './ai';
+import { billExtractionPrompt, billReconciliationPrompt } from './prompt';
+import { aiReceiptSchema, receiptSchema, suggestionsSchema } from './schema';
+
+const { send, destroy } = vi.hoisted(() => ({ send: vi.fn(), destroy: vi.fn() }));
+vi.mock('@aws-sdk/client-bedrock-runtime', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-bedrock-runtime')>();
+  return {
+    ...actual,
+    BedrockRuntimeClient: class {
+      send = send;
+      destroy = destroy;
+    },
+  };
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.resetAllMocks();
+});
+
+function toolResponse(name: string, input: unknown) {
+  return {
+    stopReason: 'tool_use',
+    output: { message: { content: [{ toolUse: { name, input } }] } },
+  };
+}
+
+function example(prompt: string) {
+  const start = prompt.indexOf('\n{');
+  const end = prompt.indexOf('\n}\n', start);
+  return JSON.parse(prompt.slice(start + 1, end + 2));
+}
+
+const receipt = receiptSchema.parse(example(billExtractionPrompt));
+const image = { mime: 'image/jpeg' as const, bytes: Buffer.from([0xff, 0xd8, 0xff]) };
+
+describe('bill AI adapter', () => {
+  it('keeps both illustrative outputs aligned with strict tool contracts', () => {
+    expect(aiReceiptSchema.parse(example(billExtractionPrompt))).toEqual(receipt);
+    expect(suggestionsSchema.parse(example(billReconciliationPrompt))).toEqual(example(billReconciliationPrompt));
+  });
+
+  it('uses the extraction prompt, image and forced tool with integer amounts', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    send.mockResolvedValue(toolResponse('read_bill', receipt));
+    expect(await readReceipt(image)).toEqual(receipt);
+    expect(send.mock.calls[0][0].input).toMatchObject({
+      system: [{ text: billExtractionPrompt }],
+      messages: [
+        {
+          role: 'user',
+          content: [{ image: { format: 'jpeg', source: { bytes: image.bytes } } }, { text: expect.any(String) }],
+        },
+      ],
+      toolConfig: { toolChoice: { tool: { name: 'read_bill' } } },
+    });
+    expect(destroy).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { ...receipt, totalDiscount: null },
+    { ...receipt, items: [] },
+    { ...receipt, items: [{ ...receipt.items[0], quantity: null }] },
+  ])('rejects unreadable essential fields rather than guessing', async (value) => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    send.mockResolvedValue(toolResponse('read_bill', value));
+    await expect(readReceipt(image)).rejects.toMatchObject({ code: 'bill_unreadable' });
+  });
+
+  it('keeps visible arithmetic mismatches for backend review', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    const changed = { ...receipt, totalAmount: 82001 };
+    send.mockResolvedValue(toolResponse('read_bill', changed));
+    expect(await readReceipt(image)).toEqual(changed);
+  });
+
+  it('rejects malformed, unexpected and truncated tool responses', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    send.mockResolvedValueOnce(toolResponse('read_bill', { ...receipt, subtotal: '90k' }));
+    await expect(readReceipt(image)).rejects.toMatchObject({ code: 'bill_ai_invalid' });
+    send.mockResolvedValueOnce(toolResponse('wrong_tool', receipt));
+    await expect(readReceipt(image)).rejects.toMatchObject({ code: 'bill_ai_invalid' });
+    send.mockResolvedValueOnce({ ...toolResponse('read_bill', receipt), stopReason: 'max_tokens' });
+    await expect(readReceipt(image)).rejects.toMatchObject({ code: 'bill_ai_invalid' });
+  });
+
+  it('passes selected variants and remaining quantities, not member identities, to matching', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    const id = '00000000-0000-4000-8000-000000000001';
+    const suggestions = { suggestions: [{ billIndex: 0, orderItemIds: [id] }] };
+    send.mockResolvedValue(toolResponse('match_bill', suggestions));
+    const result = await suggestReceiptMatches(receipt, [
+      {
+        id,
+        memberId: 'private-member',
+        itemName: 'Cà phê mẫu',
+        selectedOptions: [{ optionType: 'SIZE', name: 'Nhỏ' }],
+        quantity: 2,
+        remaining: 1,
+        unitPrice: 40000n,
+      },
+    ]);
+    expect(result).toEqual(suggestions.suggestions);
+    const command = send.mock.calls[0][0].input;
+    expect(command.system).toEqual([{ text: billReconciliationPrompt }]);
+    expect(command.toolConfig.toolChoice).toEqual({ tool: { name: 'match_bill' } });
+    const data = JSON.parse(command.messages[0].content[0].text);
+    expect(data.order).toEqual([
+      {
+        id,
+        itemName: 'Cà phê mẫu',
+        menuItemId: null,
+        selectedOptions: [{ optionType: 'SIZE', name: 'Nhỏ' }],
+        quantity: 1,
+        unitPrice: '40000',
+      },
+    ]);
+    expect(command.messages[0].content[0].text).not.toContain('private-member');
+  });
+});

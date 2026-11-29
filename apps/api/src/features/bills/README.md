@@ -42,8 +42,15 @@ Money in requests is integer VND; money in responses is a decimal string. Line a
 before discount; discount and fee allocation belongs to module 07. The API preserves the original
 image and allows manual correction if extraction fails.
 
-After intake, exact-name matching is deterministic. The optional reconciliation endpoint accepts
-expectedRevision and uses Nova 2 Lite to propose candidate order IDs. It replaces draft matches;
+Extraction uses a dedicated Vietnamese prompt with a nullable AI-only schema. Unreadable essential
+fields or an empty receipt fail with bill_unreadable; the original image remains available for review.
+Printed variants are retained in itemName; discounts and fees remain aggregate amounts. No voucher
+codes or eligibility are inferred. Printed arithmetic discrepancies are preserved for correction.
+
+After intake, explicit printed name and variant matching is deterministic. The optional reconciliation
+endpoint accepts expectedRevision and uses Nova 2 Lite with confirmed order selectedOptions to
+propose candidate order IDs. Ambiguous variants and partial shared quantities remain unassigned.
+Semantic aliases not verified by deterministic matching remain ITEM discrepancies for human review. It replaces draft matches;
 do it before manual review. AI never calculates payable amounts or selects a member for an ambiguous
 partial line. For review, PATCH accepts expectedRevision, receipt and matches (each entry includes
 billIndex, orderItemId or null for an extra item, memberId and quantity). Bill indices are zero-based

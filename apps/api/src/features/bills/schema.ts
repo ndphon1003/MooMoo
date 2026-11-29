@@ -25,6 +25,24 @@ export const receiptSchema = z.strictObject({
 });
 export type Receipt = z.infer<typeof receiptSchema>;
 
+// The model can report unreadable fields honestly. Only a complete receipt can be persisted.
+export const aiReceiptSchema = receiptSchema.extend({
+  subtotal: money.nullable(),
+  totalDiscount: money.nullable(),
+  totalFee: money.nullable(),
+  totalAmount: money.nullable(),
+  items: z
+    .array(
+      z.strictObject({
+        itemName: name.nullable(),
+        quantity: z.number().int().min(1).max(1000).nullable(),
+        unitPrice: money.nullable(),
+        totalAmount: money.nullable(),
+      }),
+    )
+    .max(100),
+});
+
 const matchSchema = z.strictObject({
   billIndex: z.number().int().min(0).max(99),
   orderItemId: uuid.nullable(),

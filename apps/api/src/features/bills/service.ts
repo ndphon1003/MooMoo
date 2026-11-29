@@ -75,6 +75,22 @@ function nextRevision(bill: BillRow) {
 function ready(bill: BillRow) {
   if (bill.processingStatus !== 'READY') throw conflict('Bill is not ready');
 }
+function selectedOptions(value: Prisma.JsonValue): NonNullable<ExpectedItem['selectedOptions']> {
+  if (!Array.isArray(value)) throw conflict('Invalid confirmed order options');
+  return value.map((option) => {
+    if (
+      !option ||
+      typeof option !== 'object' ||
+      Array.isArray(option) ||
+      typeof option.optionType !== 'string' ||
+      typeof option.name !== 'string' ||
+      !option.name.trim()
+    ) {
+      throw conflict('Invalid confirmed order options');
+    }
+    return { optionType: option.optionType, name: option.name };
+  });
+}
 async function orderContext(tx: Tx, planId: string, orderId: string, groupId: string) {
   validId(orderId);
   const order = await tx.order.findFirst({
@@ -98,6 +114,8 @@ async function orderContext(tx: Tx, planId: string, orderId: string, groupId: st
     id: item.id,
     memberId: item.memberId,
     itemName: item.itemName,
+    menuItemId: item.menuItemId,
+    selectedOptions: selectedOptions(item.selectedOptions),
     quantity: item.quantity,
     unitPrice: item.unitPrice,
     remaining: item.quantity - (used.get(item.id) ?? 0),

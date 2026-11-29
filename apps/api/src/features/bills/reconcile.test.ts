@@ -40,9 +40,7 @@ describe('bill reconciliation', () => {
     expect(proposeMatches(alias, order, members, [{ billIndex: 0, orderItemIds: ['1'] }])).toEqual([]);
   });
   it('rejects out-of-scope AI references and wrong-member assignments', () => {
-    expect(() =>
-      proposeMatches(receipt, order, members, [{ billIndex: 0, orderItemIds: ['unknown'] }]),
-    ).toThrow();
+    expect(() => proposeMatches(receipt, order, members, [{ billIndex: 0, orderItemIds: ['unknown'] }])).toThrow();
     expect(() =>
       audit(receipt, order, members, [{ billIndex: 0, orderItemId: '1', memberId: 'b', quantity: 1 }]),
     ).toThrow();
@@ -67,5 +65,103 @@ describe('bill reconciliation', () => {
     const alias = { ...receipt, items: [{ ...receipt.items[0], itemName: 'Milk tea' }] };
     const matches = proposeMatches(alias, order, members, [{ billIndex: 0, orderItemIds: ['1', '2'] }]);
     expect(audit(alias, order, members, matches).map((d) => d.type)).toEqual(['ITEM', 'ITEM']);
+  });
+});
+
+describe('Highlands receipt variants', () => {
+  const variants: ExpectedItem[] = [
+    {
+      id: 'small',
+      memberId: 'a',
+      itemName: 'Phin Di Hạnh Nhân',
+      menuItemId: 'phin',
+      selectedOptions: [{ optionType: 'SIZE', name: 'Nhỏ' }],
+      quantity: 1,
+      remaining: 1,
+      unitPrice: 45000n,
+    },
+    {
+      id: 'medium',
+      memberId: 'b',
+      itemName: 'Phin Di Hạnh Nhân',
+      menuItemId: 'phin',
+      selectedOptions: [{ optionType: 'SIZE', name: 'Vừa' }],
+      quantity: 1,
+      remaining: 1,
+      unitPrice: 49000n,
+    },
+    { id: 'pate', memberId: 'b', itemName: 'Pate', quantity: 1, remaining: 1, unitPrice: 19000n },
+    {
+      id: 'freeze',
+      memberId: 'a',
+      itemName: 'Freeze Trà Xanh',
+      selectedOptions: [{ optionType: 'SIZE', name: 'Vừa' }],
+      quantity: 1,
+      remaining: 1,
+      unitPrice: 65000n,
+    },
+  ];
+  const highlands: Receipt = {
+    merchantName: 'HIGHLANDS COFFEE',
+    billNumber: '001',
+    subtotal: 178000,
+    totalDiscount: 20000,
+    totalFee: 0,
+    totalAmount: 158000,
+    items: [
+      { itemName: 'Phin Di Hạnh Nhân - Nhỏ', quantity: 1, unitPrice: 45000, totalAmount: 45000 },
+      { itemName: 'Phin Di Hạnh Nhân - Vừa', quantity: 1, unitPrice: 49000, totalAmount: 49000 },
+      { itemName: 'Pate', quantity: 1, unitPrice: 19000, totalAmount: 19000 },
+      { itemName: 'Freeze Trà Xanh - Vừa', quantity: 1, unitPrice: 65000, totalAmount: 65000 },
+    ],
+  };
+
+  it('matches all four lines with a voucher and no artificial discrepancies', () => {
+    const matches = proposeMatches(highlands, variants, members);
+    expect(matches.map((match) => match.orderItemId)).toEqual(['small', 'medium', 'pate', 'freeze']);
+    expect(audit(highlands, variants, members, matches)).toEqual([]);
+  });
+
+  it('recognizes an explicit size alias even with a price change', () => {
+    const changed = {
+      ...highlands,
+      subtotal: 179000,
+      totalAmount: 159000,
+      items: [
+        { ...highlands.items[0], itemName: 'Phin Di Hạnh Nhân (Size S)', unitPrice: 46000, totalAmount: 46000 },
+        ...highlands.items.slice(1),
+      ],
+    };
+    const matches = proposeMatches(changed, variants, members, [{ billIndex: 0, orderItemIds: ['medium'] }]);
+    expect(matches[0].orderItemId).toBe('small');
+    expect(audit(changed, variants, members, matches).map((difference) => difference.type)).toEqual(['PRICE']);
+  });
+
+  it('never uses a model hint to guess an omitted size', () => {
+    const ambiguous = {
+      ...highlands,
+      items: [{ ...highlands.items[0], itemName: 'Phin Di Hạnh Nhân' }],
+    };
+    expect(
+      proposeMatches(ambiguous, variants, members, [{ billIndex: 0, orderItemIds: ['small'] }]),
+    ).toEqual([]);
+  });
+
+  it('does not use a different size after a matching variant is exhausted', () => {
+    const used = variants.map((item) => (item.id === 'small' ? { ...item, remaining: 0 } : item));
+    expect(
+      proposeMatches({ ...highlands, items: [highlands.items[0]] }, used, members, [
+        { billIndex: 0, orderItemIds: ['medium'] },
+      ]),
+    ).toEqual([]);
+  });
+
+  it('expands a semantic alias across equivalent members, not other sizes', () => {
+    const shared = [...variants, { ...variants[0], id: 'another-small', memberId: 'b' }];
+    const alias = { ...highlands, items: [{ ...highlands.items[0], itemName: 'Almond coffee - S' }] };
+    expect(proposeMatches(alias, shared, members, [{ billIndex: 0, orderItemIds: ['small'] }])).toEqual([]);
+    alias.items[0].quantity = 2;
+    const matches = proposeMatches(alias, shared, members, [{ billIndex: 0, orderItemIds: ['small'] }]);
+    expect(matches.map((match) => match.orderItemId)).toEqual(['small', 'another-small']);
   });
 });
