@@ -7,7 +7,6 @@ import app.moomoo.shared.feature.groups.GroupRepository
 import app.moomoo.shared.feature.menus.MenuRepository
 import app.moomoo.shared.feature.menus.PlanMenu
 import app.moomoo.shared.feature.orders.EditOrderLine
-import app.moomoo.shared.feature.orders.MerchantOrder
 import app.moomoo.shared.feature.orders.OrderRepository
 import app.moomoo.shared.feature.orders.OrderSnapshot
 import app.moomoo.shared.feature.orders.PlanOrder
@@ -45,8 +44,6 @@ internal data class PlanScreenState(
     val members: Map<String, String> = emptyMap(),
     val loadingCatalog: Boolean = false,
     val catalogError: String? = null,
-    val merchantOrder: MerchantOrder? = null,
-    val merchantError: String? = null,
     val sourceMessages: List<ChatMessage> = emptyList(),
     val readingSources: Boolean = false,
 ) {
@@ -298,20 +295,6 @@ internal class PlanViewModel(
                 mutableState.update { it.copy(editingOrder = false) }
             }
             reload()
-        }
-    }
-
-    fun loadMerchant(orderId: String) {
-        mutableState.update { it.copy(merchantOrder = null, merchantError = null) }
-        viewModelScope.launch {
-            try {
-                val summary = orders.merchant(planId, orderId)
-                if (state.value.order?.id == orderId) mutableState.update { it.copy(merchantOrder = summary) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                mutableState.update { it.copy(merchantError = "Chưa tải được đơn cho quầy.") }
-            }
         }
     }
 

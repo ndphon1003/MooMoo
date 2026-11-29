@@ -35,6 +35,9 @@ sealed interface Route {
     /** 05–18 Plan with its two tabs, Chat and Hóa đơn. */
     @Serializable data class Plan(val planId: String, val tab: PlanTab = PlanTab.Chat) : Route
 
+    /** 12 Cho quầy xem. */
+    @Serializable data class MerchantOrder(val planId: String, val orderId: String, val planTitle: String) : Route
+
     /** 20 Công nợ of one group. */
     @Serializable data class Debts(val groupId: String) : Route
 
