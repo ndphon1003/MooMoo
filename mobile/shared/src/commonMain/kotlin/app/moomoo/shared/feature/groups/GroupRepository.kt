@@ -59,6 +59,13 @@ class GroupRepository(
     suspend fun setAiConsent(groupId: String, enabled: Boolean): Boolean =
         api.patch<AiConsent, AiConsent>("api/groups/$groupId/ai-consent", AiConsent(enabled)).aiConsent
 
+    /** Leave uses the server's current balance, and removes successful departures from the cache. */
+    suspend fun leave(groupId: String): LeaveGroupResult {
+        val result = api.post<EmptyBody, LeaveGroupResult>("api/groups/$groupId/leave", EmptyBody())
+        if (result.left) _groups.update { list -> list?.filterNot { it.id == groupId } }
+        return result
+    }
+
     /** Forget the list, e.g. when another member signs in on this phone. */
     fun clear() {
         _groups.value = null
@@ -108,3 +115,6 @@ class GroupRepository(
 
 @Serializable
 private data class AiConsent(val aiConsent: Boolean)
+
+@Serializable
+data class LeaveGroupResult(val left: Boolean, val receivable: String = "0", val payable: String = "0")

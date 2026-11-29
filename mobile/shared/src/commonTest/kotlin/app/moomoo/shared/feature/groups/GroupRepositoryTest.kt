@@ -187,4 +187,31 @@ class GroupRepositoryTest {
                 }
             assertEquals("group_not_found", assertFailsWith<ApiException> { repo(engine).group("g9") }.code)
         }
+
+    @Test
+    fun leavePreservesCachedGroupWhenBalanceExistsAndRemovesItOnSuccess() = runTest {
+        var blocked = true
+        val engine = MockEngine { request ->
+            if (request.method == HttpMethod.Get) {
+                respond("""{"groups":[${summary("g1", "Nhóm")}]}""", headers = json)
+            } else {
+                assertEquals("/api/groups/g1/leave", request.url.encodedPath)
+                if (blocked) respond("""{"left":false,"receivable":"45000","payable":"30000"}""", headers = json)
+                else respond("""{"left":true}""", headers = json)
+            }
+        }
+        val repository = repo(engine)
+        repository.refresh()
+        repository.groups.test {
+            assertEquals("g1", awaitItem()!!.single().id)
+            val result = repository.leave("g1")
+            assertEquals(false, result.left)
+            assertEquals("45000", result.receivable)
+            assertEquals("30000", result.payable)
+            expectNoEvents()
+            blocked = false
+            assertEquals(true, repository.leave("g1").left)
+            assertEquals(emptyList(), awaitItem())
+        }
+    }
 }

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import app.moomoo.shared.core.network.ApiException
 import app.moomoo.shared.feature.groups.GroupDetail
 import app.moomoo.shared.feature.groups.GroupRepository
+import app.moomoo.shared.feature.groups.LeaveGroupResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +21,10 @@ data class GroupUiState(
     val notFound: Boolean = false,
     val savingAiConsent: Boolean = false,
     val consentError: String? = null,
+    val leaving: Boolean = false,
+    val left: Boolean = false,
+    val leaveBalance: LeaveGroupResult? = null,
+    val leaveError: String? = null,
 )
 
 /** GR-02 (#96): loads 02 Trang nhóm from `GET /api/groups/{id}`; [load] again to refresh. */
@@ -54,6 +59,30 @@ class GroupViewModel(
                 }
             }
         }
+    }
+
+    fun leave() {
+        if (state.value.leaving || state.value.left) return
+        _state.update { it.copy(leaving = true, leaveError = null, leaveBalance = null) }
+        viewModelScope.launch {
+            try {
+                val result = groups.leave(groupId)
+                _state.update {
+                    if (result.left) it.copy(left = true)
+                    else it.copy(leaveBalance = result)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _state.update { it.copy(leaveError = "Chưa rời được nhóm. Hãy thử lại.") }
+            } finally {
+                _state.update { it.copy(leaving = false) }
+            }
+        }
+    }
+
+    fun dismissLeaveError() {
+        _state.update { it.copy(leaveBalance = null, leaveError = null) }
     }
 
     fun setAiConsent(enabled: Boolean) {

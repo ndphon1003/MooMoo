@@ -136,14 +136,21 @@ export async function acceptInvitation(userId: string, raw: string) {
       // Older chat counts as read: a newcomer should not open the group to a pile of unread.
       const now = new Date();
       const count = await tx.groupMember.count({ where: { groupId, status: 'ACTIVE' } });
+      const role = count === 0 && mine ? 'OWNER' : 'MEMBER';
       if (count >= MAX_MEMBERS) throw new HttpError(409, 'group_full', 'This group is full');
-      if (mine) {
-        await tx.groupMember.update({
-          where: { id: mine.id },
-          data: { status: 'ACTIVE', leftAt: null, role: 'MEMBER', joinedAt: now, lastReadAt: now },
+      const active = mine
+        ? await tx.groupMember.update({
+            where: { id: mine.id },
+            data: { status: 'ACTIVE', leftAt: null, role, joinedAt: now, lastReadAt: now },
+          })
+        : await tx.groupMember.create({
+            data: { groupId, userId, role: count === 0 ? 'OWNER' : 'MEMBER', lastReadAt: now },
+          });
+      if (count === 0) {
+        await tx.plan.updateMany({
+          where: { groupId, status: 'ACTIVE', buyer: { status: 'LEFT' } },
+          data: { buyerMemberId: active.id },
         });
-      } else {
-        await tx.groupMember.create({ data: { groupId, userId, role: 'MEMBER', lastReadAt: now } });
       }
       return true;
     })
