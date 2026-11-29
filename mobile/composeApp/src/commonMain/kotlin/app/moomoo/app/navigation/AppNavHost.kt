@@ -320,8 +320,8 @@ fun AppNavHost(
         composable<Route.Debts> { entry ->
             DebtsScreen(
                 groupId = entry.toRoute<Route.Debts>().groupId,
+                groups = container.groups,
                 onBack = { nav.popBackStack() },
-                onTransferDone = { nav.navigate(Route.TransferDone(DemoIds.PAYMENT)) },
             )
         }
         composable<Route.TransferDone> { entry ->
