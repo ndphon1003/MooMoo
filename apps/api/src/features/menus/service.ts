@@ -325,7 +325,7 @@ async function replaceItems(
       planId,
       status: 'DRAFT',
       processingStatus: { in: ['READY', 'PENDING'] },
-      bills: { none: {} },
+      bills: { none: { status: { not: 'DISCARDED' } } },
       orderMenus: { some: { menuId } },
     },
     data: { processingStatus: 'PENDING' },
@@ -387,10 +387,12 @@ export async function extractMenu(
   );
   const pending = await transaction('extract_reserve', async (tx) => {
     const { member } = await access(userId, planId, tx, true);
+    let replacesReadyImage = false;
     if (replacement) {
       const target = await readyMenu(tx, userId, planId, replacement.menuId);
       if (target.updatedAt.toISOString() !== replacement.expectedUpdatedAt)
         throw conflict('Menu changed; reload and retry');
+      replacesReadyImage = target.sourceType === 'IMAGE';
     }
     const cutoff = new Date(Date.now() - 5 * 60_000);
     await tx.menu.updateMany({
@@ -403,7 +405,9 @@ export async function extractMenu(
     const ready = await tx.menu.count({
       where: { planId, sourceType: 'IMAGE', processingStatus: 'READY' },
     });
-    if (ready >= MAX_READY_IMAGE_MENUS && !replacement) throw conflict('Maximum 20 extracted menus per plan');
+    if (ready >= MAX_READY_IMAGE_MENUS && !replacesReadyImage) {
+      throw conflict('Maximum 20 extracted menus per plan');
+    }
     const recent = await tx.menu.count({
       where: { planId, sourceType: 'IMAGE', createdAt: { gte: new Date(Date.now() - 24 * 60 * 60_000) } },
     });
