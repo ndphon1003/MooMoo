@@ -103,7 +103,8 @@ internal fun MerchantOrderScreen(
                                     .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                                     .background(colors.primaryContainer)
                                     .padding(horizontal = 16.dp, vertical = 10.dp).semantics { heading() },
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = colors.onSurface,
                             )
                         }
                         itemsIndexed(group.lines) { row, line ->
