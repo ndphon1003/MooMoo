@@ -35,6 +35,8 @@ internal enum class MooGlyph(val path: String, val strokeWidth: Float = 1.8f) {
     Link("M10 13 L14 9 M8 15 L6.5 16.5 A3.5 3.5 0 0 1 1.5 11.5 L6 7 A3.5 3.5 0 0 1 11 7 M13 17 A3.5 3.5 0 0 0 18 17 L22.5 12.5 A3.5 3.5 0 0 0 17.5 7.5 L16 9"),
     Close("M6 6 L18 18 M18 6 L6 18", 2f),
     Menu("M6 3 H15 L19 7 V21 H6 Z M15 3 V7 H19 M9 11 H16 M9 15 H16 M9 18 H13"),
+    Receipt("M6 3 H18 V21 L15 19 L12 21 L9 19 L6 21 Z M9 7 H15 M9 11 H15 M9 15 H13"),
+    Keyboard("M5 6 H19 A2 2 0 0 1 21 8 V16 A2 2 0 0 1 19 18 H5 A2 2 0 0 1 3 16 V8 A2 2 0 0 1 5 6 Z M7 10 H7.5 M12 10 H12.5 M16.5 10 H17 M8 14 H16"),
     Attach("M20 10 L12 18 A4 4 0 0 1 6 12 L14 4 A2.8 2.8 0 0 1 18 8 L10 16 A1.4 1.4 0 0 1 8 14 L15 7"),
     Camera("M3 7 H7 L9 4 H15 L17 7 H21 V20 H3 Z M15.5 13.2 A3.5 3.5 0 1 1 8.5 13.2 A3.5 3.5 0 1 1 15.5 13.2 Z"),
     Sparkles("M10 3 L11.9 8.1 L17 10 L11.9 11.9 L10 17 L8.1 11.9 L3 10 L8.1 8.1 Z M18.5 14 V21 M15 17.5 H22"),

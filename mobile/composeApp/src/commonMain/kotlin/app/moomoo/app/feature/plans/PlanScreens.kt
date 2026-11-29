@@ -43,6 +43,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.moomoo.app.feature.bills.BillsTab
 import app.moomoo.app.feature.menus.AddMenuSheet
 import app.moomoo.app.navigation.PlanTab
 import app.moomoo.app.navigation.PocScreen
@@ -117,7 +118,6 @@ fun PlanScreen(
     onSwitchAccount: (() -> Unit)?,
     showSampleMenu: Boolean,
     onBack: () -> Unit,
-    billsTab: @Composable (groupId: String) -> Unit,
 ) {
     val vm: PlanViewModel = viewModel(key = "plan-$planId") { PlanViewModel(plans, orders, menus, groups, planId) }
     val chat: ChatViewModel = viewModel(key = "plan-chat-$planId") { ChatViewModel(plans, Conversation.Plan(planId)) }
@@ -250,7 +250,13 @@ fun PlanScreen(
                     }
                 }
             }
-            PlanTab.Bills -> Box(Modifier.weight(1f)) { billsTab(plan.groupId) }
+            PlanTab.Bills -> Box(Modifier.weight(1f)) {
+                BillsTab(
+                    hasConfirmedOrder = plan.confirmedOrderId != null || order?.isConfirmed == true,
+                    canAddBill = state.canManageOrder,
+                    showSampleBill = showSampleMenu,
+                )
+            }
         }
     }
     if (plan != null && state.askingConsent) {
