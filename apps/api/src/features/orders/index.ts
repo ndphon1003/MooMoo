@@ -9,3 +9,5 @@ export {
   confirmOrder,
   merchantView,
 } from './service';
+
+export { assertCredentialFree } from './credential-guard';

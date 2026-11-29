@@ -10,12 +10,12 @@ export const IMAGE_UPLOAD_TTL_SECONDS = 300;
 type Mime = 'image/jpeg' | 'image/png' | 'image/webp';
 const extensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' } as const;
 
-export function makeImageKey(planId: string, id: string, mime: Mime, size: number, sha256: string) {
-  return 'menus/' + planId + '/' + id + '-' + size + '-' + sha256 + '.' + extensions[mime];
+export function makeImageKey(planId: string, id: string, mime: Mime, size: number, sha256: string, namespace: 'menus' | 'bills' = 'menus') {
+  return namespace + '/' + planId + '/' + id + '-' + size + '-' + sha256 + '.' + extensions[mime];
 }
 
 function metadata(key: string) {
-  const match = /^menus\/[a-f0-9-]{36}\/[a-f0-9-]{36}-(\d+)-([a-f0-9]{64})\.(jpg|png|webp)$/.exec(key);
+  const match = /^(?:menus|bills)\/[a-f0-9-]{36}\/[a-f0-9-]{36}-(\d+)-([a-f0-9]{64})\.(jpg|png|webp)$/.exec(key);
   if (!match) throw badRequest('Invalid image key');
   const size = Number(match[1]);
   if (!Number.isSafeInteger(size) || size < 1 || size > IMAGE_LIMIT) throw badRequest('Invalid image size');
