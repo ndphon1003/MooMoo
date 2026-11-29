@@ -175,15 +175,16 @@ export function audit(receipt: Receipt, order: ExpectedItem[], members: Set<stri
     usedLine.set(match.billIndex, lineQuantity);
     if (item) {
       const quantity = (usedOrder.get(item.id) ?? 0) + match.quantity;
-      if (quantity > item.remaining)
+      if (quantity > item.remaining) {
         throw badRequest('Order quantity already allocated', 'invalid_bill_match');
+      }
       usedOrder.set(item.id, quantity);
-      if (item.unitPrice !== BigInt(line.unitPrice))
+      if (item.unitPrice !== BigInt(line.unitPrice)) {
         add('PRICE', match.billIndex, item.id, item.unitPrice, line.unitPrice);
+      }
       if (!samePrintedVariant(item, line.itemName)) {
-        const expectedName = [item.itemName, ...(item.selectedOptions ?? []).map((option) => option.name)].join(
-          ' - ',
-        );
+        const options = (item.selectedOptions ?? []).map((option) => option.name);
+        const expectedName = [item.itemName, ...options].join(' - ');
         add('ITEM', match.billIndex, item.id, expectedName, line.itemName);
       }
     } else {

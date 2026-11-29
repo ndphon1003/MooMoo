@@ -52,7 +52,10 @@ describe('bill AI adapter', () => {
       messages: [
         {
           role: 'user',
-          content: [{ image: { format: 'jpeg', source: { bytes: image.bytes } } }, { text: expect.any(String) }],
+          content: [
+            { image: { format: 'jpeg', source: { bytes: image.bytes } } },
+            { text: expect.any(String) },
+          ],
         },
       ],
       toolConfig: { toolChoice: { tool: { name: 'read_bill' } } },

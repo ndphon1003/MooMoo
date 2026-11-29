@@ -153,7 +153,13 @@ describe('bill extraction and reconciliation separation', () => {
     expect(mocks.billItem.create).not.toHaveBeenCalled();
     expect(mocks.billItemMatch.createMany).toHaveBeenCalledWith({
       data: [
-        expect.objectContaining({ billItemId, orderItemId, memberId, matchedQuantity: 1, allocatedAmount: 45000n }),
+        expect.objectContaining({
+          billItemId,
+          orderItemId,
+          memberId,
+          matchedQuantity: 1,
+          allocatedAmount: 45000n,
+        }),
       ],
     });
     expect(mocks.billDiscrepancy.createMany).not.toHaveBeenCalled();

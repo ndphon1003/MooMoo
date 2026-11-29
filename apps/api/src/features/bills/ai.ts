@@ -25,7 +25,8 @@ async function invoke<T>(name: string, prompt: string, content: ContentBlock[], 
             {
               toolSpec: {
                 name,
-                description: name === 'read_bill' ? 'Extract visible receipt fields' : 'Propose matching order IDs',
+                description:
+                  name === 'read_bill' ? 'Extract visible receipt fields' : 'Propose matching order IDs',
                 inputSchema: { json: JSON.parse(JSON.stringify(z.toJSONSchema(schema))) },
               },
             },
@@ -53,8 +54,9 @@ async function invoke<T>(name: string, prompt: string, content: ContentBlock[], 
 
 function provider() {
   const value = process.env.AI_PROVIDER ?? 'bedrock';
-  if (value !== 'bedrock' && value !== 'mock')
+  if (value !== 'bedrock' && value !== 'mock') {
     throw new HttpError(503, 'ai_unavailable', 'AI is not configured');
+  }
   if (value === 'mock' && process.env.NODE_ENV === 'production') {
     throw new HttpError(503, 'ai_unavailable', 'Mock bill AI is disabled in production');
   }
@@ -106,8 +108,9 @@ export async function suggestReceiptMatches(receipt: Receipt, order: ExpectedIte
       })),
   };
   assertCredentialFree(data);
-  if (JSON.stringify(data).length > 100_000)
+  if (JSON.stringify(data).length > 100_000) {
     throw new HttpError(422, 'bill_ai_limit', 'Bill AI input is too large');
+  }
   const content: ContentBlock[] = [{ text: JSON.stringify(data) }];
   const result = await invoke('match_bill', billReconciliationPrompt, content, suggestionsSchema);
   return result.suggestions;

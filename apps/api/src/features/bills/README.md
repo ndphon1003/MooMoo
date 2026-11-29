@@ -9,8 +9,8 @@ The existing bill and split schema (migrations 006 and 007) is reused.
 | POST   | /image?orderId=UUID&requestId=UUID          | Upload one multipart file named image (JPEG, PNG or WebP, max 3.5 MB) |
 | POST   | /:billId/extract                            | Read uploaded receipt via Bedrock                                     |
 | POST   | /                                           | Enter receipt manually                                                |
-| POST   | /:billId/reconcile                          | AI matching, adjustment allocation and split preview                                        |
-| PATCH  | /:billId                                    | Replace draft receipt, assignments and recalculate split                          |
+| POST   | /:billId/reconcile                          | AI matching, adjustment allocation and split preview                  |
+| PATCH  | /:billId                                    | Replace draft receipt, assignments and recalculate split              |
 | POST   | /:billId/confirm                            | Review and confirm                                                    |
 | GET    | /                                           | List plan receipts                                                    |
 | GET    | /:billId                                    | Receipt details                                                       |

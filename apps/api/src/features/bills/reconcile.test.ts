@@ -40,7 +40,8 @@ describe('bill reconciliation', () => {
     expect(proposeMatches(alias, order, members, [{ billIndex: 0, orderItemIds: ['1'] }])).toEqual([]);
   });
   it('rejects out-of-scope AI references and wrong-member assignments', () => {
-    expect(() => proposeMatches(receipt, order, members, [{ billIndex: 0, orderItemIds: ['unknown'] }])).toThrow();
+    const suggestions = [{ billIndex: 0, orderItemIds: ['unknown'] }];
+    expect(() => proposeMatches(receipt, order, members, suggestions)).toThrow();
     expect(() =>
       audit(receipt, order, members, [{ billIndex: 0, orderItemId: '1', memberId: 'b', quantity: 1 }]),
     ).toThrow();
@@ -59,10 +60,8 @@ describe('bill reconciliation', () => {
       totalAmount: 75000,
       items: [{ ...receipt.items[0], unitPrice: 40000, totalAmount: 80000 }],
     };
-    expect(audit(changed, order, members, proposeMatches(changed, order, members, mockSuggestions(changed, order))).map((d) => d.type)).toEqual([
-      'PRICE',
-      'PRICE',
-    ]);
+    const changedMatches = proposeMatches(changed, order, members, mockSuggestions(changed, order));
+    expect(audit(changed, order, members, changedMatches).map((d) => d.type)).toEqual(['PRICE', 'PRICE']);
     const alias = { ...receipt, items: [{ ...receipt.items[0], itemName: 'Milk tea' }] };
     const matches = proposeMatches(alias, order, members, [{ billIndex: 0, orderItemIds: ['1', '2'] }]);
     expect(audit(alias, order, members, matches).map((d) => d.type)).toEqual(['ITEM', 'ITEM']);
@@ -129,13 +128,19 @@ describe('Highlands receipt variants', () => {
       subtotal: 179000,
       totalAmount: 159000,
       items: [
-        { ...highlands.items[0], itemName: 'Phin Di Hạnh Nhân (Size S)', unitPrice: 46000, totalAmount: 46000 },
+        {
+          ...highlands.items[0],
+          itemName: 'Phin Di Hạnh Nhân (Size S)',
+          unitPrice: 46000,
+          totalAmount: 46000,
+        },
         ...highlands.items.slice(1),
       ],
     };
     const matches = proposeMatches(changed, variants, members, mockSuggestions(changed, variants));
     expect(matches[0].orderItemId).toBe('small');
-    expect(audit(changed, variants, members, matches).map((difference) => difference.type)).toEqual(['PRICE']);
+    const types = audit(changed, variants, members, matches).map((difference) => difference.type);
+    expect(types).toEqual(['PRICE']);
   });
 
   it('does not assign any item when AI omits its suggestion', () => {
@@ -143,7 +148,8 @@ describe('Highlands receipt variants', () => {
   });
 
   it('vetoes a wrong size suggested by AI without choosing a different product', () => {
-    expect(proposeMatches(highlands, variants, members, [{ billIndex: 0, orderItemIds: ['medium'] }])).toEqual([]);
+    const suggestions = [{ billIndex: 0, orderItemIds: ['medium'] }];
+    expect(proposeMatches(highlands, variants, members, suggestions)).toEqual([]);
   });
 
   it('never uses a model hint to guess an omitted size', () => {
@@ -151,9 +157,8 @@ describe('Highlands receipt variants', () => {
       ...highlands,
       items: [{ ...highlands.items[0], itemName: 'Phin Di Hạnh Nhân' }],
     };
-    expect(
-      proposeMatches(ambiguous, variants, members, [{ billIndex: 0, orderItemIds: ['small'] }]),
-    ).toEqual([]);
+    const suggestions = [{ billIndex: 0, orderItemIds: ['small'] }];
+    expect(proposeMatches(ambiguous, variants, members, suggestions)).toEqual([]);
   });
 
   it('does not use a different size after a matching variant is exhausted', () => {

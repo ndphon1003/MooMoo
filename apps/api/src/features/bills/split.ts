@@ -4,7 +4,13 @@ import type { Allocation, Match, Receipt } from './schema';
 export const defaultAllocation: Allocation = { method: 'PROPORTIONAL' };
 
 type Weight = { memberId: string; weight: bigint };
-type Share = { memberId: string; itemAmount: bigint; discountAmount: bigint; feeAmount: bigint; finalAmount: bigint };
+type Share = {
+  memberId: string;
+  itemAmount: bigint;
+  discountAmount: bigint;
+  feeAmount: bigint;
+  finalAmount: bigint;
+};
 
 function invalid(message: string): never {
   throw badRequest(message, 'invalid_bill_allocation');
@@ -77,10 +83,12 @@ export function billShares(receipt: Receipt, matches: Match[], allocation: Alloc
     weight: receipt.subtotal === 0 ? 1n : weight,
   }));
   const feeShares = allocate(BigInt(receipt.totalFee), feeWeights);
-  const shares = [...gross].sort(([a], [b]) => a.localeCompare(b)).map(([memberId, itemAmount]) => {
+  const sorted = [...gross].sort(([a], [b]) => a.localeCompare(b));
+  const shares = sorted.map(([memberId, itemAmount]) => {
     const discountAmount = discountShares.get(memberId) ?? 0n;
     const feeAmount = feeShares.get(memberId) ?? 0n;
-    return { memberId, itemAmount, discountAmount, feeAmount, finalAmount: itemAmount - discountAmount + feeAmount };
+    const finalAmount = itemAmount - discountAmount + feeAmount;
+    return { memberId, itemAmount, discountAmount, feeAmount, finalAmount };
   });
   if (
     shares.some((row) => row.finalAmount < 0n) ||

@@ -119,8 +119,9 @@ async function orderContext(tx: Tx, planId: string, orderId: string, groupId: st
   ]);
   const used = new Map<string, number>();
   for (const match of already) {
-    if (match.orderItemId)
+    if (match.orderItemId) {
       used.set(match.orderItemId, (used.get(match.orderItemId) ?? 0) + match.matchedQuantity);
+    }
   }
   const items: ExpectedItem[] = order.items.map((item) => ({
     id: item.id,
@@ -235,7 +236,9 @@ function allocationFrom(bill: BillRow): Allocation {
     throw conflict('Unsupported saved allocation; review bill again');
   }
   if (discount.scope === 'ALL') return { method };
-  const billIndices = discount.items.map((item) => bill.items.findIndex((line) => line.id === item.billItemId));
+  const billIndices = discount.items.map((item) =>
+    bill.items.findIndex((line) => line.id === item.billItemId),
+  );
   return { method, billIndices };
 }
 
@@ -324,7 +327,10 @@ async function saveReconciliation(
     });
     if (allocation.billIndices) {
       await tx.billAdjustmentItem.createMany({
-        data: allocation.billIndices.map((index) => ({ adjustmentId: discountId, billItemId: itemIds[index] })),
+        data: allocation.billIndices.map((index) => ({
+          adjustmentId: discountId,
+          billItemId: itemIds[index],
+        })),
       });
     }
   }
@@ -403,7 +409,8 @@ export async function createManualBill(userId: string, planId: string, body: unk
       return publicBill(saved);
     }
     const context = await orderContext(tx, planId, orderId, plan.groupId);
-    return publicBill(await saveReconciliation(tx, saved, receipt, context, matches, allocation ?? defaultAllocation));
+    const policy = allocation ?? defaultAllocation;
+    return publicBill(await saveReconciliation(tx, saved, receipt, context, matches, policy));
   });
 }
 export async function uploadBillImage(
@@ -514,9 +521,8 @@ export async function reconcileBill(userId: string, planId: string, billId: stri
       throw conflict('Order coverage changed; reconcile again', 'bill_revision_conflict');
     }
     const matches = proposeMatches(prepared.receipt, context.items, context.members, suggestions);
-    return publicBill(
-      await saveReconciliation(tx, bill, prepared.receipt, context, matches, allocation ?? allocationFrom(bill)),
-    );
+    const policy = allocation ?? allocationFrom(bill);
+    return publicBill(await saveReconciliation(tx, bill, prepared.receipt, context, matches, policy));
   });
 }
 export async function editBill(userId: string, planId: string, billId: string, body: unknown) {
@@ -576,8 +582,9 @@ export async function confirmBill(userId: string, planId: string, billId: string
       );
     }
     const differences = audit(receiptFrom(bill), context.items, context.members, matches);
-    if (differences.some(blocking))
+    if (differences.some(blocking)) {
       throw conflict('Correct totals and assign all receipt quantities before confirming');
+    }
     const expected = billShares(receiptFrom(bill), matches, allocationFrom(bill));
     if (
       !bill.splits.length ||
@@ -596,7 +603,9 @@ export async function confirmBill(userId: string, planId: string, billId: string
       throw conflict('Calculate and review the split before confirming', 'bill_split_required');
     }
     const itemIds = bill.items.map((item) => item.id);
-    const current = differences.map((difference) => fingerprint(diffData(bill.id, itemIds, difference))).sort();
+    const current = differences
+      .map((difference) => fingerprint(diffData(bill.id, itemIds, difference)))
+      .sort();
     const previous = bill.discrepancies.map(fingerprint).sort();
     if (JSON.stringify(current) !== JSON.stringify(previous)) {
       throw conflict('Order coverage changed; review bill again', 'bill_revision_conflict');
