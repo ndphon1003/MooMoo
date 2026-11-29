@@ -2,6 +2,7 @@ package app.moomoo.shared.feature.plans
 
 import app.moomoo.shared.core.network.ApiClient
 import kotlinx.serialization.Serializable
+import app.moomoo.shared.feature.orders.GeneratedOrder
 import kotlinx.serialization.json.JsonObject
 
 sealed interface Conversation {
@@ -92,11 +93,9 @@ class PlanRepository(private val api: ApiClient) {
 
     suspend fun plan(id: String): PlanDetail = api.get("api/plans/$id")
 
-    suspend fun generateOrder(planId: String) {
-        api.post<JsonObject, JsonObject>(
-            "api/plans/$planId/orders/generate",
-            JsonObject(emptyMap()),
-            timeoutMillis = 180_000,
-        )
+    suspend fun generateOrder(planId: String, previousOrderId: String? = null): GeneratedOrder {
+        val orders = "api/plans/$planId/orders"
+        val endpoint = if (previousOrderId == null) "$orders/generate" else "$orders/$previousOrderId/regenerate"
+        return api.post(endpoint, JsonObject(emptyMap()), timeoutMillis = 180_000)
     }
 }

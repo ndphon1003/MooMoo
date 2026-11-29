@@ -51,12 +51,12 @@ import app.moomoo.app.ui.components.MooGlyph
 import app.moomoo.app.ui.components.MooIcon
 import app.moomoo.app.ui.components.MooIconBadge
 import app.moomoo.app.ui.components.PlaceholderSheet
+import app.moomoo.shared.feature.groups.GroupRepository
 import app.moomoo.shared.feature.menus.MenuRepository
+import app.moomoo.shared.feature.orders.OrderRepository
 import app.moomoo.shared.feature.plans.Conversation
-import app.moomoo.shared.feature.plans.OrderAction
 import app.moomoo.shared.feature.plans.PlanDetail
 import app.moomoo.shared.feature.plans.PlanRepository
-import app.moomoo.shared.feature.plans.orderAction
 
 @Composable
 fun GroupChatScreen(
@@ -108,8 +108,9 @@ fun PlanScreen(
     planId: String,
     plans: PlanRepository,
     menus: MenuRepository,
+    orders: OrderRepository,
+    groups: GroupRepository,
     initialTab: PlanTab,
-    setAiConsent: suspend (String, Boolean) -> Boolean,
     formatTime: (String) -> String,
     stageLabel: (String) -> String,
     currentMember: ChatMember?,
@@ -118,24 +119,33 @@ fun PlanScreen(
     onBack: () -> Unit,
     billsTab: @Composable (groupId: String) -> Unit,
 ) {
-    val vm: PlanViewModel = viewModel(key = "plan-$planId") { PlanViewModel(plans, planId, setAiConsent) }
+    val vm: PlanViewModel = viewModel(key = "plan-$planId") { PlanViewModel(plans, orders, menus, groups, planId) }
     val chat: ChatViewModel = viewModel(key = "plan-chat-$planId") { ChatViewModel(plans, Conversation.Plan(planId)) }
     val state by vm.state.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(vm, lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { vm.follow() } }
 
     val plan = state.plan
+    val order = state.order
+    LaunchedEffect(order != null, plan?.groupId) { if (order != null) vm.loadMembers() }
     var tab by rememberSaveable { mutableStateOf(initialTab) }
     var addingMenu by rememberSaveable { mutableStateOf(false) }
+    var reviewingOrder by rememberSaveable { mutableStateOf(false) }
+    var showingMerchant by rememberSaveable { mutableStateOf(false) }
     var sheet by rememberSaveable { mutableStateOf<PocScreen?>(null) }
-    val orderAction = plan?.orderAction(state.requestingOrder) ?: OrderAction.NONE
-    LaunchedEffect(orderAction, plan?.orderId) {
-        if (sheet == PocScreen.DraftOrder && orderAction != OrderAction.REVIEW) sheet = null
-    }
+    val openOrder: () -> Unit = { reviewingOrder = true }
+    val openBills: () -> Unit = { tab = PlanTab.Bills }
     Column(Modifier.fillMaxSize()) {
         PlanHeader(
             plan?.title ?: "Plan",
-            subtitle = plan?.let { listOfNotNull(it.groupName, stageLabel(it.stage)).joinToString(" · ") },
+            subtitle = plan?.let {
+                val stage = when {
+                    state.generating || order?.isDraft == true -> "Đang lên đơn"
+                    order?.isConfirmed == true && it.stage == "ORDERING" -> "Chờ hóa đơn"
+                    else -> stageLabel(it.stage)
+                }
+                listOfNotNull(it.groupName, stage).joinToString(" · ")
+            },
             onBack = onBack,
         )
         if (plan == null) {
@@ -168,43 +178,50 @@ fun PlanScreen(
             PlanTab.Chat -> {
                 val active = plan.status == "ACTIVE"
                 val noMenu = plan.stage == "NO_MENU"
+                val showOrderBanner =
+                    state.generating || order != null || state.orderFailed || state.needsRegeneration
+                val canGenerate = plan.stage == "ORDERING" && state.canManageOrder && !showOrderBanner
                 val action = when {
-                    !active -> null
+                    !active || showOrderBanner -> null
                     noMenu -> "Thêm menu" to { addingMenu = true }
-                    orderAction == OrderAction.REVIEW -> "Duyệt đơn" to { sheet = PocScreen.DraftOrder }
-                    orderAction == OrderAction.WAIT -> "Đang lên đơn…" to {}
-                    orderAction == OrderAction.GENERATE -> "Lên đơn" to vm::requestOrder
-                    orderAction == OrderAction.RETRY -> "Thử lại" to vm::requestOrder
-                    orderAction == OrderAction.CHECK -> "Kiểm tra trạng thái" to vm::refresh
-                    plan.stage == "ORDER_CONFIRMED" -> "Thêm hóa đơn" to { tab = PlanTab.Bills }
+                    canGenerate -> "Lên đơn" to { vm.requestOrder() }
+                    plan.stage == "ORDER_CONFIRMED" -> "Thêm hóa đơn" to openBills
                     else -> null
                 }
-                val actionEnabled = !state.requestingOrder && orderAction != OrderAction.WAIT
                 val actionIcon = when {
                     noMenu -> MooGlyph.Attach
-                    orderAction in listOf(OrderAction.GENERATE, OrderAction.RETRY, OrderAction.WAIT) -> MooGlyph.Sparkles
+                    canGenerate -> MooGlyph.Sparkles
                     else -> null
                 }
-                if (action != null) {
+                if (showOrderBanner) {
+                    OrderStageBanner(
+                        state,
+                        onOpen = openOrder,
+                        onRetry = { vm.requestOrder() },
+                        onMerchant = {
+                            order?.let {
+                                vm.loadMerchant(it.id)
+                                showingMerchant = true
+                            }
+                        },
+                        onBill = openBills,
+                    )
+                } else if (action != null) {
                     PlanActionBanner(
                         title = if (noMenu) "Chưa có menu quán" else stageLabel(plan.stage),
-                        subtitle = when {
-                            noMenu -> "Thêm menu để trợ lý lên đơn."
-                            orderAction == OrderAction.WAIT -> "Trợ lý đang xử lý, app sẽ tự cập nhật."
-                            orderAction == OrderAction.RETRY -> "Lần lên đơn trước chưa thành công."
-                            orderAction == OrderAction.CHECK -> "Chưa có trạng thái xử lý từ máy chủ."
-                            plan.stage == "ORDER_CONFIRMED" && plan.orderProcessingStatus == "FAILED" ->
-                                "Lần lên đơn mới chưa thành công. Đơn đã xác nhận vẫn được giữ."
-                            else -> null
-                        },
+                        subtitle = if (noMenu) "Thêm menu để trợ lý lên đơn." else null,
                         glyph = if (noMenu) MooGlyph.Menu else MooGlyph.Bowl,
                         actionLabel = action.first,
                         actionIcon = actionIcon,
-                        enabled = actionEnabled,
+                        enabled = !state.requestingOrder,
                         onAction = action.second,
                         error = state.orderError?.takeUnless { state.askingConsent },
                     )
                 }
+                val timeline: (@Composable () -> Unit)? =
+                    if (state.generating || order != null) {
+                        { OrderTimelineCard(state, openOrder) }
+                    } else null
                 Box(Modifier.weight(1f)) {
                     ChatConversation(
                         chat,
@@ -213,12 +230,19 @@ fun PlanScreen(
                         currentMember = currentMember,
                         showAttachment = true,
                         onSwitchAccount = onSwitchAccount,
+                        timelineCard = timeline,
                     ) {
                         if (active) ChatShortcuts(
                             *listOfNotNull(
-                                action?.takeIf { actionEnabled }?.let {
+                                action?.takeUnless { state.requestingOrder }?.let {
                                     ChatShortcut(it.first, if (noMenu) MooGlyph.Menu else actionIcon, it.second)
                                 },
+                                order?.takeUnless { state.generating }?.let {
+                                    ChatShortcut(if (it.isDraft) "Duyệt đơn" else "Xem đơn", MooGlyph.Menu, openOrder)
+                                },
+                                if (order?.isConfirmed == true && state.canManageOrder && plan.stage in listOf("ORDERING", "ORDER_CONFIRMED")) {
+                                    ChatShortcut("Thêm bill", MooGlyph.Menu, openBills)
+                                } else null,
                                 ChatShortcut("Nhắc trả tiền", MooGlyph.Bell) { sheet = PocScreen.RequestPayment },
                                 ChatShortcut("Chuyển tiền", MooGlyph.Transfer) { sheet = PocScreen.Transfer },
                             ).toTypedArray(),
@@ -243,6 +267,13 @@ fun PlanScreen(
                 vm.refresh()
             },
         )
+    }
+    if (reviewingOrder && order != null) {
+        val chatState by chat.state.collectAsStateWithLifecycle()
+        OrderReviewSheet(state, order, vm, chatState.messages, onDismiss = { reviewingOrder = false })
+    }
+    if (showingMerchant && order?.isConfirmed == true) {
+        MerchantOrderDialog(state, onRetry = { vm.loadMerchant(order.id) }, onDismiss = { showingMerchant = false })
     }
     sheet?.let { PlaceholderSheet(it, onDismiss = { sheet = null }) }
 }

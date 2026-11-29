@@ -62,11 +62,16 @@ internal fun ChatConversation(
     chatDay: ((String) -> String?)? = null,
     onSwitchAccount: (() -> Unit)? = null,
     onNewPlanCard: (() -> Unit)? = null,
+    timelineCard: (@Composable () -> Unit)? = null,
     shortcuts: @Composable () -> Unit,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val listState = rememberLazyListState()
     LaunchedEffect(vm, lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { vm.follow() } }
+    LaunchedEffect(timelineCard != null) {
+        if (timelineCard != null && listState.firstVisibleItemIndex <= 1) listState.scrollToItem(0)
+    }
     if (onNewPlanCard != null) {
         // Group detail already supplies the status of existing cards. Fetch it again when chat receives a new card.
         val missingPlanIds = state.messages.mapNotNull { it.plan?.id }
@@ -84,19 +89,21 @@ internal fun ChatConversation(
         }
         Box(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.background)) {
             when {
-                state.loading && state.messages.isEmpty() -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                state.messages.isEmpty() && state.readError == null -> {
+                state.loading && state.messages.isEmpty() && timelineCard == null ->
+                    CircularProgressIndicator(Modifier.align(Alignment.Center))
+                state.messages.isEmpty() && state.readError == null && timelineCard == null -> {
                     Text("Chưa có tin nhắn", Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                state.messages.isNotEmpty() -> {
+                state.messages.isNotEmpty() || timelineCard != null -> {
                     val newestFirst = state.messages.asReversed()
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        state = rememberLazyListState(),
+                        state = listState,
                         reverseLayout = true,
                         contentPadding = PaddingValues(horizontal = 13.dp, vertical = 13.dp),
                         verticalArrangement = Arrangement.spacedBy(7.5.dp, Alignment.Top),
                     ) {
+                        if (timelineCard != null) item("plan-order-status") { timelineCard() }
                         itemsIndexed(newestFirst, key = { _, message -> message.id }) { index, message ->
                             val day = chatDay?.invoke(message.createdAt)
                             val previousDay = newestFirst.getOrNull(index + 1)?.let { chatDay?.invoke(it.createdAt) }

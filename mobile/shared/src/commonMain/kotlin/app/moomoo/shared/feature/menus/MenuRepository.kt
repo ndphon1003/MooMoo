@@ -8,6 +8,35 @@ import io.ktor.http.HttpHeaders
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class PlanMenu(
+    val id: String,
+    val merchantName: String? = null,
+    val processingStatus: String,
+    val items: List<MenuCatalogItem> = emptyList(),
+)
+
+@Serializable
+data class MenuCatalogItem(
+    val id: String,
+    val name: String,
+    val basePrice: String,
+    val isAvailable: Boolean = true,
+    val options: List<MenuOption> = emptyList(),
+)
+
+@Serializable
+data class MenuOption(
+    val id: String,
+    val name: String,
+    val optionType: String,
+    val additionalPrice: String = "0",
+    val isAvailable: Boolean = true,
+)
+
+@Serializable
+private data class MenuCatalogResponse(val menus: List<PlanMenu>)
+
+@Serializable
 data class SavedMenu(val itemCount: Int)
 
 @Serializable
@@ -29,6 +58,9 @@ private data class ExtractedMenu(val menu: SavedMenu)
 private data class TextMenuRequest(val rawText: String, val merchantName: String? = null)
 
 class MenuRepository(private val api: ApiClient) {
+    suspend fun list(planId: String): List<PlanMenu> =
+        api.get<MenuCatalogResponse>("api/plans/$planId/menus").menus
+
     suspend fun uploadPhoto(planId: String, jpeg: ByteArray): String {
         val form = MultiPartFormDataContent(
             formData {
