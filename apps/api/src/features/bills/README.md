@@ -2,7 +2,7 @@
 
 Backend-only implementation. All endpoints require a bearer token and active group membership;
 only the active plan buyer may mutate receipts. A confirmed order in the same plan is required.
-The existing bill and split schema (migrations 006 and 007) is reused.
+The bill and split schema (migrations 006 and 007) is reused; migration 016 adds lifecycle safeguards.
 
 | Method | Path (relative to /api/plans/:planId/bills) | Purpose                                                               |
 | ------ | ------------------------------------------- | --------------------------------------------------------------------- |
@@ -91,8 +91,9 @@ receipt and simulated exact-name/variant suggestions, not real AI; production re
 - Reconcile requires overwrite: true if any prior matching or discrepancy exists. A durable reservation
   prevents parallel inference; failed or expired reservations do not erase reviewed data. The daily
   limit is 30 extraction/reconciliation attempts per plan, including discarded bills.
-- GET bill details reports duplicateCandidates. Same image checksum or same normalized merchant/number
-  in the same plan is rejected at confirmation. Identical receipt content or cross-plan matching identity
+- GET bill details reports duplicateCandidates. Same image checksum or the same case-insensitive merchant/number
+  in the same plan (unless distinct purchase dates are known) is rejected at confirmation. Normalized identity,
+  identical receipt content, or suspicious matching totals
   requires duplicateReview: { ids: [...], reason: "..." } matching all current suspected bill IDs.
 - Missing QUANTITY discrepancies can be resolved with notPurchased: true to explicitly waive the remaining
   quantity; ordinary acknowledgement means another receipt may cover it. Plan coverage reports ordered,

@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { notFound } from '@/lib/http';
 import { getProfile } from '@/features/users';
+import { coverageSelect, purchaseCoverage } from '@/lib/purchase-coverage';
 import { memberSelect, publicMember } from './service';
 import { activityByPlan, planStage, stageOrderWhere } from './plans';
 import { balanceFields, groupStats, visibleGroup } from './stats';
@@ -126,8 +127,7 @@ async function groupPlans(groupId: string) {
       orders: {
         where: stageOrderWhere(),
         orderBy: { version: 'desc' },
-        select: { status: true },
-        take: 1,
+        select: { status: true, items: { select: coverageSelect } },
       },
       bills: { where: { status: { in: ['DRAFT', 'CONFIRMED'] } }, select: { status: true } },
     },
@@ -145,10 +145,13 @@ async function groupPlans(groupId: string) {
 
   return plans
     .map((plan) => {
+      const confirmed = plan.orders.find((order) => order.status === 'CONFIRMED');
+      const coverage = confirmed ? purchaseCoverage(confirmed.items) : null;
       const stage = planStage({
         hasMenu: plan.menus.length > 0,
         orderStatus: plan.orders[0]?.status,
         billStatuses: plan.bills.map((b) => b.status),
+        remainingQuantity: coverage?.remaining,
       });
       const { paidOff, progress } = planProgress({
         status: plan.status,
@@ -161,6 +164,7 @@ async function groupPlans(groupId: string) {
         title: plan.title,
         status: plan.status,
         stage,
+        coverage,
         paidOff,
         progress,
         messageCount: plan._count.messages,

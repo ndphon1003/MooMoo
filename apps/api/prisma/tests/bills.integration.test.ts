@@ -13,8 +13,9 @@ import {
   reconcileBill,
   uploadBillImage,
 } from '@/features/bills';
-import { cancelUnpurchasedPlan, getPlan, leaveGroup } from '@/features/groups';
+import { cancelUnpurchasedPlan, getGroup, getPlan, leaveGroup } from '@/features/groups';
 import { getGroupDebts } from '@/features/debts';
+import { confirmOrder, getOrder } from '@/features/orders';
 
 const ai = vi.hoisted(() => ({ readReceipt: vi.fn(), suggestReceiptMatches: vi.fn() }));
 vi.mock('../../src/features/bills/ai', () => ai);
@@ -168,6 +169,10 @@ describe.skipIf(!enabled)('Bill lifecycle and debt on disposable PostgreSQL', ()
     await expect(leaveGroup(f.member, f.groupId)).rejects.toMatchObject({
       code: 'pending_purchase_obligations',
     });
+    const group = await getGroup(f.buyer, f.groupId);
+    expect(group.plans).toEqual([
+      expect.objectContaining({ id: f.planId, stage: 'BILL_ADDED', paidOff: false }),
+    ]);
     const second = await createManualBill(f.buyer, f.planId, {
       ...body(f, '002'),
       receipt: receipt('002', 45000),
@@ -303,5 +308,209 @@ describe.skipIf(!enabled)('Bill lifecycle and debt on disposable PostgreSQL', ()
     ]);
     expect(results[0].id).toBe(results[1].id);
     expect(await db.bill.count({ where: { planId: f.planId } })).toBe(1);
+  });
+
+  it('discards an unsuccessful storage reservation and allows replacing the confirmed order', async () => {
+    const f = await fixture();
+    const requestId = randomUUID();
+    const image = new Uint8Array([0xff, 0xd8, 0xff, 0x02]);
+    vi.stubEnv('STORAGE_DRIVER', 'not-configured');
+    try {
+      await expect(upload(f, image, requestId)).rejects.toMatchObject({ code: 'storage_unavailable' });
+    } finally {
+      vi.stubEnv('STORAGE_DRIVER', 'local');
+    }
+    expect((await getBill(f.buyer, f.planId, requestId)).processingStatus).toBe('PENDING');
+    const menu = await db.menu.create({
+      data: {
+        planId: f.planId,
+        uploadedByMemberId: f.payerId,
+        sourceType: 'TEXT',
+        processingStatus: 'READY',
+        items: { create: { name: 'Tea', basePrice: 35000n } },
+      },
+      include: { items: true },
+    });
+    const draft = await db.order.create({
+      data: {
+        planId: f.planId,
+        version: 2,
+        processingStatus: 'READY',
+        orderMenus: { create: { menuId: menu.id } },
+        items: {
+          create: {
+            memberId: f.memberId,
+            menuItemId: menu.items[0].id,
+            itemName: 'Tea',
+            quantity: 1,
+            unitPrice: 35000n,
+          },
+        },
+      },
+    });
+    const view = await getOrder(f.buyer, f.planId, draft.id);
+    const request = { expectedRevision: view.revision };
+    await expect(confirmOrder(f.buyer, f.planId, draft.id, request)).rejects.toMatchObject({
+      status: 409,
+    });
+    await discardBill(f.buyer, f.planId, requestId);
+    const confirmed = await confirmOrder(f.buyer, f.planId, draft.id, request);
+    expect(confirmed.status).toBe('CONFIRMED');
+    expect((await db.order.findUniqueOrThrow({ where: { id: f.order.id } })).status).toBe('SUPERSEDED');
+  });
+
+  it('rejects duplicate receipt identity even when the image bytes differ', async () => {
+    const f = await fixture(2);
+    ai.readReceipt.mockResolvedValue(receipt());
+    ai.suggestReceiptMatches.mockResolvedValue([{ billIndex: 0, orderItemIds: [f.order.items[0].id] }]);
+    async function reconcileImage(lastByte: number) {
+      const uploaded = await upload(f, new Uint8Array([0xff, 0xd8, 0xff, lastByte]));
+      const extracted = await extractBill(f.buyer, f.planId, uploaded.id);
+      return reconcileBill(f.buyer, f.planId, extracted.id, { expectedRevision: extracted.revision });
+    }
+    const first = await reconcileImage(0x03);
+    await confirm(f, first);
+    const second = await reconcileImage(0x04);
+    expect((await getBill(f.buyer, f.planId, second.id)).duplicateCandidates).toEqual([
+      { id: first.id, planId: f.planId, definite: true },
+    ]);
+    await expect(confirm(f, second)).rejects.toMatchObject({ code: 'duplicate_bill' });
+    await expect(discardBill(f.buyer, f.planId, first.id)).rejects.toMatchObject({ status: 409 });
+    expect((await getGroupDebts(f.buyer, f.groupId)).receivable).toBe('40000');
+    await discardBill(f.buyer, f.planId, second.id);
+  });
+
+  it('cannot restore a discarded bill when extraction completes late', async () => {
+    const f = await fixture();
+    const bill = await upload(f, new Uint8Array([0xff, 0xd8, 0xff, 0x05]));
+    let entered!: () => void;
+    let finish!: (value: unknown) => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    ai.readReceipt.mockImplementationOnce(() => {
+      entered();
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    });
+    const running = extractBill(f.buyer, f.planId, bill.id);
+    const settled = running.catch((error: unknown) => error);
+    await started;
+    await discardBill(f.buyer, f.planId, bill.id);
+    finish(receipt());
+    expect(await settled).toMatchObject({ code: 'not_found' });
+    const discarded = await db.bill.findUniqueOrThrow({ where: { id: bill.id }, include: { items: true } });
+    expect(discarded.status).toBe('DISCARDED');
+    expect(discarded.items).toEqual([]);
+  });
+
+  it('recovers an expired reservation and enforces a durable daily AI limit', async () => {
+    const f = await fixture();
+    const bill = await createManualBill(f.buyer, f.planId, body(f));
+    await db.bill.update({
+      where: { id: bill.id },
+      data: { reconcileStartedAt: new Date(Date.now() - 360000), updatedAt: new Date(bill.revision) },
+    });
+    ai.suggestReceiptMatches.mockResolvedValue([{ billIndex: 0, orderItemIds: [f.order.items[0].id] }]);
+    const recovered = await reconcileBill(f.buyer, f.planId, bill.id, {
+      expectedRevision: bill.revision,
+      overwrite: true,
+    });
+    expect(recovered.splits[0].finalAmount).toBe('40000');
+    await db.billAiAttempt.createMany({ data: Array.from({ length: 29 }, () => ({ billId: bill.id })) });
+    await expect(
+      reconcileBill(f.buyer, f.planId, bill.id, { expectedRevision: recovered.revision, overwrite: true }),
+    ).rejects.toMatchObject({ code: 'bill_ai_rate_limit' });
+    expect(ai.suggestReceiptMatches).toHaveBeenCalledOnce();
+  });
+
+  it('persists largest-remainder rounding over multiple members', async () => {
+    const f = await fixture();
+    const own = await db.orderItem.create({
+      data: {
+        orderId: f.order.id,
+        memberId: f.payerId,
+        itemName: 'Coffee',
+        quantity: 1,
+        unitPrice: 45000n,
+      },
+    });
+    const bill = await createManualBill(f.buyer, f.planId, {
+      ...body(f),
+      receipt: {
+        ...receipt('rounding', 1, 2),
+        subtotal: 90000,
+        totalAmount: 90001,
+        items: [{ itemName: 'Coffee', quantity: 2, unitPrice: 45000, totalAmount: 90000 }],
+      },
+      matches: [...matches(f), { billIndex: 0, orderItemId: own.id, memberId: f.payerId, quantity: 1 }],
+    });
+    expect(bill.splits.map((row) => row.discountAmount).sort()).toEqual(['0', '1']);
+    expect(bill.splits.map((row) => row.feeAmount)).toEqual(['1', '1']);
+    expect(bill.splits.reduce((sum, row) => sum + BigInt(row.finalAmount), 0n)).toBe(90001n);
+    const approved = await confirm(f, bill);
+    expect(approved.status).toBe('CONFIRMED');
+    const persisted = await db.billSplit.findMany({ where: { billId: bill.id } });
+    expect(persisted.reduce((sum, row) => sum + row.finalAmount, 0n)).toBe(90001n);
+  });
+
+  async function oppositePlan(f: Fixture) {
+    const plan = await db.plan.create({
+      data: {
+        groupId: f.groupId,
+        title: 'Another purchase',
+        createdByMemberId: f.memberId,
+        buyerMemberId: f.memberId,
+      },
+    });
+    const order = await db.order.create({
+      data: {
+        planId: plan.id,
+        version: 1,
+        status: 'CONFIRMED',
+        processingStatus: 'READY',
+        confirmedByMemberId: f.memberId,
+        confirmedAt: new Date(),
+        items: { create: { memberId: f.payerId, itemName: 'Coffee', quantity: 1, unitPrice: 45000n } },
+      },
+      include: { items: true },
+    });
+    return {
+      ...f,
+      buyer: f.member,
+      member: f.buyer,
+      payerId: f.memberId,
+      memberId: f.payerId,
+      planId: plan.id,
+      order,
+    };
+  }
+
+  it('nets confirmed amounts across separate plans using existing debt views', async () => {
+    const f = await fixture();
+    const first = await createManualBill(f.buyer, f.planId, body(f));
+    await confirm(f, first);
+    const other = await oppositePlan(f);
+    const second = await createManualBill(other.buyer, other.planId, {
+      ...body(other, '002'),
+      receipt: receipt('002', 25000),
+    });
+    await confirm(other, second);
+    expect(await getGroupDebts(f.buyer, f.groupId)).toMatchObject({
+      receivable: '20000',
+      payable: '0',
+    });
+  });
+
+  it('requires review when concurrent confirmations share a receipt fingerprint across plans', async () => {
+    const f = await fixture();
+    const other = await oppositePlan(f);
+    const first = await createManualBill(f.buyer, f.planId, body(f, null));
+    const second = await createManualBill(other.buyer, other.planId, body(other, null));
+    const results = await Promise.allSettled([confirm(f, first), confirm(other, second)]);
+    expect(results.filter((row) => row.status === 'fulfilled')).toHaveLength(1);
+    const bills = await db.bill.count({ where: { plan: { groupId: f.groupId }, status: 'CONFIRMED' } });
+    expect(bills).toBe(1);
   });
 });

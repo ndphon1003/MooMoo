@@ -420,6 +420,7 @@ export async function createManualBill(userId: string, planId: string, body: unk
   const parsed = input(createSchema, body);
   const { requestId, orderId, receipt, matches, allocation } = parsed;
   assertCredentialFree(parsed);
+  if (!matches && allocation) throw badRequest('Set allocation when reconciling or assigning matches');
   const sortedMatches = matches?.map((match) => JSON.stringify(match)).sort();
   const policy = allocation ?? defaultAllocation;
   const indices = policy.billIndices?.slice().sort((a, b) => a - b);
@@ -460,10 +461,7 @@ export async function createManualBill(userId: string, planId: string, body: unk
         include,
       });
       const saved = await saveReceipt(tx, bill, receipt);
-      if (matches === undefined) {
-        if (allocation) throw badRequest('Set allocation when reconciling or assigning matches');
-        return publicBill(saved);
-      }
+      if (matches === undefined) return publicBill(saved);
       const context = await orderContext(tx, planId, orderId, plan.groupId);
       return publicBill(await saveReconciliation(tx, saved, receipt, context, matches, policy));
     });

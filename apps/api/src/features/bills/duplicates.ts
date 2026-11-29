@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import type { db } from '@/lib/db';
 
 type ReceiptRow = {
   id: string;
@@ -46,7 +46,11 @@ export function duplicateKind(a: ReceiptRow, b: ReceiptRow) {
   const sameIdentity = sameMerchant && sameNumber;
   const distinctDates =
     a.purchasedAt && b.purchasedAt && Math.abs(a.purchasedAt.getTime() - b.purchasedAt.getTime()) > 86400000;
-  if (sameIdentity && a.planId === b.planId && !distinctDates) return 'DEFINITE';
+  const exactMerchant = a.merchantName?.toLocaleLowerCase() === b.merchantName?.toLocaleLowerCase();
+  const exactNumber = a.billNumber?.toLocaleLowerCase() === b.billNumber?.toLocaleLowerCase();
+  if (sameIdentity && exactMerchant && exactNumber && a.planId === b.planId && !distinctDates) {
+    return 'DEFINITE';
+  }
   const sameTotals =
     a.subtotal === b.subtotal &&
     a.totalAmount === b.totalAmount &&
@@ -58,7 +62,7 @@ export function duplicateKind(a: ReceiptRow, b: ReceiptRow) {
 }
 
 export async function duplicateReceiptCandidates(
-  tx: Pick<Prisma.TransactionClient, 'bill'>,
+  tx: Pick<typeof db, 'bill'>,
   bill: ReceiptRow,
   groupId: string,
 ) {

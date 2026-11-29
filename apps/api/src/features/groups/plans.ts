@@ -114,6 +114,10 @@ function publicPlan(row: PlanRow, latestChildActivity = 0) {
   const lastActivityAt = new Date(Math.max(row.updatedAt.getTime(), latestChildActivity));
   const confirmed = row.orders.find((order) => order.status === 'CONFIRMED');
   const coverage = confirmed ? purchaseCoverage(confirmed.items) : null;
+  if (row.status === 'CANCELLED' && coverage) {
+    coverage.unpurchased += coverage.remaining;
+    coverage.remaining = 0;
+  }
   return {
     id: row.id,
     groupId: row.groupId,

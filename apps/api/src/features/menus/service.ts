@@ -404,7 +404,10 @@ export async function updateItem(
     const item = await tx.menuItem.findFirst({ where: { id: itemId, menuId }, include: { options: true } });
     if (!item) throw notFound('Menu item not found');
     const draftLines = await tx.orderItem.findMany({
-      where: { menuItemId: itemId, order: { planId, status: 'DRAFT', bills: { none: {} } } },
+      where: {
+        menuItemId: itemId,
+        order: { planId, status: 'DRAFT', bills: { none: { status: { not: 'DISCARDED' } } } },
+      },
     });
     const oldOptions = item.options.map((o) => ({
       optionType: o.optionType as MenuItemInput['options'][number]['optionType'],
@@ -462,7 +465,7 @@ export async function updateItem(
           where: {
             id: { in: orderIds },
             status: 'DRAFT',
-            bills: { none: {} },
+            bills: { none: { status: { not: 'DISCARDED' } } },
             processingStatus: { in: ['READY', 'PENDING'] },
           },
           data: { processingStatus: 'PENDING' },
@@ -471,7 +474,7 @@ export async function updateItem(
         await tx.orderItem.updateMany({
           where: {
             id: { in: draftLines.map((line) => line.id) },
-            order: { status: 'DRAFT', bills: { none: {} } },
+            order: { status: 'DRAFT', bills: { none: { status: { not: 'DISCARDED' } } } },
           },
           data: { unitPrice: { increment: delta }, itemName: merged.name, isChanged: true },
         });
@@ -480,7 +483,7 @@ export async function updateItem(
           where: {
             id: { in: orderIds },
             status: 'DRAFT',
-            bills: { none: {} },
+            bills: { none: { status: { not: 'DISCARDED' } } },
             processingStatus: { in: ['READY', 'PENDING'] },
           },
           data: { updatedAt: new Date() },

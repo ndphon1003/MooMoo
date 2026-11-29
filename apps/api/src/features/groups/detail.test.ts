@@ -160,7 +160,7 @@ describe('group detail', () => {
               _count: { messages: 1 },
               messages: [{ createdAt: at('09:05') }],
               menus: [{ id: 'menu' }],
-              orders: [{ status: 'CONFIRMED' }],
+              orders: [{ status: 'CONFIRMED', items: [] }],
               bills: [{ status: 'CONFIRMED' }],
             }),
             plan('p-mi-cay', 'Mì cay Sasin', '10:00', {
