@@ -19,7 +19,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import app.moomoo.app.AppContainer
-import app.moomoo.app.feature.bills.BillsTab
 import app.moomoo.app.feature.home.HomeScreen
 import app.moomoo.app.feature.debts.DebtsScreen
 import app.moomoo.app.feature.groups.CreateGroupSheet
@@ -299,9 +298,6 @@ fun AppNavHost(
                 onSwitchAccount = if (isDemo) { { switching = true } } else null,
                 showSampleMenu = isDemo,
                 onBack = { nav.popBackStack() },
-                billsTab = { groupId ->
-                    BillsTab(planId = route.planId, onOpenDebts = { nav.navigate(Route.Debts(groupId)) })
-                },
             )
             if (switching && isDemo) {
                 SwitchAccountSheet(
