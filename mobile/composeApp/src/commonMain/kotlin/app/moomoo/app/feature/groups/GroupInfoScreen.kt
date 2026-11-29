@@ -26,13 +26,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -43,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.moomoo.app.ui.components.MemberAvatar
 import app.moomoo.app.ui.components.MooCard
+import app.moomoo.app.ui.components.MooDialog
 import app.moomoo.app.ui.components.MooGlyph
 import app.moomoo.app.ui.components.MooIcon
 import app.moomoo.app.ui.components.MooIconBadge
@@ -66,12 +68,16 @@ fun GroupInfoScreen(
     groupId: String,
     groups: GroupRepository,
     onBack: () -> Unit,
+    onLeft: () -> Unit,
+    onOpenDebts: () -> Unit,
     vm: GroupViewModel = viewModel(key = "group-info-$groupId") { GroupViewModel(groups, groupId) },
     inviteVm: InviteViewModel = viewModel(key = "invite-$groupId") { InviteViewModel(groups, groupId) },
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val invite by inviteVm.state.collectAsStateWithLifecycle()
     val group = state.group
+    var confirmingLeave by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(state.left) { if (state.left) onLeft() }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         if (group == null) {
@@ -163,7 +169,7 @@ fun GroupInfoScreen(
                 HorizontalDivider()
                 val money = MooMooTheme.money
                 Row(
-                    Modifier.fillMaxWidth().semantics { disabled() }.padding(vertical = 6.dp),
+                    Modifier.fillMaxWidth().clickable(enabled = !state.leaving) { confirmingLeave = true }.padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -174,14 +180,58 @@ fun GroupInfoScreen(
                         color = money.pay,
                         modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        "Chưa hỗ trợ",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (state.leaving) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    else MooIcon(MooGlyph.Right, MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
+    }
+
+    if (confirmingLeave) {
+        MooDialog(
+            title = "Rời nhóm?",
+            onDismiss = { if (!state.leaving) confirmingLeave = false },
+            primaryLabel = "Rời nhóm",
+            onPrimary = { confirmingLeave = false; vm.leave() },
+            secondaryLabel = "Ở lại",
+            destructive = true,
+        ) {
+            Text(
+                "Bạn sẽ không còn xem được chat hoặc plan của nhóm." +
+                    if (group != null && group.memberCount > 1) {
+                        " Nếu bạn quản lý nhóm hoặc plan đang hoạt động, quyền quản lý sẽ chuyển cho thành viên vào nhóm sớm nhất."
+                    } else {
+                        ""
+                    },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+    state.leaveBalance?.let { balance ->
+        val payable = balance.payable.toLongOrNull() ?: 0L
+        val receivable = balance.receivable.toLongOrNull() ?: 0L
+        MooDialog(
+            title = "Chưa thể rời nhóm",
+            onDismiss = vm::dismissLeaveError,
+            primaryLabel = "Xem công nợ",
+            onPrimary = { vm.dismissLeaveError(); onOpenDebts() },
+            secondaryLabel = "Đóng",
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Bạn còn công nợ trong nhóm.")
+                if (payable > 0) Text("Bạn cần trả ${payable.formatVnd()}")
+                if (receivable > 0) Text("Bạn cần thu ${receivable.formatVnd()}")
+            }
+        }
+    }
+    state.leaveError?.let { message ->
+        MooDialog(
+            title = "Chưa rời được nhóm",
+            onDismiss = vm::dismissLeaveError,
+            primaryLabel = "Đóng",
+            onPrimary = vm::dismissLeaveError,
+        ) { Text(message) }
     }
 
     invite.invite?.let { created ->

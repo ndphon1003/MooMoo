@@ -6,3 +6,4 @@ export { createPlan, listPlans, getPlan, activePlans } from './plans';
 export { listGroupMessages, sendGroupMessage, listPlanMessages, sendPlanMessage } from './chat';
 export { requireAiConsent, updateAiConsent } from './consent';
 export { visibleGroup } from './stats';
+export { leaveGroup } from './leave';

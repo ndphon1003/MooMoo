@@ -263,10 +263,16 @@ fun AppNavHost(
             }
         }
         composable<Route.GroupInfo> { entry ->
+            val groupId = entry.toRoute<Route.GroupInfo>().groupId
             GroupInfoScreen(
-                groupId = entry.toRoute<Route.GroupInfo>().groupId,
+                groupId = groupId,
                 groups = container.groups,
                 onBack = { nav.popBackStack() },
+                onOpenDebts = { nav.navigate(Route.Debts(groupId)) },
+                onLeft = {
+                    container.homeTasks.clear()
+                    nav.navigate(Route.Home) { popUpTo(nav.graph.id) { inclusive = true } }
+                },
             )
         }
         composable<Route.JoinGroup> { entry ->
