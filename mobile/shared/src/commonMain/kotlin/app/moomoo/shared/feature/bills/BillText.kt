@@ -40,6 +40,7 @@ object BillText {
 
     fun status(bill: PlanBill): String = when {
         bill.isConfirmed -> "Đã chốt"
+        bill.isRevision -> "Đang sửa"
         bill.processingStatus == "PROCESSING" || bill.reconciliationRunning -> "Đang đọc"
         bill.processingStatus == "FAILED" -> "Chưa đọc được"
         else -> "Chưa chốt"

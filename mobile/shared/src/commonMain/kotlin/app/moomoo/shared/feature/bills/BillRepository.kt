@@ -7,6 +7,7 @@ import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
@@ -39,9 +40,25 @@ data class PlanBill(
     val splits: List<PlanBillSplit> = emptyList(),
     val adjustments: List<BillAdjustment> = emptyList(),
     val duplicateCandidates: List<DuplicateCandidate> = emptyList(),
+    /** DB-04: a revision of a confirmed bill has the next version number and points at the bill it replaces. */
+    val version: Int = 1,
+    val previousBillId: String? = null,
+    val nextBill: NextBill? = null,
 ) {
     val isDraft: Boolean get() = status == "DRAFT"
     val isConfirmed: Boolean get() = status == "CONFIRMED"
+
+    /** A draft that will replace a confirmed bill once it is confirmed again. */
+    val isRevision: Boolean get() = isDraft && previousBillId != null
+
+    /** A confirmed bill with a revision in progress; the list shows the revision instead. */
+    val beingRevised: Boolean get() = isConfirmed && nextBill?.status == "DRAFT"
+
+    /** Reasons the buyer gave last time, carried by the backend to the same differences of a revision. */
+    val carriedResolutions: List<Resolution>
+        get() = openDiscrepancies.mapNotNull { difference ->
+            difference.previousReason?.let { Resolution(difference.id, it, difference.previousNotPurchased.takeIf { n -> n }) }
+        }
     val isReadable: Boolean get() = processingStatus == "READY"
     val openDiscrepancies: List<BillDiscrepancy> get() = discrepancies.filter { it.status == "OPEN" }
 
@@ -79,6 +96,9 @@ data class BillMatch(
 )
 
 @Serializable
+data class NextBill(val id: String, val status: String, val version: Int = 1)
+
+@Serializable
 data class BillDiscrepancy(
     val id: String,
     val billItemId: String? = null,
@@ -87,7 +107,13 @@ data class BillDiscrepancy(
     val expectedValue: JsonElement? = null,
     val actualValue: JsonElement? = null,
     val status: String = "OPEN",
+    val resolution: JsonElement? = null,
 ) {
+    val previousReason: String?
+        get() = ((resolution as? JsonObject)?.get("reason") as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+    val previousNotPurchased: Boolean
+        get() = ((resolution as? JsonObject)?.get("notPurchased") as? JsonPrimitive)?.content == "true"
+
     val blocking: Boolean get() = type == "TOTAL" || type == "MEMBER"
 
     /** An ordered quantity that no line of this receipt covers: it may be on another receipt or not bought. */
@@ -113,6 +139,9 @@ data class PlanBillSplit(
 ) {
     val owes: Boolean get() = outstandingAmount != null
     val paid: Boolean get() = outstandingAmount != null && (outstandingAmount.toLongOrNull() ?: 0) == 0L
+
+    /** DB-04: paid more than a revised share; the bill payer owes this member the difference. */
+    val overpaid: Boolean get() = (outstandingAmount?.toLongOrNull() ?: 0) < 0
 }
 
 @Serializable
@@ -191,6 +220,9 @@ private data class ConfirmBill(
 )
 
 @Serializable
+private data class ReviseBill(val expectedRevision: String, val requestId: String)
+
+@Serializable
 private data class Empty(val ok: Boolean? = null)
 
 private const val AiTimeoutMillis = 95_000L
@@ -257,6 +289,13 @@ class BillRepository(private val api: ApiClient) {
         "${path(planId)}/${bill.id}/confirm",
         ConfirmBill(bill.revision, reviewed = true, resolutions = resolutions, duplicateReview = duplicateReview),
     )
+
+    /**
+     * DB-04: open a draft copy of a confirmed bill. Debts keep the confirmed version until the copy is
+     * confirmed; money already received carries over. Asking again returns the open draft.
+     */
+    suspend fun revise(planId: String, bill: PlanBill, requestId: String): PlanBill =
+        api.post("${path(planId)}/${bill.id}/revise", ReviseBill(bill.revision, requestId))
 
     suspend fun discard(planId: String, bill: PlanBill) {
         api.delete<Empty>("${path(planId)}/${bill.id}?expectedRevision=${bill.revision}")
