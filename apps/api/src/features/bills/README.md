@@ -120,3 +120,49 @@ receipt and simulated exact-name/variant suggestions, not real AI; production re
 - Confirmation revalidates split explanation totals and aggregate adjustment amounts. Duplicate candidate retrieval filters out rows that cannot share checksum, identity or receipt totals; large group histories still need indexed fingerprints and pagination.
 
 - GET /:billId on a confirmed bill adds settledAmount and outstandingAmount to each split (from v_outstanding_debts), so screen 18 can show who has paid. Both are null for the payer's own share and for drafts.
+
+## Split explanation (SP-03)
+
+Every split in a bill response carries `explanation`, built from its stored `details` and the bill's
+items and adjustments (`explain.ts`, no money is recalculated):
+
+```json
+{
+  "lines": [
+    {
+      "type": "ITEM",
+      "billItemId": "…",
+      "name": "Mì cay kim chi gà",
+      "quantity": 1,
+      "unitPrice": "60000",
+      "amount": "60000"
+    },
+    {
+      "type": "DISCOUNT",
+      "adjustmentId": "…",
+      "name": "GIAM 10% MON MI",
+      "voucherCode": "GIAM10",
+      "adjustmentAmount": "20000",
+      "method": "PROPORTIONAL",
+      "itemCount": 2,
+      "amount": "-6000"
+    },
+    {
+      "type": "FEE",
+      "adjustmentId": "…",
+      "name": "Receipt fee",
+      "voucherCode": null,
+      "adjustmentAmount": "6000",
+      "method": "EQUAL",
+      "itemCount": null,
+      "amount": "2000"
+    }
+  ],
+  "total": "56000",
+  "matchesShare": true
+}
+```
+
+Lines are ordered item, discount, fee. Discount amounts are negative. `itemCount` is set only when a
+voucher covers some of the bill's items. `total` is the sum of the lines; `matchesShare` says whether it
+equals `finalAmount`, which confirmation already guarantees.
