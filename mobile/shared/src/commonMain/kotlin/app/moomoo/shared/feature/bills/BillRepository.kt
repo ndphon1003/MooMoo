@@ -1,0 +1,219 @@
+package app.moomoo.shared.feature.bills
+
+import app.moomoo.shared.core.network.ApiClient
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+
+/**
+ * A plan receipt as returned by apps/api/src/features/bills (BL-01–08, SP-01–04).
+ * Money in responses is a decimal string of whole đồng; the backend computes every split.
+ */
+@Serializable
+data class PlanBill(
+    val id: String,
+    val orderId: String,
+    val status: String,
+    val processingStatus: String,
+    val sourceType: String = "MANUAL",
+    val merchantName: String? = null,
+    val billNumber: String? = null,
+    val purchasedAt: String? = null,
+    val paidByMemberId: String,
+    val confirmedAt: String? = null,
+    val createdAt: String? = null,
+    val revision: String,
+    val reconciliationRunning: Boolean = false,
+    val subtotal: String = "0",
+    val totalDiscount: String = "0",
+    val totalFee: String = "0",
+    val totalAmount: String = "0",
+    val imageUrl: String? = null,
+    val splitStatus: String = "PENDING",
+    val items: List<PlanBillItem> = emptyList(),
+    val discrepancies: List<BillDiscrepancy> = emptyList(),
+    val splits: List<PlanBillSplit> = emptyList(),
+    val duplicateCandidates: List<DuplicateCandidate> = emptyList(),
+) {
+    val isDraft: Boolean get() = status == "DRAFT"
+    val isConfirmed: Boolean get() = status == "CONFIRMED"
+    val isReadable: Boolean get() = processingStatus == "READY"
+    val openDiscrepancies: List<BillDiscrepancy> get() = discrepancies.filter { it.status == "OPEN" }
+
+    /** Totals or unassigned quantities: they must be corrected, not acknowledged. */
+    val needsCorrection: Boolean get() = openDiscrepancies.any { it.blocking } || splitStatus == "BLOCKED"
+}
+
+@Serializable
+data class PlanBillItem(
+    val id: String,
+    val itemName: String,
+    val quantity: Int,
+    val unitPrice: String,
+    val totalAmount: String,
+    val matches: List<BillMatch> = emptyList(),
+)
+
+@Serializable
+data class BillMatch(
+    val id: String = "",
+    val orderItemId: String? = null,
+    val memberId: String,
+    val matchedQuantity: Int,
+    val allocatedAmount: String = "0",
+)
+
+@Serializable
+data class BillDiscrepancy(
+    val id: String,
+    val billItemId: String? = null,
+    val orderItemId: String? = null,
+    val type: String,
+    val expectedValue: JsonElement? = null,
+    val actualValue: JsonElement? = null,
+    val status: String = "OPEN",
+) {
+    val blocking: Boolean get() = type == "TOTAL" || type == "MEMBER"
+
+    /** An ordered quantity that no line of this receipt covers: it may be on another receipt or not bought. */
+    val missingFromReceipt: Boolean get() = type == "QUANTITY" && billItemId == null && orderItemId != null
+
+    val expected: String get() = expectedValue.text()
+    val actual: String get() = actualValue.text()
+}
+
+private fun JsonElement?.text(): String = (this as? JsonPrimitive)?.content ?: this?.toString().orEmpty()
+
+@Serializable
+data class PlanBillSplit(
+    val memberId: String,
+    val itemAmount: String = "0",
+    val discountAmount: String = "0",
+    val feeAmount: String = "0",
+    val finalAmount: String,
+)
+
+@Serializable
+data class DuplicateCandidate(val id: String, val planId: String? = null, val definite: Boolean = false)
+
+/** One receipt line as the API accepts it: integer VND, line amount before discount. */
+@Serializable
+data class ReceiptLine(val itemName: String, val quantity: Int, val unitPrice: Long, val totalAmount: Long)
+
+@Serializable
+data class ReceiptInput(
+    val merchantName: String?,
+    val billNumber: String?,
+    val subtotal: Long,
+    val totalDiscount: Long,
+    val totalFee: Long,
+    val totalAmount: Long,
+    val items: List<ReceiptLine>,
+)
+
+/** Who ate [quantity] of receipt line [billIndex]; [orderItemId] is null for an item not in the order. */
+@Serializable
+data class MatchInput(val billIndex: Int, val orderItemId: String?, val memberId: String, val quantity: Int)
+
+@Serializable
+data class Resolution(val discrepancyId: String, val reason: String, val notPurchased: Boolean? = null)
+
+@Serializable
+data class DuplicateReview(val ids: List<String>, val reason: String)
+
+@Serializable
+private data class BillList(val bills: List<PlanBill>)
+
+@Serializable
+private data class CreateBill(
+    val requestId: String,
+    val orderId: String,
+    val receipt: ReceiptInput,
+    val matches: List<MatchInput>,
+)
+
+@Serializable
+private data class EditBill(val expectedRevision: String, val receipt: ReceiptInput, val matches: List<MatchInput>)
+
+@Serializable
+private data class ReconcileBill(val expectedRevision: String, val overwrite: Boolean? = null)
+
+@Serializable
+private data class ConfirmBill(
+    val expectedRevision: String,
+    val reviewed: Boolean,
+    val resolutions: List<Resolution>,
+    val duplicateReview: DuplicateReview? = null,
+)
+
+@Serializable
+private data class Empty(val ok: Boolean? = null)
+
+private const val AiTimeoutMillis = 95_000L
+
+class BillRepository(private val api: ApiClient) {
+    private fun path(planId: String) = "api/plans/$planId/bills"
+
+    suspend fun list(planId: String): List<PlanBill> = api.get<BillList>(path(planId)).bills
+
+    suspend fun bill(planId: String, billId: String): PlanBill = api.get("${path(planId)}/$billId")
+
+    suspend fun image(planId: String, billId: String): ByteArray = api.get("${path(planId)}/$billId/image")
+
+    /** BL-01: store the photo as a draft receipt. Retrying with the same [requestId] and bytes is safe. */
+    suspend fun uploadPhoto(planId: String, orderId: String, requestId: String, jpeg: ByteArray): PlanBill {
+        val form = MultiPartFormDataContent(
+            formData {
+                append("image", jpeg, Headers.build {
+                    append(HttpHeaders.ContentType, "image/jpeg")
+                    append(HttpHeaders.ContentDisposition, "filename=\"bill.jpg\"")
+                })
+            },
+        )
+        return api.postForm("${path(planId)}/image?orderId=$orderId&requestId=$requestId", form)
+    }
+
+    /** BL-02: the assistant reads merchant, lines, discount and amount paid. */
+    suspend fun extract(planId: String, billId: String): PlanBill =
+        api.post("${path(planId)}/$billId/extract", Empty(), timeoutMillis = AiTimeoutMillis)
+
+    /** BL-04: match receipt lines with the approved order and preview each member's share. */
+    suspend fun reconcile(planId: String, bill: PlanBill, overwrite: Boolean = false): PlanBill =
+        api.post(
+            "${path(planId)}/${bill.id}/reconcile",
+            ReconcileBill(bill.revision, overwrite.takeIf { it }),
+            timeoutMillis = AiTimeoutMillis,
+        )
+
+    /** BL-03 manual entry with explicit assignments, so the split is calculated without AI. */
+    suspend fun createManual(
+        planId: String,
+        orderId: String,
+        requestId: String,
+        receipt: ReceiptInput,
+        matches: List<MatchInput>,
+    ): PlanBill = api.post(path(planId), CreateBill(requestId, orderId, receipt, matches))
+
+    /** BL-06: replace the draft's lines and assignments; the backend recalculates differences and split. */
+    suspend fun edit(planId: String, bill: PlanBill, receipt: ReceiptInput, matches: List<MatchInput>): PlanBill =
+        api.patch("${path(planId)}/${bill.id}", EditBill(bill.revision, receipt, matches))
+
+    /** BL-07: the buyer confirms after resolving every remaining difference. */
+    suspend fun confirm(
+        planId: String,
+        bill: PlanBill,
+        resolutions: List<Resolution>,
+        duplicateReview: DuplicateReview? = null,
+    ): PlanBill = api.post(
+        "${path(planId)}/${bill.id}/confirm",
+        ConfirmBill(bill.revision, reviewed = true, resolutions = resolutions, duplicateReview = duplicateReview),
+    )
+
+    suspend fun discard(planId: String, bill: PlanBill) {
+        api.delete<Empty>("${path(planId)}/${bill.id}?expectedRevision=${bill.revision}")
+    }
+}

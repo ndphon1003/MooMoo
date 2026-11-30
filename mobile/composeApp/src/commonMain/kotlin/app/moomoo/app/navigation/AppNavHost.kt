@@ -301,6 +301,7 @@ fun AppNavHost(
                 menus = container.menus,
                 orders = container.orders,
                 groups = container.groups,
+                bills = container.bills,
                 initialTab = route.tab,
                 formatTime = { GroupText.shortTime(it) },
                 stageLabel = GroupText::stageLabel,

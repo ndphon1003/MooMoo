@@ -45,6 +45,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.moomoo.app.feature.bills.BillsTab
+import app.moomoo.shared.feature.bills.BillRepository
+import app.moomoo.shared.feature.bills.OrderItemRef
+import app.moomoo.shared.feature.orders.OrderLine
 import app.moomoo.app.feature.menus.AddMenuSheet
 import app.moomoo.app.navigation.PlanTab
 import app.moomoo.app.navigation.PocScreen
@@ -114,6 +117,7 @@ fun PlanScreen(
     menus: MenuRepository,
     orders: OrderRepository,
     groups: GroupRepository,
+    bills: BillRepository,
     initialTab: PlanTab,
     formatTime: (String) -> String,
     stageLabel: (String) -> String,
@@ -253,10 +257,19 @@ fun PlanScreen(
                 }
             }
             PlanTab.Bills -> Box(Modifier.weight(1f)) {
+                val confirmed = order?.takeIf { it.isConfirmed && (plan.confirmedOrderId == null || it.id == plan.confirmedOrderId) }
+                val orderItems = remember(confirmed) { confirmed?.items.orEmpty().map { it.toBillRef() } }
+                LaunchedEffect(plan.groupId) { vm.loadMembers() }
                 BillsTab(
-                    hasConfirmedOrder = plan.confirmedOrderId != null || order?.isConfirmed == true,
+                    planId = planId,
+                    repository = bills,
+                    merchantName = state.menus.firstNotNullOfOrNull { it.merchantName } ?: plan.title,
+                    orderId = plan.confirmedOrderId ?: confirmed?.id,
+                    order = orderItems,
+                    members = state.members,
                     canAddBill = state.canManageOrder,
                     showSampleBill = showSampleMenu,
+                    onConfirmed = vm::refresh,
                 )
             }
         }
@@ -438,3 +451,12 @@ private fun ConsentSheet(
         }
     }
 }
+
+/** The approved line as the bill editor names it: item and printed options, as the backend compares them. */
+private fun OrderLine.toBillRef() = OrderItemRef(
+    id = id,
+    memberId = memberId,
+    name = (listOf(itemName) + selectedOptions.map { it.name }).joinToString(" - "),
+    quantity = quantity,
+    totalPrice = totalPrice.toLongOrNull() ?: 0,
+)

@@ -1,0 +1,82 @@
+package app.moomoo.shared.feature.bills
+
+import app.moomoo.shared.core.network.ApiClient
+import app.moomoo.shared.core.network.ApiJson
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class BillRepositoryTest {
+    private val json = headersOf(HttpHeaders.ContentType, "application/json")
+    private val billJson = """{"id":"b","orderId":"o","status":"DRAFT","processingStatus":"READY",
+        "paidByMemberId":"m1","revision":"2026-11-30T01:00:00.000Z","subtotal":"200000","totalDiscount":"20000",
+        "totalFee":"0","totalAmount":"180000","splitStatus":"READY","unknownField":1,
+        "items":[{"id":"i1","itemName":"Mì cay bò","quantity":2,"unitPrice":"70000","totalAmount":"140000",
+          "matches":[{"id":"x","orderItemId":"oi1","memberId":"m1","matchedQuantity":1,"allocatedAmount":"63000"}]}],
+        "discrepancies":[{"id":"d1","billItemId":null,"orderItemId":"oi2","type":"QUANTITY","expectedValue":"1","actualValue":"0","status":"OPEN"}],
+        "splits":[{"memberId":"m1","finalAmount":"63000"}]}"""
+
+    @Test
+    fun manualBillSendsWholeVndAndExplicitNulls() = runTest {
+        val engine = MockEngine { request ->
+            assertEquals(HttpMethod.Post, request.method)
+            assertEquals("/api/plans/p/bills", request.url.encodedPath)
+            val body = ApiJson.parseToJsonElement(request.body.toByteArray().decodeToString())
+            assertEquals(
+                ApiJson.parseToJsonElement(
+                    """{"requestId":"r","orderId":"o","receipt":{"merchantName":null,"billNumber":null,"subtotal":70000,
+                    "totalDiscount":0,"totalFee":0,"totalAmount":70000,"items":[{"itemName":"Mì","quantity":1,
+                    "unitPrice":70000,"totalAmount":70000}]},"matches":[{"billIndex":0,"orderItemId":"oi","memberId":"m","quantity":1}]}""",
+                ),
+                body,
+            )
+            respond(billJson, HttpStatusCode.Created, json)
+        }
+        val repository = BillRepository(ApiClient("http://test", engine) { "t" })
+        val bill = repository.createManual(
+            "p", "o", "r",
+            ReceiptInput(null, null, 70000, 0, 0, 70000, listOf(ReceiptLine("Mì", 1, 70000, 70000))),
+            listOf(MatchInput(0, "oi", "m", 1)),
+        )
+        assertEquals("180000", bill.totalAmount)
+        assertTrue(bill.openDiscrepancies.single().missingFromReceipt)
+    }
+
+    @Test
+    fun confirmationCarriesTheReviewedRevisionAndReasons() = runTest {
+        val engine = MockEngine { request ->
+            assertEquals("/api/plans/p/bills/b/confirm", request.url.encodedPath)
+            val body = request.body.toByteArray().decodeToString()
+            assertEquals(
+                ApiJson.parseToJsonElement(
+                    """{"expectedRevision":"2026-11-30T01:00:00.000Z","reviewed":true,
+                    "resolutions":[{"discrepancyId":"d1","reason":"Không mua","notPurchased":true}]}""",
+                ),
+                ApiJson.parseToJsonElement(body),
+            )
+            respond(billJson.replace("\"DRAFT\"", "\"CONFIRMED\""), HttpStatusCode.OK, json)
+        }
+        val repository = BillRepository(ApiClient("http://test", engine) { "t" })
+        val draft = ApiJson.decodeFromString<PlanBill>(billJson)
+        val confirmed = repository.confirm("p", draft, listOf(Resolution("d1", "Không mua", notPurchased = true)))
+        assertTrue(confirmed.isConfirmed)
+    }
+
+    @Test
+    fun describesDifferencesInVietnamese() {
+        val bill = ApiJson.decodeFromString<PlanBill>(billJson)
+        val text = BillText.discrepancy(bill.discrepancies.single(), bill, mapOf("oi2" to "Mì cay gà"))
+        assertEquals("Mì cay gà", text.title)
+        assertEquals("Đơn có 1 phần, hóa đơn này có 0", text.detail)
+        assertNull(bill.duplicateCandidates.firstOrNull())
+    }
+}
