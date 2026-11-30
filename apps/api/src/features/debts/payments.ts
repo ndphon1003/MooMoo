@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { HttpError, badRequest, conflict, notFound } from '@/lib/http';
-import { requireGroupMember } from '@/features/users';
+import { requireGroupMember, resolveRecipientWallet } from '@/features/users';
 
 // PM-01..PM-04: payment requests, simulated MoMo transfers, their results, and the receiver's
 // "Đã nhận" confirmation with undo. No real MoMo API is called; wallets are SIMULATED.
@@ -216,9 +216,25 @@ function inTransaction<T>(fn: (tx: Tx) => Promise<T>) {
 
 // ---------------------------------------------------------------------------- PM-01 requests
 
+// US-03: the receiver is paid through the simulated MoMo wallet mapped to their account.
+const receiverWithWallet = {
+  include: {
+    user: {
+      select: { displayName: true, avatarKey: true, wallet: { select: { phoneNumber: true, mode: true } } },
+    },
+  },
+} satisfies Prisma.GroupMemberDefaultArgs;
+
+/** The receiver's wallet as shown in screens 19, 21 and 22: masked phone, never the full number. */
+function receiverWallet(member: { user: { wallet: { phoneNumber: string; mode: string } | null } }) {
+  const wallet = member.user.wallet;
+  if (!wallet) return null;
+  return { walletMode: wallet.mode.toLowerCase(), phoneNumber: `••• ${wallet.phoneNumber.slice(-4)}` };
+}
+
 const requestInclude = {
   payer: { include: { user: { select: { displayName: true, avatarKey: true } } } },
-  receiver: { include: { user: { select: { displayName: true, avatarKey: true } } } },
+  receiver: receiverWithWallet,
   plan: { select: { id: true, title: true } },
 } satisfies Prisma.PaymentRequestInclude;
 
@@ -229,6 +245,7 @@ function publicRequest(r: Prisma.PaymentRequestGetPayload<{ include: typeof requ
     plan: r.plan,
     payer: person(r.payer),
     receiver: person(r.receiver),
+    receiverWallet: receiverWallet(r.receiver),
     amount: r.amount.toString(),
     message: r.message,
     status: r.status,
@@ -251,6 +268,8 @@ export async function createPaymentRequests(userId: string, groupId: string, bod
       const plan = await tx.plan.findFirst({ where: { id: input.planId, groupId }, select: { id: true } });
       if (!plan) throw notFound('Plan not found', 'plan_not_found');
     }
+    // Payers are asked to pay into the caller's mapped MoMo wallet, so it must exist (US-03).
+    await resolveRecipientWallet(userId, groupId, me.id, tx);
     const receiver = await groupMember(tx, groupId, me.id);
     const group = await tx.group.findUniqueOrThrow({ where: { id: groupId }, select: { name: true } });
     const results = [];
@@ -324,7 +343,7 @@ export async function listPaymentRequests(userId: string, groupId: string) {
 
 const transactionInclude = {
   payer: { include: { user: { select: { displayName: true, avatarKey: true } } } },
-  receiver: { include: { user: { select: { displayName: true, avatarKey: true } } } },
+  receiver: receiverWithWallet,
   settlements: {
     where: { type: { not: 'REVERSAL' } },
     select: { id: true, reversedBy: { select: { id: true } } },
@@ -345,6 +364,7 @@ function publicTransaction(t: TransactionRow) {
     transactionCode: t.transactionCode,
     payer: person(t.payer),
     receiver: person(t.receiver),
+    receiverWallet: receiverWallet(t.receiver),
     paidAt: t.paidAt?.toISOString() ?? null,
     confirmedAt: t.confirmedAt?.toISOString() ?? null,
     createdAt: t.createdAt.toISOString(),
@@ -392,6 +412,8 @@ export async function transferMoney(userId: string, groupId: string, body: unkno
       t.amount === input.amount;
     const previous = await replay(tx, key, same);
     if (previous) return previous;
+    // The money goes to the wallet mapped to the receiver's account (US-03); fails if it is unavailable.
+    await resolveRecipientWallet(userId, groupId, input.receiverMemberId, tx);
     const payer = await groupMember(tx, groupId, me.id);
     const receiver = await groupMember(tx, groupId, input.receiverMemberId);
     const owed = await netDebt(tx, groupId, me.id, receiver.id);

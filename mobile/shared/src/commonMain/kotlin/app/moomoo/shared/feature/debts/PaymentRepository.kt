@@ -15,12 +15,20 @@ import kotlin.time.Instant
 @Serializable
 data class PaymentPlan(val id: String, val title: String)
 
+/** The receiver's MoMo wallet mapped to their account (US-03): masked phone, "simulated" until real MoMo. */
+@Serializable
+data class ReceiverWallet(val walletMode: String, val phoneNumber: String) {
+    val isSimulated: Boolean get() = walletMode == "simulated"
+    val label: String get() = "Ví MoMo $phoneNumber" + if (isSimulated) " · mô phỏng" else ""
+}
+
 /** An open "Gửi yêu cầu thanh toán" (PM-01). [created] is false when an identical request was already open. */
 @Serializable
 data class PaymentRequestInfo(
     val id: String,
     val payer: DebtPerson,
     val receiver: DebtPerson,
+    val receiverWallet: ReceiverWallet? = null,
     val amount: String,
     val message: String? = null,
     val status: String,
@@ -40,6 +48,7 @@ data class PaymentResult(
     val transactionCode: String,
     val payer: DebtPerson,
     val receiver: DebtPerson,
+    val receiverWallet: ReceiverWallet? = null,
     val paidAt: String? = null,
     val createdAt: String,
     val reversed: Boolean = false,

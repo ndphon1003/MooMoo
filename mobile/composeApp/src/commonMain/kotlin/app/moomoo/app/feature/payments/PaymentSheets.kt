@@ -209,10 +209,13 @@ internal fun TransferSheet(
                             "Nguồn tiền",
                             state.wallet?.let { "Ví MoMo · ${it.balanceVnd.formatVnd()}" } ?: "Ví MoMo",
                         )
+                        HorizontalDivider(color = colors.outlineVariant)
+                        // US-03: the money lands in the receiver's own (simulated) wallet, mapped to their account.
+                        DetailRow("Nhận vào", "Ví MoMo của ${debt.receiver.displayName}")
                     }
                 }
                 Text(
-                    "Ví MoMo mô phỏng trong bản demo, không chuyển tiền thật.",
+                    "Mô phỏng: ví MoMo của mỗi tài khoản demo là ví giả, không chuyển tiền thật.",
                     color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )

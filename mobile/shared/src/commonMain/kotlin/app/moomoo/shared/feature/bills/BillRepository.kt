@@ -136,6 +136,8 @@ data class PlanBillSplit(
     /** Confirmed bills only (PM-04): paid so far and still owed to the payer; null for the payer's own share. */
     val settledAmount: String? = null,
     val outstandingAmount: String? = null,
+    /** SP-03: the lines that add up to [finalAmount] (ITEM, DISCOUNT, FEE), stored with the split. */
+    val details: List<SplitDetail> = emptyList(),
 ) {
     val owes: Boolean get() = outstandingAmount != null
     val paid: Boolean get() = outstandingAmount != null && (outstandingAmount.toLongOrNull() ?: 0) == 0L
@@ -143,6 +145,16 @@ data class PlanBillSplit(
     /** DB-04: paid more than a revised share; the bill payer owes this member the difference. */
     val overpaid: Boolean get() = (outstandingAmount?.toLongOrNull() ?: 0) < 0
 }
+
+@Serializable
+data class SplitDetail(
+    val id: String = "",
+    val type: String,
+    val amount: String,
+    val explanation: String? = null,
+    val billItemMatchId: String? = null,
+    val adjustmentId: String? = null,
+)
 
 @Serializable
 data class BillAdjustment(

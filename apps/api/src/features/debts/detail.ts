@@ -36,9 +36,14 @@ type SourceRow = {
 };
 
 /** Net each pair within the selected scope; retain both directions of the source bills. */
-export async function getDebtDetails(userId: string, groupId: string, planId?: string) {
+/**
+ * Netted pairs in the chosen scope. [memberId] (DB-03) keeps only the pairs where that member pays or
+ * receives; netting happens before the filter, so amounts match the unfiltered view.
+ */
+export async function getDebtDetails(userId: string, groupId: string, planId?: string, memberId?: string) {
   const myMemberId = await requireMember(userId, groupId);
   if (planId && !UUID.test(planId)) throw badRequest('Invalid plan', 'invalid_plan');
+  if (memberId && !UUID.test(memberId)) throw badRequest('Invalid member', 'invalid_member');
   const rows = await db.$queryRaw<SourceRow[]>(Prisma.sql`
     SELECT d.bill_id, d.plan_id, p.title AS plan_title, b.merchant_name, b.confirmed_at,
       d.outstanding_amount AS amount,
@@ -86,6 +91,7 @@ export async function getDebtDetails(userId: string, groupId: string, planId?: s
   }
   const debts = [...pairs.values()]
     .filter((pair) => pair.amount !== 0n)
+    .filter((pair) => !memberId || pair.a.memberId === memberId || pair.b.memberId === memberId)
     .map((pair) => {
       const forward = pair.amount > 0n;
       return {

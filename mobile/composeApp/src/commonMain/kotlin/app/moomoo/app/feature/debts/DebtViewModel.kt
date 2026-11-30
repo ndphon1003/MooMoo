@@ -19,6 +19,8 @@ import kotlinx.coroutines.launch
 data class DebtListState(
     val loading: Boolean = true,
     val selectedPlan: String? = null,
+    /** DB-03: only pairs where this member pays or receives. */
+    val selectedMember: String? = null,
     val details: DebtDetails? = null,
     val error: Boolean = false,
     /** Payer whose "Đã nhận" is being sent, or the confirmation being undone. */
@@ -40,12 +42,12 @@ class DebtViewModel(
     private val keys = mutableMapOf<String, String>()
     init { load(null) }
 
-    fun load(planId: String? = state.value.selectedPlan) {
+    fun load(planId: String? = state.value.selectedPlan, memberId: String? = state.value.selectedMember) {
         job?.cancel()
-        _state.update { it.copy(loading = true, selectedPlan = planId, details = null, error = false) }
+        _state.update { it.copy(loading = true, selectedPlan = planId, selectedMember = memberId, details = null, error = false) }
         job = viewModelScope.launch {
             try {
-                val result = repository.details(groupId, planId)
+                val result = repository.details(groupId, planId, memberId)
                 _state.update { it.copy(loading = false, details = result) }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { _state.update { it.copy(loading = false, error = true) } }

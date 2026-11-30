@@ -38,8 +38,11 @@ data class SourceBill(
 )
 
 class DebtRepository(private val api: ApiClient) {
-    suspend fun details(groupId: String, planId: String? = null): DebtDetails =
-        api.get("api/groups/$groupId/debt-details" + (planId?.let { "?planId=$it" } ?: ""))
+    /** Netted pairs, optionally only one plan and/or only pairs where [memberId] pays or receives (DB-03). */
+    suspend fun details(groupId: String, planId: String? = null, memberId: String? = null): DebtDetails {
+        val query = listOfNotNull(planId?.let { "planId=$it" }, memberId?.let { "memberId=$it" })
+        return api.get("api/groups/$groupId/debt-details" + if (query.isEmpty()) "" else "?" + query.joinToString("&"))
+    }
 
     suspend fun bill(groupId: String, billId: String): SourceBill = api.get("api/groups/$groupId/bills/$billId")
 }
