@@ -3,6 +3,7 @@ package app.moomoo.app.feature.bills
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,6 +68,7 @@ import app.moomoo.app.ui.components.MooIcon
 import app.moomoo.app.ui.components.MooIconBadge
 import app.moomoo.app.ui.theme.MooMooTheme
 import app.moomoo.shared.core.money.formatVnd
+import app.moomoo.shared.feature.bills.Allocation
 import app.moomoo.shared.feature.bills.BillDiscrepancy
 import app.moomoo.shared.feature.bills.BillRepository
 import app.moomoo.shared.feature.bills.BillText
@@ -129,6 +131,7 @@ internal fun BillsTab(
                     onDiscard = { vm.discard(selected) },
                     onReceived = { split, key -> vm.markReceived(selected, split, key) },
                     onUndoReceived = { vm.undoReceived(selected, it) },
+                    onApplyDiscount = { vm.applyDiscount(selected, order, it) },
                 )
                 !state.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 state.bills.isEmpty() -> EmptyBills(orderId != null, state.loadError, vm::load)
@@ -365,10 +368,12 @@ private fun BillDetail(
     onDiscard: () -> Unit,
     onReceived: (PlanBillSplit, String) -> Unit,
     onUndoReceived: (String) -> Unit,
+    onApplyDiscount: (Allocation) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     var viewingImage by remember(bill.id) { mutableStateOf(false) }
     var discarding by remember(bill.id) { mutableStateOf(false) }
+    var choosingDiscount by remember(bill.id) { mutableStateOf(false) }
     val index = state.bills.indexOfFirst { it.id == bill.id } + 1
     val unmatched = bill.isReadable && bill.items.none { it.matches.isNotEmpty() } && bill.discrepancies.isEmpty()
     Column(
@@ -398,7 +403,8 @@ private fun BillDetail(
                         color = colors.onSurfaceVariant,
                     )
                 } else {
-                    BillLines(bill, members)
+                    val voucher = bill.isDraft && canEdit && !state.busy && (bill.totalDiscount.toLongOrNull() ?: 0) > 0
+                    BillLines(bill, members, onDiscount = if (voucher) { { choosingDiscount = true } } else null)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (bill.imageUrl != null) {
@@ -448,6 +454,12 @@ private fun BillDetail(
             }
         }
     }
+    if (choosingDiscount) {
+        VoucherSheet(bill, members, onDismiss = { choosingDiscount = false }) {
+            choosingDiscount = false
+            onApplyDiscount(it)
+        }
+    }
     if (viewingImage) BillImageDialog(planId, bill.id, repository) { viewingImage = false }
     if (discarding) {
         AlertDialog(
@@ -471,7 +483,7 @@ private fun Fact(label: String, value: String, modifier: Modifier) {
 }
 
 @Composable
-private fun ColumnScope.BillLines(bill: PlanBill, members: Map<String, String>) {
+private fun ColumnScope.BillLines(bill: PlanBill, members: Map<String, String>, onDiscount: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.padding(top = 6.dp)) {
         Text("Món", Modifier.weight(1f), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
@@ -496,7 +508,22 @@ private fun ColumnScope.BillLines(bill: PlanBill, members: Map<String, String>) 
     }
     HorizontalDivider(color = colors.outlineVariant)
     TotalRow("Tạm tính", amount(bill.subtotal))
-    if (bill.totalDiscount != "0") TotalRow("Giảm giá", "−" + amount(bill.totalDiscount), MooMooTheme.money.receive)
+    if (bill.totalDiscount != "0") {
+        val allocation = bill.discountAllocation
+        val how = if (allocation.method == "EQUAL") "chia đều" else "theo giá món"
+        val scope = allocation.billIndices?.let { " · ${it.size} món" } ?: ""
+        Row(
+            Modifier.fillMaxWidth().then(
+                if (onDiscount != null) Modifier.clickable(onClickLabel = "Chọn cách chia giảm giá", onClick = onDiscount) else Modifier,
+            ).padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Giảm giá", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(" ($how$scope)", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            Text("−" + amount(bill.totalDiscount), color = MooMooTheme.money.receive, style = MaterialTheme.typography.bodyLarge)
+            if (onDiscount != null) MooIcon(MooGlyph.Right, colors.primary, 14.dp)
+        }
+    }
     if (bill.totalFee != "0") TotalRow("Phí", amount(bill.totalFee))
     HorizontalDivider(color = colors.outlineVariant)
     TotalRow("Thực trả", amount(bill.totalAmount), bold = true)

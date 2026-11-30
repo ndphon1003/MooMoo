@@ -113,4 +113,30 @@ class BillRepositoryTest {
         val payments = app.moomoo.shared.feature.debts.PaymentRepository(ApiClient("http://test", engine) { "t" })
         assertEquals("t", payments.confirmReceived("g", "m3", "k", 28_000).id)
     }
+
+    @Test
+    fun voucherChoiceIsReadFromAdjustmentsAndSentWithTheEdit() = runTest {
+        val twoLines = billJson.replace(
+            """"discrepancies":""",
+            """"adjustments":[{"type":"DISCOUNT","amount":"20000","allocationMethod":"EQUAL","items":[{"billItemId":"i1"}]}],
+            "discrepancies":""",
+        ).replace(
+            """"items":[{"id":"i1"""",
+            """"items":[{"id":"i0","itemName":"Trà","quantity":1,"unitPrice":"60000","totalAmount":"60000"},{"id":"i1"""",
+        )
+        val bill = ApiJson.decodeFromString<PlanBill>(twoLines)
+        assertEquals(Allocation("EQUAL", listOf(1)), bill.discountAllocation)
+        val engine = MockEngine { request ->
+            assertEquals(HttpMethod.Patch, request.method)
+            val body = ApiJson.parseToJsonElement(request.body.toByteArray().decodeToString())
+            assertEquals(
+                ApiJson.parseToJsonElement("""{"method":"PROPORTIONAL"}"""),
+                (body as kotlinx.serialization.json.JsonObject)["allocation"],
+            )
+            respond(billJson, HttpStatusCode.OK, json)
+        }
+        val repository = BillRepository(ApiClient("http://test", engine) { "t" })
+        val draft = BillDraft.fromBill(bill)
+        repository.edit("p", bill, draft.receipt(), draft.matches(emptyList()), Allocation("PROPORTIONAL"))
+    }
 }

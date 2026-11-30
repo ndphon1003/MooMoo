@@ -37,12 +37,23 @@ data class PlanBill(
     val items: List<PlanBillItem> = emptyList(),
     val discrepancies: List<BillDiscrepancy> = emptyList(),
     val splits: List<PlanBillSplit> = emptyList(),
+    val adjustments: List<BillAdjustment> = emptyList(),
     val duplicateCandidates: List<DuplicateCandidate> = emptyList(),
 ) {
     val isDraft: Boolean get() = status == "DRAFT"
     val isConfirmed: Boolean get() = status == "CONFIRMED"
     val isReadable: Boolean get() = processingStatus == "READY"
     val openDiscrepancies: List<BillDiscrepancy> get() = discrepancies.filter { it.status == "OPEN" }
+
+    /** Screen 17: how the receipt discount is shared now; the whole bill by item price unless the buyer chose. */
+    val discountAllocation: Allocation
+        get() {
+            val discounts = adjustments.filter { it.type == "DISCOUNT" }
+            val method = discounts.firstOrNull()?.allocationMethod ?: "PROPORTIONAL"
+            val ids = discounts.flatMap { it.items.map { item -> item.billItemId } }.toSet()
+            val indices = items.indices.filter { items[it].id in ids }
+            return Allocation(method, indices.takeIf { it.isNotEmpty() && it.size < items.size })
+        }
 
     /** Totals or unassigned quantities: they must be corrected, not acknowledged. */
     val needsCorrection: Boolean get() = openDiscrepancies.any { it.blocking } || splitStatus == "BLOCKED"
@@ -105,6 +116,23 @@ data class PlanBillSplit(
 }
 
 @Serializable
+data class BillAdjustment(
+    val id: String = "",
+    val type: String,
+    val amount: String = "0",
+    val scope: String = "ALL",
+    val allocationMethod: String = "PROPORTIONAL",
+    val items: List<BillAdjustmentItem> = emptyList(),
+)
+
+@Serializable
+data class BillAdjustmentItem(val billItemId: String)
+
+/** [method] PROPORTIONAL (by item price) or EQUAL; [billIndices] null applies the discount to the whole bill. */
+@Serializable
+data class Allocation(val method: String, val billIndices: List<Int>? = null)
+
+@Serializable
 data class DuplicateCandidate(val id: String, val planId: String? = null, val definite: Boolean = false)
 
 /** One receipt line as the API accepts it: integer VND, line amount before discount. */
@@ -144,7 +172,12 @@ private data class CreateBill(
 )
 
 @Serializable
-private data class EditBill(val expectedRevision: String, val receipt: ReceiptInput, val matches: List<MatchInput>)
+private data class EditBill(
+    val expectedRevision: String,
+    val receipt: ReceiptInput,
+    val matches: List<MatchInput>,
+    val allocation: Allocation? = null,
+)
 
 @Serializable
 private data class ReconcileBill(val expectedRevision: String, val overwrite: Boolean? = null)
@@ -206,8 +239,13 @@ class BillRepository(private val api: ApiClient) {
     ): PlanBill = api.post(path(planId), CreateBill(requestId, orderId, receipt, matches))
 
     /** BL-06: replace the draft's lines and assignments; the backend recalculates differences and split. */
-    suspend fun edit(planId: String, bill: PlanBill, receipt: ReceiptInput, matches: List<MatchInput>): PlanBill =
-        api.patch("${path(planId)}/${bill.id}", EditBill(bill.revision, receipt, matches))
+    suspend fun edit(
+        planId: String,
+        bill: PlanBill,
+        receipt: ReceiptInput,
+        matches: List<MatchInput>,
+        allocation: Allocation? = null,
+    ): PlanBill = api.patch("${path(planId)}/${bill.id}", EditBill(bill.revision, receipt, matches, allocation))
 
     /** BL-07: the buyer confirms after resolving every remaining difference. */
     suspend fun confirm(

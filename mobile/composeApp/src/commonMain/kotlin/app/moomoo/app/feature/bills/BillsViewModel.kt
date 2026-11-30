@@ -3,6 +3,7 @@ package app.moomoo.app.feature.bills
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.moomoo.shared.core.network.ApiException
+import app.moomoo.shared.feature.bills.Allocation
 import app.moomoo.shared.feature.bills.BillDraft
 import app.moomoo.shared.feature.bills.BillRepository
 import app.moomoo.shared.feature.bills.DuplicateReview
@@ -208,6 +209,13 @@ internal class BillsViewModel(
         put(repository.bill(planId, bill.id))
     }
 
+    /** Screen 17: which lines the discount applies to and how it is shared; the backend recalculates the split. */
+    fun applyDiscount(bill: PlanBill, order: List<OrderItemRef>, allocation: Allocation) = act {
+        val draft = BillDraft.fromBill(bill)
+        put(repository.edit(planId, bill, draft.receipt(), draft.matches(order), allocation))
+        mutableState.update { it.copy(acknowledged = emptyMap()) }
+    }
+
     fun discard(bill: PlanBill) = act {
         repository.discard(planId, bill)
         mutableState.update { state -> state.copy(bills = state.bills.filterNot { it.id == bill.id }, selectedId = null) }
@@ -246,6 +254,7 @@ internal class BillsViewModel(
         "bill_payer_inactive" -> "Người trả đã rời nhóm nên chưa chốt được hóa đơn này."
         "invalid_bill_match" -> "Số lượng chia cho mọi người vượt quá đơn. Kiểm tra lại từng món."
         "confirmed_order_required" -> "Cần duyệt đơn trước khi thêm hóa đơn."
+        "invalid_bill_allocation" -> "Chọn lại món được giảm giá. Chia đều không được làm phần của ai âm."
         "debt_changed" -> "Khoản nợ vừa thay đổi. Đã tải lại, kiểm tra rồi thử lại."
         else -> if (e is ApiException) "Chưa xử lý được hóa đơn. Thử lại nhé." else "Mất kết nối. Kiểm tra mạng rồi thử lại."
     }
