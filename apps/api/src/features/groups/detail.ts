@@ -235,7 +235,12 @@ async function recentActivity(
       take,
     }),
     db.paymentTransaction.findMany({
-      where: { groupId, status: 'SUCCESS' },
+      // An undone "Đã nhận" keeps its row, but every settlement is reversed: it is not a payment anymore.
+      where: {
+        groupId,
+        status: 'SUCCESS',
+        settlements: { some: { type: { not: 'REVERSAL' }, reversedBy: null } },
+      },
       select: {
         id: true,
         amount: true,
@@ -246,6 +251,7 @@ async function recentActivity(
         paymentRequest: { select: { plan: { select: { title: true } } } },
         // A transfer made without a request still names its plan through the split it paid.
         settlements: {
+          where: { type: { not: 'REVERSAL' } },
           select: { billSplit: { select: { bill: { select: { plan: { select: { title: true } } } } } } },
           take: 1,
         },
