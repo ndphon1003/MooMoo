@@ -79,7 +79,7 @@ atomically. Debt views exclude draft bills and the payer's own share.
 Confirmed bills are immutable in this implementation. Historical receipts and source images are
 readable, but post-confirmation correction/revision, payment
 and Mobile integration are not implemented here. AI_PROVIDER=mock returns a fixed development
-receipt and simulated exact-name/variant suggestions, not real AI; production requires the real provider.
+receipt and simulated exact-name/variant suggestions, not real AI; production requires a real provider (`bedrock`, or `openai` with `OPENAI_API_KEY` and optional `OPENAI_MODEL`).
 
 ### Lifecycle and safeguards (migration 016)
 

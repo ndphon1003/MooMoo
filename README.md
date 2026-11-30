@@ -55,7 +55,7 @@ Khi chạy local:
 
 - **Database**: Postgres 16 trong Docker, `postgresql://moomoo:moomoo@localhost:5432/moomoo` (mật khẩu chỉ dùng trên máy, không phải bí mật). Bản online dùng Supabase.
 - **Ảnh** (`STORAGE_DRIVER=local`): lưu vào `apps/api/.uploads/`
-- **AI** (`AI_PROVIDER=mock`): trả lời mẫu, không gọi AWS. Muốn thử AI thật thì đổi thành `bedrock` trong `apps/api/.env.local` và đăng nhập AWS (`aws configure` hoặc chạy trong CloudShell); mỗi lần gọi tính tiền theo lượt.
+- **AI** (`AI_PROVIDER=mock`): trả lời mẫu, không gọi AWS. Muốn thử AI thật thì đổi thành `bedrock` trong `apps/api/.env.local` và đăng nhập AWS (`aws configure` hoặc chạy trong CloudShell); mỗi lần gọi tính tiền theo lượt. Hoặc đặt `AI_PROVIDER=openai` và `OPENAI_API_KEY` (mặc định model `gpt-4.1-mini`, đổi bằng `OPENAI_MODEL`); chỉ đặt key cho tiến trình API, không bao giờ commit hay đưa vào app Android.
 
 ## Kiểm tra code
 

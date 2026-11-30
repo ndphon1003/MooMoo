@@ -1,6 +1,7 @@
 import { BedrockRuntimeClient, ConverseCommand } from '@aws-sdk/client-bedrock-runtime';
 import { z } from 'zod';
 import { HttpError } from '@/lib/http';
+import { openAiToolCall } from '@/lib/openai';
 import { orderPrompt } from './prompt';
 import { assertCredentialFree } from './credential-guard';
 import { outputSchema, parseOutput, type Output } from './schema';
@@ -100,11 +101,13 @@ export async function buildOrder(
     assertCredentialFree(output);
     return { output, provider };
   }
-  if (provider !== 'bedrock') throw new HttpError(503, 'ai_unavailable', 'Order AI is not configured');
-  const client = new BedrockRuntimeClient({
-    region: process.env.APP_REGION ?? 'ap-southeast-1',
-    maxAttempts: 1,
-  });
+  if (provider !== 'bedrock' && provider !== 'openai') {
+    throw new HttpError(503, 'ai_unavailable', 'Order AI is not configured');
+  }
+  const client =
+    provider === 'bedrock'
+      ? new BedrockRuntimeClient({ region: process.env.APP_REGION ?? 'ap-southeast-1', maxAttempts: 1 })
+      : null;
   const configured = Number(process.env.AI_ORDER_TIMEOUT_MS ?? 25000);
   const timeoutMs =
     Number.isSafeInteger(configured) && configured >= 5000 && configured <= 120000 ? configured : 25000;
@@ -120,6 +123,25 @@ export async function buildOrder(
       checkDeadline();
       await beforeInference?.();
       checkDeadline();
+      if (!client) {
+        let raw: unknown;
+        try {
+          raw = await openAiToolCall({
+            name,
+            description: 'Return the structured order according to the supplied contract',
+            instructions: system,
+            schema,
+            content: [{ type: 'input_text', text: JSON.stringify(payload) }],
+            signal: abort,
+          });
+        } catch (error) {
+          checkDeadline();
+          throw error;
+        }
+        checkDeadline();
+        assertCredentialFree(raw);
+        return raw;
+      }
       const response = await client.send(
         new ConverseCommand({
           modelId: process.env.BEDROCK_MODEL_ID ?? 'global.amazon.nova-2-lite-v1:0',
@@ -189,6 +211,6 @@ export async function buildOrder(
     checkDeadline();
     throw new HttpError(503, 'ai_unavailable', 'Order AI unavailable; retry');
   } finally {
-    client.destroy();
+    client?.destroy();
   }
 }

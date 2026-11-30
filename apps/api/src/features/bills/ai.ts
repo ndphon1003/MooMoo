@@ -1,6 +1,7 @@
 import { BedrockRuntimeClient, ConverseCommand, type ContentBlock } from '@aws-sdk/client-bedrock-runtime';
 import { z } from 'zod';
 import { HttpError } from '@/lib/http';
+import { openAiImage, openAiToolCall, type OpenAiContent } from '@/lib/openai';
 import type { StoredImage } from '@/lib/storage';
 import { assertCredentialFree } from '@/features/orders';
 import { aiReceiptSchema, suggestionsSchema, type Receipt } from './schema';
@@ -8,7 +9,49 @@ import { completeReceipt } from './complete-receipt';
 import { billExtractionPrompt, billReconciliationPrompt } from './prompt';
 import { mockSuggestions, type ExpectedItem } from './reconcile';
 
-async function invoke<T>(name: string, prompt: string, content: ContentBlock[], schema: z.ZodType<T>) {
+const toolDescriptions = {
+  read_bill: 'Extract visible receipt fields',
+  match_bill: 'Propose matching order IDs',
+} as const;
+type ToolName = keyof typeof toolDescriptions;
+
+function invalidBill(): never {
+  throw new HttpError(422, 'bill_ai_invalid', 'Could not read bill data; retry or enter manually');
+}
+
+async function invokeOpenAi<T>(
+  name: ToolName,
+  prompt: string,
+  content: OpenAiContent[],
+  schema: z.ZodType<T>,
+) {
+  let raw: unknown;
+  try {
+    raw = await openAiToolCall({
+      name,
+      description: toolDescriptions[name],
+      instructions: prompt,
+      schema,
+      content,
+      signal: AbortSignal.timeout(60_000),
+      maxOutputTokens: 8000,
+    });
+  } catch (error) {
+    if (error instanceof HttpError && error.code === 'invalid_ai_output') invalidBill();
+    throw new HttpError(503, 'ai_unavailable', 'Bill AI is unavailable; retry or enter manually');
+  }
+  const result = schema.safeParse(raw);
+  if (!result.success) invalidBill();
+  assertCredentialFree(result.data);
+  return result.data;
+}
+
+async function invokeBedrock<T>(
+  name: ToolName,
+  prompt: string,
+  content: ContentBlock[],
+  schema: z.ZodType<T>,
+) {
   const client = new BedrockRuntimeClient({
     region: process.env.APP_REGION ?? 'ap-southeast-1',
     maxAttempts: 1,
@@ -25,8 +68,7 @@ async function invoke<T>(name: string, prompt: string, content: ContentBlock[], 
             {
               toolSpec: {
                 name,
-                description:
-                  name === 'read_bill' ? 'Extract visible receipt fields' : 'Propose matching order IDs',
+                description: toolDescriptions[name],
                 inputSchema: { json: JSON.parse(JSON.stringify(z.toJSONSchema(schema))) },
               },
             },
@@ -40,7 +82,7 @@ async function invoke<T>(name: string, prompt: string, content: ContentBlock[], 
     const call = calls?.[0]?.toolUse;
     const result = schema.safeParse(call?.input);
     if (response.stopReason !== 'tool_use' || calls?.length !== 1 || call?.name !== name || !result.success) {
-      throw new HttpError(422, 'bill_ai_invalid', 'Could not read bill data; retry or enter manually');
+      invalidBill();
     }
     assertCredentialFree(result.data);
     return result.data;
@@ -54,7 +96,7 @@ async function invoke<T>(name: string, prompt: string, content: ContentBlock[], 
 
 function provider() {
   const value = process.env.AI_PROVIDER ?? 'bedrock';
-  if (value !== 'bedrock' && value !== 'mock') {
+  if (value !== 'bedrock' && value !== 'mock' && value !== 'openai') {
     throw new HttpError(503, 'ai_unavailable', 'AI is not configured');
   }
   if (value === 'mock' && process.env.NODE_ENV === 'production') {
@@ -64,7 +106,8 @@ function provider() {
 }
 
 export async function readReceipt(image: StoredImage): Promise<Receipt> {
-  if (provider() === 'mock') {
+  const selected = provider();
+  if (selected === 'mock') {
     return {
       merchantName: 'MOCK receipt',
       billNumber: null,
@@ -75,7 +118,17 @@ export async function readReceipt(image: StoredImage): Promise<Receipt> {
       items: [{ itemName: 'Trà sữa truyền thống', quantity: 1, unitPrice: 35000, totalAmount: 35000 }],
     };
   }
-  const extracted = await invoke(
+  const instruction = 'Extract this receipt using read_bill.';
+  if (selected === 'openai') {
+    const extracted = await invokeOpenAi(
+      'read_bill',
+      billExtractionPrompt,
+      [openAiImage(image), { type: 'input_text', text: instruction }],
+      aiReceiptSchema,
+    );
+    return completeReceipt(extracted);
+  }
+  const extracted = await invokeBedrock(
     'read_bill',
     billExtractionPrompt,
     [
@@ -85,7 +138,7 @@ export async function readReceipt(image: StoredImage): Promise<Receipt> {
           source: { bytes: image.bytes },
         },
       },
-      { text: 'Extract this receipt using read_bill.' },
+      { text: instruction },
     ],
     aiReceiptSchema,
   );
@@ -93,7 +146,8 @@ export async function readReceipt(image: StoredImage): Promise<Receipt> {
 }
 
 export async function suggestReceiptMatches(receipt: Receipt, order: ExpectedItem[]) {
-  if (provider() === 'mock') return mockSuggestions(receipt, order);
+  const selected = provider();
+  if (selected === 'mock') return mockSuggestions(receipt, order);
   const data = {
     receipt: receipt.items.map((item, billIndex) => ({ billIndex, ...item })),
     order: order
@@ -111,7 +165,15 @@ export async function suggestReceiptMatches(receipt: Receipt, order: ExpectedIte
   if (JSON.stringify(data).length > 100_000) {
     throw new HttpError(422, 'bill_ai_limit', 'Bill AI input is too large');
   }
-  const content: ContentBlock[] = [{ text: JSON.stringify(data) }];
-  const result = await invoke('match_bill', billReconciliationPrompt, content, suggestionsSchema);
+  const text = JSON.stringify(data);
+  const result =
+    selected === 'openai'
+      ? await invokeOpenAi(
+          'match_bill',
+          billReconciliationPrompt,
+          [{ type: 'input_text', text }],
+          suggestionsSchema,
+        )
+      : await invokeBedrock('match_bill', billReconciliationPrompt, [{ text }], suggestionsSchema);
   return result.suggestions;
 }
