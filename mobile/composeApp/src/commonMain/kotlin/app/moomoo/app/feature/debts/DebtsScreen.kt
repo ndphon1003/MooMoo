@@ -28,6 +28,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -81,6 +82,8 @@ fun DebtsScreen(
     val group = state.group?.takeUnless { state.notFound }
     val colors = MaterialTheme.colorScheme
 
+    // "Đã nhận" and "Hoàn tác" change the totals in the balance card too.
+    LaunchedEffect(debtState.confirmed) { if (debtState.confirmed != null) vm.load() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         val current = vm.state.value
         if (current.group != null && !current.loading) {
