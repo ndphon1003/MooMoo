@@ -90,12 +90,19 @@ private fun JsonElement?.text(): String = (this as? JsonPrimitive)?.content ?: t
 
 @Serializable
 data class PlanBillSplit(
+    val id: String = "",
     val memberId: String,
     val itemAmount: String = "0",
     val discountAmount: String = "0",
     val feeAmount: String = "0",
     val finalAmount: String,
-)
+    /** Confirmed bills only (PM-04): paid so far and still owed to the payer; null for the payer's own share. */
+    val settledAmount: String? = null,
+    val outstandingAmount: String? = null,
+) {
+    val owes: Boolean get() = outstandingAmount != null
+    val paid: Boolean get() = outstandingAmount != null && (outstandingAmount.toLongOrNull() ?: 0) == 0L
+}
 
 @Serializable
 data class DuplicateCandidate(val id: String, val planId: String? = null, val definite: Boolean = false)

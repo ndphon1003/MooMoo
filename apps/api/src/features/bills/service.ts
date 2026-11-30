@@ -917,7 +917,36 @@ export async function getBill(userId: string, planId: string, billId: string) {
     bill.status === 'DRAFT' && bill.processingStatus === 'READY'
       ? await duplicateReceiptCandidates(db, bill, plan.groupId)
       : [];
-  return { ...publicBill(bill), duplicateCandidates };
+  const view = publicBill(bill);
+  const settlement = bill.status === 'CONFIRMED' ? await splitSettlement(bill.id) : new Map();
+  return {
+    ...view,
+    duplicateCandidates,
+    // PM-04 / screen 18: what each member still owes the payer for this bill. The payer's own share has none.
+    splits: view.splits.map((split) => {
+      const row = settlement.get(split.id);
+      return {
+        ...split,
+        settledAmount: row ? row.settled.toString() : null,
+        outstandingAmount: row ? row.outstanding.toString() : null,
+      };
+    }),
+  };
+}
+
+/** Settled and outstanding amounts per split, from the same view the debt pages use. */
+async function splitSettlement(billId: string) {
+  const rows = await db.$queryRaw<
+    { bill_split_id: string; settled_amount: bigint; outstanding_amount: bigint }[]
+  >(
+    Prisma.sql`SELECT bill_split_id, settled_amount, outstanding_amount FROM v_outstanding_debts WHERE bill_id = ${billId}::uuid`,
+  );
+  return new Map(
+    rows.map((row) => [
+      row.bill_split_id,
+      { settled: row.settled_amount, outstanding: row.outstanding_amount },
+    ]),
+  );
 }
 export async function getBillImage(userId: string, planId: string, billId: string) {
   await access(db, userId, planId);

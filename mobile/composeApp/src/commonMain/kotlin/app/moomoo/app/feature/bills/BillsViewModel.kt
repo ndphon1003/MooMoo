@@ -8,6 +8,8 @@ import app.moomoo.shared.feature.bills.BillRepository
 import app.moomoo.shared.feature.bills.DuplicateReview
 import app.moomoo.shared.feature.bills.OrderItemRef
 import app.moomoo.shared.feature.bills.PlanBill
+import app.moomoo.shared.feature.bills.PlanBillSplit
+import app.moomoo.shared.feature.debts.PaymentRepository
 import app.moomoo.shared.feature.bills.Resolution
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,12 +38,16 @@ internal data class BillsState(
     val editor: BillEditor? = null,
     val acknowledged: Map<String, Resolution> = emptyMap(),
     val duplicatesReviewed: Boolean = false,
+    /** "Đã nhận" confirmations made on this screen, by member, so the receiver can undo them (PM-04). */
+    val received: Map<String, String> = emptyMap(),
 ) {
     val selected: PlanBill? get() = bills.firstOrNull { it.id == selectedId }
 }
 
 internal class BillsViewModel(
     private val repository: BillRepository,
+    private val payments: PaymentRepository,
+    private val groupId: String,
     private val planId: String,
     private val onConfirmed: () -> Unit,
 ) : ViewModel() {
@@ -184,6 +190,24 @@ internal class BillsViewModel(
         }
     }
 
+    /**
+     * The payer confirms a member paid this share outside the app (PM-04). The key is created when the
+     * buyer opens the confirmation, so a repeated tap settles the debt only once.
+     */
+    fun markReceived(bill: PlanBill, split: PlanBillSplit, idempotencyKey: String) = act {
+        val amount = split.outstandingAmount?.toLongOrNull()?.takeIf { it > 0 } ?: return@act
+        val result = payments.confirmReceived(groupId, split.memberId, idempotencyKey, amount)
+        mutableState.update { it.copy(received = it.received + (split.memberId to result.id)) }
+        put(repository.bill(planId, bill.id))
+    }
+
+    fun undoReceived(bill: PlanBill, memberId: String) = act {
+        val transactionId = state.value.received[memberId] ?: return@act
+        payments.undoReceived(groupId, transactionId)
+        mutableState.update { it.copy(received = it.received - memberId) }
+        put(repository.bill(planId, bill.id))
+    }
+
     fun discard(bill: PlanBill) = act {
         repository.discard(planId, bill)
         mutableState.update { state -> state.copy(bills = state.bills.filterNot { it.id == bill.id }, selectedId = null) }
@@ -222,6 +246,7 @@ internal class BillsViewModel(
         "bill_payer_inactive" -> "Người trả đã rời nhóm nên chưa chốt được hóa đơn này."
         "invalid_bill_match" -> "Số lượng chia cho mọi người vượt quá đơn. Kiểm tra lại từng món."
         "confirmed_order_required" -> "Cần duyệt đơn trước khi thêm hóa đơn."
+        "debt_changed" -> "Khoản nợ vừa thay đổi. Đã tải lại, kiểm tra rồi thử lại."
         else -> if (e is ApiException) "Chưa xử lý được hóa đơn. Thử lại nhé." else "Mất kết nối. Kiểm tra mạng rồi thử lại."
     }
 }

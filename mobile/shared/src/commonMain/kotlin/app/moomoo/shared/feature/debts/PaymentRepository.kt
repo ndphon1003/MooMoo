@@ -58,7 +58,7 @@ private data class RequestsResponse(val requests: List<PaymentRequestInfo>)
 private data class TransferBody(val receiverMemberId: String, val amount: Long, val message: String?, val idempotencyKey: String)
 
 @Serializable
-private data class ReceivedBody(val payerMemberId: String, val idempotencyKey: String)
+private data class ReceivedBody(val payerMemberId: String, val idempotencyKey: String, val amount: Long? = null)
 
 @Serializable
 private data class TransactionsResponse(val transactions: List<PaymentResult>)
@@ -100,8 +100,14 @@ class PaymentRepository(private val api: ApiClient) {
     suspend fun openRequests(groupId: String): List<PaymentRequestInfo> =
         api.get<RequestsResponse>("api/groups/$groupId/payment-requests").requests
 
-    suspend fun confirmReceived(groupId: String, payerMemberId: String, idempotencyKey: String) =
-        keep(api.post<ReceivedBody, PaymentResult>("api/groups/$groupId/received", ReceivedBody(payerMemberId, idempotencyKey)))
+    /** [amount] limits the confirmation to one bill's share (screen 18); null settles everything owed. */
+    suspend fun confirmReceived(groupId: String, payerMemberId: String, idempotencyKey: String, amount: Long? = null) =
+        keep(
+            api.post<ReceivedBody, PaymentResult>(
+                "api/groups/$groupId/received",
+                ReceivedBody(payerMemberId, idempotencyKey, amount),
+            ),
+        )
 
     suspend fun undoReceived(groupId: String, transactionId: String) =
         keep(api.post<Empty, PaymentResult>("api/groups/$groupId/transfers/$transactionId/undo", Empty()))
