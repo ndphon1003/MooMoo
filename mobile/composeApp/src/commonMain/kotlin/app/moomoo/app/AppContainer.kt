@@ -5,6 +5,7 @@ import app.moomoo.shared.core.session.InMemorySessionStorage
 import app.moomoo.shared.core.session.SessionStorage
 import app.moomoo.shared.core.session.SessionStore
 import app.moomoo.shared.feature.debts.DebtRepository
+import app.moomoo.shared.feature.debts.PaymentRepository
 import app.moomoo.shared.feature.groups.GroupRepository
 import app.moomoo.shared.feature.home.HomeTaskRepository
 import app.moomoo.shared.feature.menus.MenuRepository
@@ -36,6 +37,7 @@ class AppContainer(
     val profiles = ProfileRepository(api, sessions)
     val groups = GroupRepository(api)
     val debts = DebtRepository(api)
+    val payments = PaymentRepository(api)
     val plans = PlanRepository(api)
     val menus = MenuRepository(api)
     val orders = OrderRepository(api)

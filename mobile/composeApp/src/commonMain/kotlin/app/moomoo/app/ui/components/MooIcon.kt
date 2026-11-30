@@ -43,7 +43,8 @@ internal enum class MooGlyph(val path: String, val strokeWidth: Float = 1.8f) {
     Store("M4 10 L5 4 H19 L20 10 V20 H4 Z M4 10 H20 M8 20 V14 H16 V20 M4 12 H20"),
     Leave("M11 4 H5 V20 H11 M10 12 H21 M17 8 L21 12 L17 16"),
     More("M5 12 H5.3 M12 12 H12.3 M19 12 H19.3", 2.8f),
-    Send("M4 4 L22 12 L4 20 L8.5 13.4 L15.5 12 L8.5 10.6 Z")
+    Send("M4 4 L22 12 L4 20 L8.5 13.4 L15.5 12 L8.5 10.6 Z"),
+    Check("M5 12.5 L10 17.5 L19 7", 2.6f),
 }
 
 @Composable
