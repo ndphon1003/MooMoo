@@ -110,7 +110,11 @@ internal fun VoucherSheet(
                 }
             }
             Text(
-                if (equal) "Mỗi người có món được chọn giảm bằng nhau." else "Món đắt hơn được giảm nhiều hơn.",
+                if (equal) {
+                    "Chỉ chia đều khoản giảm giá cho những người có món được chọn. Tổng hoá đơn và phí vẫn tính theo tiền món."
+                } else {
+                    "Ai có món được giảm đắt hơn thì được giảm nhiều hơn."
+                },
                 color = colors.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )

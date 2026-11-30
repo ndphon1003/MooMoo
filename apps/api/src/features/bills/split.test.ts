@@ -94,3 +94,44 @@ describe('independent receipt discounts', () => {
     ).toThrow();
   });
 });
+
+describe('discount allocation acceptance example', () => {
+  // A buys 30.000đ, B buys 70.000đ, 20.000đ discount on the whole bill.
+  const twoPeople = (totalFee: number): Receipt => ({
+    merchantName: 'Quán A',
+    billNumber: null,
+    subtotal: 100000,
+    totalDiscount: 20000,
+    totalFee,
+    totalAmount: 80000 + totalFee,
+    items: [
+      { itemName: 'Trà sữa', quantity: 1, unitPrice: 30000, totalAmount: 30000 },
+      { itemName: 'Cơm gà', quantity: 1, unitPrice: 70000, totalAmount: 70000 },
+    ],
+  });
+  const ab: Match[] = ['a', 'b'].map((memberId, billIndex) => ({
+    memberId,
+    billIndex,
+    orderItemId: null,
+    quantity: 1,
+  }));
+
+  it('PROPORTIONAL gives the bigger order the bigger discount', () => {
+    const shares = billShares(twoPeople(0), ab, { method: 'PROPORTIONAL' });
+    expect(shares.map((row) => row.discountAmount)).toEqual([6000n, 14000n]);
+    expect(shares.map((row) => row.finalAmount)).toEqual([24000n, 56000n]);
+  });
+
+  it('EQUAL splits only the discount evenly', () => {
+    const shares = billShares(twoPeople(0), ab, { method: 'EQUAL' });
+    expect(shares.map((row) => row.discountAmount)).toEqual([10000n, 10000n]);
+    expect(shares.map((row) => row.finalAmount)).toEqual([20000n, 60000n]);
+  });
+
+  it('EQUAL still splits fees by item amount', () => {
+    const shares = billShares(twoPeople(10000), ab, { method: 'EQUAL' });
+    expect(shares.map((row) => row.discountAmount)).toEqual([10000n, 10000n]);
+    expect(shares.map((row) => row.feeAmount)).toEqual([3000n, 7000n]);
+    expect(shares.map((row) => row.finalAmount)).toEqual([23000n, 67000n]);
+  });
+});
