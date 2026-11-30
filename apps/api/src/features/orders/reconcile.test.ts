@@ -817,3 +817,147 @@ describe('explicit catalog and temporal reconciliation', () => {
     });
   });
 });
+
+describe('repairs that must not override a verifiable AI answer (OR-02 eval)', () => {
+  const opt = (n: number, name: string, optionType = 'CUSTOMIZATION') => ({
+    id: id(n),
+    name,
+    optionType,
+    additionalPrice: '0',
+  });
+  const catalog: CatalogItem[] = [
+    { id: id(500), name: 'Mì cay bò', basePrice: '45000', options: [opt(5001, 'Ít cay')] },
+    { id: id(501), name: 'Mì cay gà', basePrice: '50000', options: [opt(5011, 'Ít cay')] },
+    { id: id(502), name: 'Trà đào', basePrice: '30000', options: [] },
+    { id: id(503), name: 'Trà tắc', basePrice: '15000', options: [] },
+  ];
+  const people = [
+    { id: members[0], name: 'Vũ' },
+    { id: members[1], name: 'Thảo' },
+  ];
+  const msg = (n: number, member: number, content: string) => ({
+    id: 'm' + n,
+    memberId: members[member],
+    content,
+    createdAt: new Date(Date.UTC(2026, 10, 30, 5, n)).toISOString(),
+  });
+  type Source = Output['lines'][number]['sources'][number];
+  const line = (
+    member: number,
+    item: number,
+    options: number[],
+    sources: Source[],
+  ): Output['lines'][number] => ({
+    memberId: members[member],
+    menuItemId: id(item),
+    quantity: 1,
+    optionIds: options.map(id),
+    note: null,
+    isChanged: sources.some((source) => source.sourceType === 'CHANGE'),
+    sources,
+  });
+  const copyChat = (later?: string) => ({
+    catalog,
+    members: people,
+    messages: [
+      msg(1, 0, 'Cho mình 1 mì cay bò, ít cay'),
+      msg(2, 1, 'Mình giống Vũ'),
+      ...(later ? [msg(3, 0, later)] : []),
+    ],
+  });
+  const vu = line(0, 500, [5001], [{ messageId: 'm1', sourceType: 'REQUEST' }]);
+
+  it('keeps a "giống X" copy that equals X\'s line from the referenced message', () => {
+    const thao = line(
+      1,
+      500,
+      [5001],
+      [
+        { messageId: 'm1', sourceType: 'REFERENCE' },
+        { messageId: 'm2', sourceType: 'REQUEST' },
+      ],
+    );
+    const fixed = reconcileExplicitRequests(copyChat(), { lines: [vu, thao], needsChoice: [] });
+    expect(fixed.lines).toHaveLength(2);
+    expect(fixed.needsChoice).toEqual([]);
+  });
+
+  it('adds the missing REFERENCE source to a verified copy', () => {
+    const thao = line(1, 500, [5001], [{ messageId: 'm2', sourceType: 'REQUEST' }]);
+    const fixed = reconcileExplicitRequests(copyChat(), { lines: [vu, thao], needsChoice: [] });
+    expect(fixed.lines[1].sources).toEqual([
+      { messageId: 'm1', sourceType: 'REFERENCE' },
+      { messageId: 'm2', sourceType: 'REQUEST' },
+    ]);
+  });
+
+  it('still asks when the copy differs from the referenced line', () => {
+    const thao = line(
+      1,
+      500,
+      [],
+      [
+        { messageId: 'm1', sourceType: 'REFERENCE' },
+        { messageId: 'm2', sourceType: 'REQUEST' },
+      ],
+    );
+    const fixed = reconcileExplicitRequests(copyChat(), { lines: [vu, thao], needsChoice: [] });
+    expect(fixed.lines.map((entry) => entry.memberId)).toEqual([members[0]]);
+    expect(fixed.needsChoice).toMatchObject([{ memberId: members[1], sourceMessageId: 'm2' }]);
+  });
+
+  it('still asks when the referenced member changed their order afterwards', () => {
+    const changed = line(
+      0,
+      501,
+      [5011],
+      [
+        { messageId: 'm1', sourceType: 'REQUEST' },
+        { messageId: 'm3', sourceType: 'CHANGE' },
+      ],
+    );
+    const thao = line(
+      1,
+      500,
+      [5001],
+      [
+        { messageId: 'm1', sourceType: 'REFERENCE' },
+        { messageId: 'm2', sourceType: 'REQUEST' },
+      ],
+    );
+    const fixed = reconcileExplicitRequests(copyChat('Đổi mì cay bò sang mì cay gà'), {
+      lines: [changed, thao],
+      needsChoice: [],
+    });
+    expect(fixed.needsChoice).toMatchObject([{ memberId: members[1], sourceMessageId: 'm2' }]);
+  });
+
+  it('treats "bỏ X, lấy Y" as a replacement, not an unverified cancellation', () => {
+    expect(classifyAction('À thôi bỏ trà đào, lấy trà tắc đi')).toBe('UPDATE');
+    const data = {
+      catalog,
+      members: people,
+      messages: [msg(1, 1, 'Cho mình mì gà với trà đào'), msg(2, 1, 'À thôi bỏ trà đào, lấy trà tắc đi')],
+    };
+    const output: Output = {
+      lines: [
+        line(1, 501, [], [{ messageId: 'm1', sourceType: 'REQUEST' }]),
+        line(
+          1,
+          503,
+          [],
+          [
+            { messageId: 'm1', sourceType: 'REQUEST' },
+            { messageId: 'm2', sourceType: 'CHANGE' },
+          ],
+        ),
+      ],
+      needsChoice: [],
+    };
+    expect(reconcileExplicitRequests(data, output)).toEqual(output);
+  });
+
+  it('still asks about a bare cancellation it cannot attribute', () => {
+    expect(classifyAction('Bỏ trà đào')).toBe('REMOVE');
+  });
+});
