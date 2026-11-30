@@ -101,6 +101,10 @@ fun TransferDoneScreen(
                         Column(Modifier.padding(horizontal = 18.dp)) {
                             DetailRow("Người nhận", payment.receiver.displayName)
                             HorizontalDivider(color = colors.outlineVariant)
+                            payment.receiverWallet?.let {
+                                DetailRow("Ví nhận", it.label)
+                                HorizontalDivider(color = colors.outlineVariant)
+                            }
                             DetailRow("Lời nhắn", payment.message ?: "—")
                             HorizontalDivider(color = colors.outlineVariant)
                             DetailRow("Thời gian", paymentTime(payment.paidAt ?: payment.createdAt))

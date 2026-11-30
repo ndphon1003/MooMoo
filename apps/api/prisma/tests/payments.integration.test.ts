@@ -122,6 +122,11 @@ describe.skipIf(!enabled)('Payments on disposable PostgreSQL', () => {
       receiver: { displayName: 'Lan' },
     });
     expect(first.transactionCode).toMatch(/^\d{10}$/);
+    // US-03: paid into Lan's mapped simulated wallet; only the last 4 digits are shown.
+    expect(first.receiverWallet).toEqual({
+      walletMode: 'simulated',
+      phoneNumber: expect.stringMatching(/^••• \d{4}$/),
+    });
     expect(await balance(vu)).toBe(450_000n);
     expect(await balance(lan)).toBe(550_000n);
     expect(await owed(lan, vuM)).toBe('0');

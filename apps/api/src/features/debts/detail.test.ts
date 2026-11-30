@@ -63,6 +63,27 @@ describe('debt detail', () => {
     expect(db.$queryRaw.mock.calls[0][0].values).toContain(planId);
     await expect(getDebtDetails('user', groupId, 'bad')).rejects.toMatchObject({ code: 'invalid_plan' });
   });
+  it('filters netted pairs by member without changing the amounts', async () => {
+    const vu = '00000000-0000-4000-8000-0000000000a2';
+    const thao = '00000000-0000-4000-8000-0000000000a3';
+    const lan = '00000000-0000-4000-8000-0000000000a1';
+    db.$queryRaw.mockResolvedValue([
+      source(vu, lan, 80000n),
+      source(lan, vu, 30000n),
+      source(thao, lan, 63000n),
+    ]);
+    const onlyVu = await getDebtDetails('user', groupId, undefined, vu);
+    expect(onlyVu.debts).toHaveLength(1);
+    expect(onlyVu.debts[0]).toMatchObject({
+      payer: { memberId: vu },
+      receiver: { memberId: lan },
+      amount: '50000',
+    });
+    expect((await getDebtDetails('user', groupId, undefined, lan)).debts).toHaveLength(2);
+    await expect(getDebtDetails('user', groupId, undefined, 'bad')).rejects.toMatchObject({
+      code: 'invalid_member',
+    });
+  });
   it('denies an outsider before looking up debts or a bill', async () => {
     db.groupMember.findFirst.mockResolvedValue(null);
     await expect(getDebtDetails('user', groupId)).rejects.toMatchObject({ status: 404 });
