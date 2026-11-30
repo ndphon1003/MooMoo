@@ -114,6 +114,7 @@ fun AppNavHost(
                 container.groups.clear()
                 container.homeTasks.clear()
                 container.payments.clear()
+                container.menus.clear()
                 groupsError = null
                 if (session != null) {
                     try {

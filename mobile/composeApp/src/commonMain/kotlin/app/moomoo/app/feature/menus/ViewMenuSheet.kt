@@ -1,6 +1,7 @@
 package app.moomoo.app.feature.menus
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -11,12 +12,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.moomoo.shared.core.money.formatVnd
-import app.moomoo.shared.feature.menus.MenuCatalogResponse
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.moomoo.shared.feature.menus.MenuCatalogItem
 import app.moomoo.shared.feature.menus.MenuRepository
 import app.moomoo.shared.feature.menus.PlanMenu
 import app.moomoo.app.ui.components.MooGlyph
@@ -35,13 +40,17 @@ internal fun ViewMenuSheet(
     onDismiss: () -> Unit,
     onEdit: (PlanMenu) -> Unit,
 ) {
-    var catalog by remember { mutableStateOf<MenuCatalogResponse?>(null) }
+    // Item edits refresh the repository, so the list below updates as soon as a dish is saved.
+    val catalog by menus.observe(planId).collectAsStateWithLifecycle(null)
     var error by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
+    var editing by remember { mutableStateOf<Pair<PlanMenu, MenuCatalogItem?>?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var editCount by remember { mutableIntStateOf(0) }
     LaunchedEffect(planId, attempt) {
         error = false
         try {
-            catalog = menus.catalog(planId)
+            menus.refresh(planId)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -60,9 +69,11 @@ internal fun ViewMenuSheet(
                     MooIcon(MooGlyph.Close, MaterialTheme.colorScheme.onSurface, 21.dp)
                 }
             }
-            if (showUpdated) Text("Đã cập nhật menu", Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.primary)
+            (notice ?: if (showUpdated) "Đã cập nhật menu" else null)?.let {
+                Text(it, Modifier.padding(horizontal = 20.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.primary)
+            }
             when {
-                error -> Column(Modifier.padding(20.dp)) {
+                error && catalog == null -> Column(Modifier.padding(20.dp)) {
                     Text("Chưa tải được menu. Kiểm tra kết nối rồi thử lại.")
                     TextButton(onClick = { attempt++ }) { Text("Thử lại") }
                 }
@@ -78,7 +89,7 @@ internal fun ViewMenuSheet(
                                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Text(menu.merchantName ?: "Menu", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                        if (canEdit) TextButton(onClick = { onEdit(menu) }) { Text("Chỉnh sửa") }
+                                        if (canEdit) TextButton(onClick = { onEdit(menu) }) { Text("Thay menu") }
                                     }
                                     menu.rawText?.let {
                                         Text("Nội dung gốc", fontWeight = FontWeight.SemiBold)
@@ -92,14 +103,24 @@ internal fun ViewMenuSheet(
                                     }
                                     HorizontalDivider()
                                     Text("Danh sách món", fontWeight = FontWeight.SemiBold)
+                                    if (canEdit) {
+                                        Text(
+                                            "Chạm vào món để sửa tên, giá, size hoặc topping.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                     menu.items.filter { it.isAvailable }.forEach { item ->
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text(item.name, Modifier.weight(1f))
-                                            Text(item.basePrice.toLongOrNull()?.formatVnd() ?: item.basePrice)
-                                        }
-                                        item.options.filter { it.isAvailable }.forEach { option ->
-                                            val amount = option.additionalPrice.toLongOrNull()?.formatVnd() ?: option.additionalPrice
-                                            Text("${option.name} · $amount", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        MenuItemRow(item, canEdit) { notice = null; editCount++; editing = menu to item }
+                                    }
+                                    if (canEdit) {
+                                        OutlinedButton(
+                                            onClick = { notice = null; editCount++; editing = menu to null },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(12.dp),
+                                        ) {
+                                            MooIcon(MooGlyph.Plus, MaterialTheme.colorScheme.primary, 16.dp)
+                                            Text("Thêm món", Modifier.padding(start = 6.dp), color = MaterialTheme.colorScheme.onSurface)
                                         }
                                     }
                                 }
@@ -113,6 +134,47 @@ internal fun ViewMenuSheet(
                 }
             }
         }
+    }
+    editing?.takeIf { canEdit }?.let { (menu, item) ->
+        EditMenuItemSheet(
+            planId = planId,
+            menuId = menu.id,
+            item = item,
+            menus = menus,
+            session = editCount,
+            onDismiss = { editing = null },
+            onDone = { outcome ->
+                editing = null
+                notice = when (outcome) {
+                    MenuItemOutcome.Saved -> if (item == null) "Đã thêm món vào menu" else "Đã lưu “${item.name}”"
+                    MenuItemOutcome.Removed -> "Đã xóa “${item?.name.orEmpty()}” khỏi menu"
+                    MenuItemOutcome.Unchanged -> null
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun MenuItemRow(item: MenuCatalogItem, canEdit: Boolean, onEdit: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val rowModifier = if (canEdit) {
+        Modifier.clickable(onClickLabel = "Sửa ${item.name}", role = Role.Button, onClick = onEdit)
+    } else Modifier
+    Row(
+        rowModifier.fillMaxWidth().heightIn(min = 44.dp).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(item.name)
+            item.options.filter { it.isAvailable }.forEach { option ->
+                val amount = option.additionalPrice.toLongOrNull()?.formatVnd() ?: option.additionalPrice
+                Text("${option.name} · +$amount", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+        }
+        Text(item.basePrice.toLongOrNull()?.formatVnd() ?: item.basePrice, fontWeight = FontWeight.SemiBold)
+        if (canEdit) MooIcon(MooGlyph.Right, colors.onSurfaceVariant, 14.dp)
     }
 }
 

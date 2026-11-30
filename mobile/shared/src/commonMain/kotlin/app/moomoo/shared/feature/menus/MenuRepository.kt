@@ -5,6 +5,11 @@ import io.ktor.client.request.forms.MultiPartFormDataContent
 import io.ktor.client.request.forms.formData
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -23,6 +28,7 @@ data class PlanMenu(
 data class MenuCatalogItem(
     val id: String,
     val name: String,
+    val description: String? = null,
     val basePrice: String,
     val isAvailable: Boolean = true,
     val options: List<MenuOption> = emptyList(),
@@ -71,10 +77,46 @@ private data class ReplaceTextRequest(val rawText: String, val expectedUpdatedAt
 private data class ReplaceImageRequest(val imageIds: List<String>, val expectedUpdatedAt: String)
 
 class MenuRepository(private val api: ApiClient) {
+    private val catalogs = MutableStateFlow<Map<String, MenuCatalogResponse>>(emptyMap())
+
+    /** The last loaded menus of [planId]; null until [catalog] or [refresh] has loaded them. */
+    fun observe(planId: String): Flow<MenuCatalogResponse?> =
+        catalogs.map { it[planId] }.distinctUntilChanged()
+
     suspend fun list(planId: String): List<PlanMenu> =
         catalog(planId).menus
 
-    suspend fun catalog(planId: String): MenuCatalogResponse = api.get("api/plans/$planId/menus")
+    suspend fun catalog(planId: String): MenuCatalogResponse =
+        api.get<MenuCatalogResponse>("api/plans/$planId/menus").also { loaded ->
+            catalogs.update { it + (planId to loaded) }
+        }
+
+    suspend fun refresh(planId: String) {
+        catalog(planId)
+    }
+
+    /** Forget every cached menu, e.g. after switching account. */
+    fun clear() {
+        catalogs.value = emptyMap()
+    }
+
+    /** Adds one dish to a ready menu, then reloads the plan's menus so every screen sees it. */
+    suspend fun addItem(planId: String, menuId: String, item: MenuItemInput): MenuCatalogItem =
+        api.post<MenuItemInput, MenuCatalogItem>("api/plans/$planId/menus/$menuId/items", item)
+            .also { refresh(planId) }
+
+    /**
+     * Sends only the changed fields. A new base price reprices the plan's draft order on the server;
+     * sending options invalidates drafts that use this dish, so leave them out when they did not change.
+     */
+    suspend fun updateItem(planId: String, menuId: String, itemId: String, patch: MenuItemPatch): MenuCatalogItem =
+        api.patch<MenuItemPatch, MenuCatalogItem>("api/plans/$planId/menus/$menuId/items/$itemId", patch)
+            .also { refresh(planId) }
+
+    /** Soft-removes a dish: confirmed orders keep it, new orders no longer offer it. */
+    suspend fun removeItem(planId: String, menuId: String, itemId: String): MenuCatalogItem =
+        api.delete<MenuCatalogItem>("api/plans/$planId/menus/$menuId/items/$itemId")
+            .also { refresh(planId) }
 
     suspend fun image(planId: String, imageId: String): ByteArray =
         api.get("api/plans/$planId/menu-images/$imageId")
