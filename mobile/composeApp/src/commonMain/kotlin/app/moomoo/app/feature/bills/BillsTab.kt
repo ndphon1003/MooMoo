@@ -76,6 +76,7 @@ import app.moomoo.shared.feature.bills.OrderItemRef
 import app.moomoo.shared.feature.bills.PlanBill
 import app.moomoo.shared.feature.bills.PlanBillSplit
 import app.moomoo.shared.feature.bills.explain
+import app.moomoo.shared.feature.bills.shareText
 import app.moomoo.shared.feature.debts.PaymentRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.datetime.TimeZone
@@ -404,6 +405,7 @@ private fun BillDetail(
     var revising by remember(bill.id) { mutableStateOf(false) }
     var discarding by remember(bill.id) { mutableStateOf(false) }
     var choosingDiscount by remember(bill.id) { mutableStateOf(false) }
+    val share = rememberShareText()
     val index = state.bills.indexOfFirst { it.id == bill.id } + 1
     val unmatched = bill.isReadable && bill.items.none { it.matches.isNotEmpty() } && bill.discrepancies.isEmpty()
     Column(
@@ -436,13 +438,23 @@ private fun BillDetail(
                     val voucher = bill.isDraft && canEdit && !state.busy && (bill.totalDiscount.toLongOrNull() ?: 0) > 0
                     BillLines(bill, members, onDiscount = if (voucher) { { choosingDiscount = true } } else null)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (bill.imageUrl != null || bill.splits.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (bill.imageUrl != null) {
                         OutlinedButton(onClick = { viewingImage = true }, modifier = Modifier.weight(1f)) {
                             MooIcon(MooGlyph.Receipt, colors.onSurface, 18.dp)
                             Text("Ảnh gốc", Modifier.padding(start = 6.dp), color = colors.onSurface)
                         }
                     }
+                    if (bill.splits.isNotEmpty()) {
+                        OutlinedButton(onClick = { share(bill.shareText(members)) }, modifier = Modifier.weight(1f)) {
+                            MooIcon(MooGlyph.Share, colors.onSurface, 18.dp)
+                            Text("Chia sẻ", Modifier.padding(start = 6.dp), color = colors.onSurface)
+                        }
+                    }
+                }
+                // Edits get their own row so "Ảnh gốc" and "Chia sẻ" keep the design's two-button layout.
+                val editable = bill.isDraft && canEdit && bill.isReadable && !bill.needsCorrection
+                if (editable || (bill.isConfirmed && canEdit)) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (bill.isDraft && canEdit && bill.isReadable && !bill.needsCorrection) {
                         OutlinedButton(onClick = onEdit, enabled = !state.busy, modifier = Modifier.weight(1f)) {
                             Text("Sửa hóa đơn", color = colors.onSurface)

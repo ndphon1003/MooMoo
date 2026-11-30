@@ -10,6 +10,7 @@ import { readReceipt, suggestReceiptMatches } from './ai';
 import { billShares, defaultAllocation, discountBreakdown, discountParts, validateAllocation } from './split';
 import { audit, blocking, proposeMatches, type Difference, type ExpectedItem } from './reconcile';
 import { duplicateReceiptCandidates } from './duplicates';
+import { explainSplit } from './explain';
 import {
   confirmSchema,
   createSchema,
@@ -231,6 +232,7 @@ function publicBill(bill: BillRow) {
       feeAmount: split.feeAmount.toString(),
       finalAmount: split.finalAmount.toString(),
       details: split.details.map((detail) => ({ ...detail, amount: detail.amount.toString() })),
+      explanation: explainSplit(bill, split),
     })),
     items: items.map((item) => ({
       ...item,

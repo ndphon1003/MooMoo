@@ -138,6 +138,8 @@ data class PlanBillSplit(
     val outstandingAmount: String? = null,
     /** SP-03: the lines that add up to [finalAmount] (ITEM, DISCOUNT, FEE), stored with the split. */
     val details: List<SplitDetail> = emptyList(),
+    /** SP-03: the same lines as the API explains them (item name, price, voucher and fee share). */
+    val explanation: SplitExplanation? = null,
 ) {
     val owes: Boolean get() = outstandingAmount != null
     val paid: Boolean get() = outstandingAmount != null && (outstandingAmount.toLongOrNull() ?: 0) == 0L
@@ -154,6 +156,24 @@ data class SplitDetail(
     val explanation: String? = null,
     val billItemMatchId: String? = null,
     val adjustmentId: String? = null,
+)
+
+/** SP-03: GET bill explains each split; [total] is the sum of [lines] and equals the share when [matchesShare]. */
+@Serializable
+data class SplitExplanation(val lines: List<ExplainedLine> = emptyList(), val total: String = "0", val matchesShare: Boolean = false)
+
+/** One API explanation line. [amount] is signed integer VND: a discount is negative. */
+@Serializable
+data class ExplainedLine(
+    val type: String,
+    val name: String = "",
+    val quantity: Int = 1,
+    val unitPrice: String? = null,
+    val voucherCode: String? = null,
+    val adjustmentAmount: String? = null,
+    val method: String? = null,
+    val itemCount: Int? = null,
+    val amount: String,
 )
 
 @Serializable

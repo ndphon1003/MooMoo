@@ -136,3 +136,49 @@ receipt and simulated exact-name/variant suggestions, not real AI; production re
   amount changed expire, and the group and plan chat get a system message (metadata.kind BILL_REVISED).
 - GET list hides SUPERSEDED versions; GET by ID still returns them. Each bill has `nextBill` ({ id, status, version } or
   null), so a client can show "Đang sửa" on a confirmed bill with an open draft.
+
+## Split explanation (SP-03)
+
+Every split in a bill response carries `explanation`, built from its stored `details` and the bill's
+items and adjustments (`explain.ts`, no money is recalculated):
+
+```json
+{
+  "lines": [
+    {
+      "type": "ITEM",
+      "billItemId": "…",
+      "name": "Mì cay kim chi gà",
+      "quantity": 1,
+      "unitPrice": "60000",
+      "amount": "60000"
+    },
+    {
+      "type": "DISCOUNT",
+      "adjustmentId": "…",
+      "name": "GIAM 10% MON MI",
+      "voucherCode": "GIAM10",
+      "adjustmentAmount": "20000",
+      "method": "PROPORTIONAL",
+      "itemCount": 2,
+      "amount": "-6000"
+    },
+    {
+      "type": "FEE",
+      "adjustmentId": "…",
+      "name": "Receipt fee",
+      "voucherCode": null,
+      "adjustmentAmount": "6000",
+      "method": "EQUAL",
+      "itemCount": null,
+      "amount": "2000"
+    }
+  ],
+  "total": "56000",
+  "matchesShare": true
+}
+```
+
+Lines are ordered item, discount, fee. Discount amounts are negative. `itemCount` is set only when a
+voucher covers some of the bill's items. `total` is the sum of the lines; `matchesShare` says whether it
+equals `finalAmount`, which confirmation already guarantees.
