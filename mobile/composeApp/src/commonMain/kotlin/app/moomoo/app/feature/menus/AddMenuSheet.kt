@@ -118,7 +118,7 @@ internal fun AddMenuSheet(
     ) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
             Text(
-                if (replacing == null) "Thêm menu" else "Chỉnh sửa menu",
+                if (replacing == null) "Thêm menu" else "Thay menu",
                 modifier = Modifier.padding(horizontal = 42.dp),
                 style = typography.titleLarge.copy(fontSize = 20.sp),
                 textAlign = TextAlign.Center,
