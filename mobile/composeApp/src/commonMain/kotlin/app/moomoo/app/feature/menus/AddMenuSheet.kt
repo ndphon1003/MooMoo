@@ -1,6 +1,7 @@
 package app.moomoo.app.feature.menus
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,7 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,6 +47,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -53,7 +55,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.moomoo.app.ui.components.MooGlyph
 import app.moomoo.app.ui.components.MooIcon
 import app.moomoo.app.ui.components.MooIconBadge
+import app.moomoo.app.ui.components.MooDialog
 import app.moomoo.shared.feature.menus.MenuRepository
+import app.moomoo.shared.feature.menus.PlanMenu
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,10 +67,19 @@ internal fun AddMenuSheet(
     showSampleMenu: Boolean,
     onDismiss: () -> Unit,
     onSaved: () -> Unit,
-    vm: AddMenuViewModel = viewModel(key = "add-menu-$planId") { AddMenuViewModel(menus, planId) },
+    replacing: PlanMenu? = null,
+    vm: AddMenuViewModel = viewModel(key = "edit-menu-$planId-${replacing?.id ?: "new"}-${replacing?.updatedAt}") {
+        AddMenuViewModel(menus, planId, replacing)
+    },
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val picker = rememberMenuPhotoPicker(vm::usePhoto, vm::photoError)
+    var pendingReplacementPhoto by remember { mutableStateOf<ByteArray?>(null) }
+    var confirmingText by rememberSaveable { mutableStateOf(false) }
+    var confirmingDiscard by rememberSaveable { mutableStateOf(false) }
+    val picker = rememberMenuPhotoPicker(
+        { bytes -> if (replacing == null) vm.usePhoto(bytes) else pendingReplacementPhoto = bytes },
+        vm::photoError,
+    )
     val busy = state.busy || picker?.busy == true
     val editable = state.editable && !busy
     var showPhotoSources by rememberSaveable { mutableStateOf(false) }
@@ -81,7 +94,9 @@ internal fun AddMenuSheet(
 
     fun dismiss() {
         if (!busy) {
-            if (state.savedItems == null) onDismiss() else finish()
+            if (state.savedItems != null) finish()
+            else if (replacing != null && state.text != replacing.rawText.orEmpty()) confirmingDiscard = true
+            else onDismiss()
         }
     }
 
@@ -103,7 +118,7 @@ internal fun AddMenuSheet(
     ) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
             Text(
-                "Thêm menu",
+                if (replacing == null) "Thêm menu" else "Chỉnh sửa menu",
                 modifier = Modifier.padding(horizontal = 42.dp),
                 style = typography.titleLarge.copy(fontSize = 20.sp),
                 textAlign = TextAlign.Center,
@@ -123,6 +138,13 @@ internal fun AddMenuSheet(
                 .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            if (replacing != null) {
+                Text(
+                    "Thay menu có thể yêu cầu lên lại đơn nháp. Đơn đã duyệt được giữ nguyên.",
+                    style = typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                )
+            }
             Surface(
                 color = colors.surface,
                 shape = shape,
@@ -137,7 +159,7 @@ internal fun AddMenuSheet(
                     ) {
                         if (picker?.capture != null) showPhotoSources = true else picker?.choose?.invoke()
                     }
-                    if (showSampleMenu) {
+                    if (showSampleMenu && replacing == null) {
                         HorizontalDivider(color = colors.outlineVariant)
                         MenuSource("Dùng menu mẫu", "Mì cay Sasin · 5 món", MooGlyph.Store, editable, vm::useSample)
                     }
@@ -180,6 +202,8 @@ internal fun AddMenuSheet(
             }
             val message = when {
                 state.textTooLong -> "Menu tối đa 20.000 ký tự."
+                items == null && state.rejectedLines.isNotEmpty() ->
+                    "Chưa lưu menu. Kiểm tra các dòng: ${state.rejectedLines.joinToString()}."
                 items != null && state.rejectedLines.isNotEmpty() ->
                     "Đã lưu $items món. Các dòng sau chưa được lưu: ${state.rejectedLines.joinToString()}."
                 else -> state.error
@@ -199,7 +223,11 @@ internal fun AddMenuSheet(
         HorizontalDivider(color = colors.outlineVariant)
         val canSubmit = !busy && (state.canSaveText || state.savedItems != null)
         OutlinedButton(
-            onClick = { if (state.savedItems != null) finish() else vm.usePastedText() },
+            onClick = {
+                if (state.savedItems != null) finish()
+                else if (replacing != null) confirmingText = true
+                else vm.usePastedText()
+            },
             enabled = canSubmit,
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
                 .heightIn(min = 50.dp),
@@ -219,23 +247,44 @@ internal fun AddMenuSheet(
     }
 
     if (showPhotoSources && picker != null) {
-        AlertDialog(
-            onDismissRequest = { showPhotoSources = false },
-            title = { Text("Thêm ảnh menu") },
-            text = { Text("Chụp ảnh mới hoặc chọn một ảnh từ thư viện.") },
-            dismissButton = {
-                TextButton(onClick = {
-                    showPhotoSources = false
-                    picker.capture?.invoke()
-                }) { Text("Chụp ảnh") }
+        MooDialog(
+            onDismiss = { showPhotoSources = false },
+            title = "Thêm ảnh menu",
+            primaryLabel = "Chọn ảnh",
+            onPrimary = { showPhotoSources = false; picker.choose() },
+            secondaryLabel = "Chụp ảnh",
+            onSecondary = { showPhotoSources = false; picker.capture?.invoke() },
+        ) { Text("Chụp ảnh mới hoặc chọn một ảnh từ thư viện.") }
+    }
+    if (confirmingText || pendingReplacementPhoto != null) {
+        val photo = pendingReplacementPhoto
+        val preview = remember(photo) { photo?.let(::decodeMenuImage) }
+        MooDialog(
+            title = "Thay menu này?",
+            onDismiss = { confirmingText = false; pendingReplacementPhoto = null },
+            primaryLabel = "Thay menu",
+            secondaryLabel = "Quay lại",
+            onPrimary = {
+                confirmingText = false
+                pendingReplacementPhoto = null
+                if (photo != null) vm.usePhoto(photo) else vm.usePastedText()
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    showPhotoSources = false
-                    picker.choose()
-                }) { Text("Chọn ảnh") }
-            },
-        )
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (preview != null) Image(preview, contentDescription = "Ảnh menu mới", modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp), contentScale = ContentScale.Fit)
+                Text("Menu hiện tại sẽ được thay. Bạn có thể cần lên lại đơn nháp; đơn đã duyệt không đổi.")
+            }
+        }
+    }
+    if (confirmingDiscard) {
+        MooDialog(
+            title = "Bỏ thay đổi?",
+            onDismiss = { confirmingDiscard = false },
+            primaryLabel = "Tiếp tục sửa",
+            onPrimary = { confirmingDiscard = false },
+            secondaryLabel = "Bỏ thay đổi",
+            onSecondary = { confirmingDiscard = false; onDismiss() },
+        ) { Text("Nội dung bạn vừa nhập chưa được lưu.") }
     }
 }
 

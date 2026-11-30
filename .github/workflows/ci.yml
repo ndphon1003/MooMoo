@@ -67,7 +67,9 @@ jobs:
       - name: Tests
         env:
           RUN_BILL_DB_TESTS: 'true'
-        run: pnpm test
+        # Integration suites share one Postgres instance. Running files concurrently
+        # causes unrelated serializable transactions to conflict nondeterministically.
+        run: pnpm exec vitest run --no-file-parallelism
       - name: User Management integration (isolated demo database)
         run: |
           psql "$DIRECT_URL" -v ON_ERROR_STOP=1 -qc 'CREATE DATABASE moomoo_demo_ci'

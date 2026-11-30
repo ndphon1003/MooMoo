@@ -5,6 +5,8 @@ export {
   uploadLocalImage,
   getMenuImage,
   createTextMenu,
+  replaceTextMenu,
+  replaceImageMenu,
   extractMenu,
   addItem,
   updateItem,

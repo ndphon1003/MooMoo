@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
+import { z } from 'zod';
 import { db } from '@/lib/db';
 import { HttpError, badRequest, conflict, notFound } from '@/lib/http';
 import {
@@ -28,7 +29,10 @@ import {
 
 type Tx = Omit<typeof db, '$connect' | '$disconnect' | '$on' | '$transaction' | '$extends'>;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const includeItems = { items: { include: { options: true }, orderBy: { createdAt: 'asc' } } } as const;
+const includeItems = {
+  items: { include: { options: true }, orderBy: { createdAt: 'asc' } },
+  sourceImages: { select: { imageId: true } },
+} as const;
 const MAX_PLAN_IMAGES = 20;
 const MAX_READY_IMAGE_MENUS = 20;
 const MAX_DAILY_EXTRACTIONS = 20;
@@ -112,6 +116,7 @@ function publicMenu(menu: MenuRow) {
     rawText: menu.rawText,
     processingStatus: menu.processingStatus,
     errorMessage: menu.errorMessage,
+    sourceImageIds: menu.sourceImages.map(({ imageId }) => imageId),
     createdAt: menu.createdAt,
     updatedAt: menu.updatedAt,
     itemCount: menu.items.length,
@@ -286,8 +291,92 @@ export async function createTextMenu(userId: string, planId: string, body: unkno
   return { menu: publicMenu(menu), errors: parsed.errors };
 }
 
-export async function extractMenu(userId: string, planId: string, body: unknown) {
-  const input = parseInput(extractSchema, body);
+const replacementTextSchema = textSchema
+  .omit({ merchantName: true })
+  .extend({ expectedUpdatedAt: z.iso.datetime() });
+const replacementImageSchema = extractSchema
+  .omit({ merchantName: true })
+  .extend({ expectedUpdatedAt: z.iso.datetime() });
+
+async function replaceItems(
+  tx: Tx,
+  userId: string,
+  planId: string,
+  menuId: string,
+  expectedUpdatedAt: string,
+  items: MenuItemInput[],
+  source: {
+    sourceType: 'TEXT' | 'IMAGE';
+    rawText: string | null;
+    imageIds: string[];
+  },
+) {
+  const current = await readyMenu(tx, userId, planId, menuId);
+  if (current.updatedAt.toISOString() !== expectedUpdatedAt) throw conflict('Menu changed; reload and retry');
+  // Keep old catalog rows for confirmed orders, but make them unavailable for future generations.
+  await tx.menuItem.updateMany({ where: { menuId, isAvailable: true }, data: { isAvailable: false } });
+  for (const item of items) await tx.menuItem.create({ data: { menuId, ...itemData(item) } });
+  await tx.menuImageSource.deleteMany({ where: { menuId } });
+  if (source.imageIds.length) {
+    await tx.menuImageSource.createMany({ data: source.imageIds.map((imageId) => ({ menuId, imageId })) });
+  }
+  await tx.order.updateMany({
+    where: {
+      planId,
+      status: 'DRAFT',
+      processingStatus: { in: ['READY', 'PENDING'] },
+      bills: { none: { status: { not: 'DISCARDED' } } },
+      orderMenus: { some: { menuId } },
+    },
+    data: { processingStatus: 'PENDING' },
+  });
+  return tx.menu.update({
+    where: { id: menuId },
+    data: {
+      sourceType: source.sourceType,
+      rawText: source.rawText,
+      updatedAt: new Date(),
+    },
+    include: includeItems,
+  });
+}
+
+export async function replaceTextMenu(userId: string, planId: string, menuId: string, body: unknown) {
+  const input = parseInput(replacementTextSchema, body);
+  await access(userId, planId, db, true);
+  const parsed = parseText(input.rawText);
+  // Never partially replace a previously saved menu.
+  if (!parsed.items.length || parsed.errors.length) return { menu: null, errors: parsed.errors };
+  const menu = await transaction('menu_mutation', (tx) =>
+    replaceItems(tx, userId, planId, menuId, input.expectedUpdatedAt, parsed.items, {
+      sourceType: 'TEXT',
+      rawText: input.rawText,
+      imageIds: [],
+    }),
+  );
+  return { menu: publicMenu(menu), errors: [] };
+}
+
+export async function replaceImageMenu(userId: string, planId: string, menuId: string, body: unknown) {
+  const input = parseInput(replacementImageSchema, body);
+  return extractMenu(userId, planId, input, { menuId, expectedUpdatedAt: input.expectedUpdatedAt });
+}
+
+export async function extractMenu(
+  userId: string,
+  planId: string,
+  body: unknown,
+  replacement?: { menuId: string; expectedUpdatedAt: string },
+) {
+  const input = parseInput(
+    extractSchema,
+    replacement && typeof body === 'object' && body
+      ? {
+          imageIds: (body as { imageIds: unknown }).imageIds,
+          merchantName: (body as { merchantName?: unknown }).merchantName,
+        }
+      : body,
+  );
   await access(userId, planId, db, true);
   if (new Set(input.imageIds).size !== input.imageIds.length) throw badRequest('Duplicate images');
   const images = await db.planMenuImage.findMany({ where: { planId, id: { in: input.imageIds } } });
@@ -298,6 +387,13 @@ export async function extractMenu(userId: string, planId: string, body: unknown)
   );
   const pending = await transaction('extract_reserve', async (tx) => {
     const { member } = await access(userId, planId, tx, true);
+    let replacesReadyImage = false;
+    if (replacement) {
+      const target = await readyMenu(tx, userId, planId, replacement.menuId);
+      if (target.updatedAt.toISOString() !== replacement.expectedUpdatedAt)
+        throw conflict('Menu changed; reload and retry');
+      replacesReadyImage = target.sourceType === 'IMAGE';
+    }
     const cutoff = new Date(Date.now() - 5 * 60_000);
     await tx.menu.updateMany({
       where: { planId, processingStatus: 'PROCESSING', updatedAt: { lt: cutoff } },
@@ -309,7 +405,9 @@ export async function extractMenu(userId: string, planId: string, body: unknown)
     const ready = await tx.menu.count({
       where: { planId, sourceType: 'IMAGE', processingStatus: 'READY' },
     });
-    if (ready >= MAX_READY_IMAGE_MENUS) throw conflict('Maximum 20 extracted menus per plan');
+    if (ready >= MAX_READY_IMAGE_MENUS && !replacesReadyImage) {
+      throw conflict('Maximum 20 extracted menus per plan');
+    }
     const recent = await tx.menu.count({
       where: { planId, sourceType: 'IMAGE', createdAt: { gte: new Date(Date.now() - 24 * 60 * 60_000) } },
     });
@@ -323,6 +421,7 @@ export async function extractMenu(userId: string, planId: string, body: unknown)
         sourceType: 'IMAGE',
         merchantName: input.merchantName,
         processingStatus: 'PROCESSING',
+        sourceImages: { create: input.imageIds.map((imageId) => ({ imageId })) },
       },
     });
   });
@@ -340,6 +439,27 @@ export async function extractMenu(userId: string, planId: string, body: unknown)
     const options = rows.flatMap((row) => row.options);
     const menu = await transaction('extract_persist', async (tx) => {
       await access(userId, planId, tx, true);
+      if (replacement) {
+        const target = await replaceItems(
+          tx,
+          userId,
+          planId,
+          replacement.menuId,
+          replacement.expectedUpdatedAt,
+          result.items.map((item) => itemSchema.parse(item)),
+          {
+            sourceType: 'IMAGE',
+            rawText: null,
+            imageIds: input.imageIds,
+          },
+        );
+        const updated = await tx.menu.updateMany({
+          where: { id: pending.id, processingStatus: 'PROCESSING' },
+          data: { processingStatus: 'SUPERSEDED' },
+        });
+        if (!updated.count) throw conflict('Extraction is no longer active');
+        return target;
+      }
       const updated = await tx.menu.updateMany({
         where: { id: pending.id, processingStatus: 'PROCESSING' },
         data: { processingStatus: 'READY', merchantName: input.merchantName ?? result.merchantName },

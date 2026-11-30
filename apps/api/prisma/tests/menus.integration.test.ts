@@ -8,6 +8,8 @@ import {
   createTextMenu,
   deleteItem,
   extractMenu,
+  replaceTextMenu,
+  replaceImageMenu,
   getMenuImage,
   listMenus,
   startImageUpload,
@@ -40,7 +42,7 @@ let memberId: string;
 describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
   beforeAll(async () => {
     const result = await db.$queryRaw<{ name: string }[]>`SELECT current_database() AS name`;
-    if (result[0]?.name !== 'moomoo' && result[0]?.name !== 'moomoo_menu_test') {
+    if (!['moomoo', 'moomoo_menu_test', 'moomoo_menu_test_latest'].includes(result[0]?.name)) {
       throw new Error('Refusing to write test data outside a disposable database');
     }
     vi.stubEnv('STORAGE_DRIVER', 'local');
@@ -661,5 +663,156 @@ describe.skipIf(!enabled)('Menu Management on disposable PostgreSQL', () => {
     await expect(
       confirmOrder(actor, plan.id, draft.id, { expectedRevision: updated.revision }),
     ).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('replaces text atomically, invalidates drafts, and preserves historical order items', async () => {
+    const plan = await db.plan.create({
+      data: { groupId, title: 'Replace text', createdByMemberId: memberId, buyerMemberId: memberId },
+    });
+    const original = (await createTextMenu(actor, plan.id, { rawText: 'Trà - 35000' })).menu!;
+    const draft = await db.order.create({
+      data: {
+        planId: plan.id,
+        version: 1,
+        processingStatus: 'READY',
+        orderMenus: { create: { menuId: original.id } },
+      },
+    });
+    await db.bill.create({
+      data: {
+        planId: plan.id,
+        orderId: draft.id,
+        paidByMemberId: memberId,
+        sourceType: 'MANUAL',
+        status: 'DISCARDED',
+      },
+    });
+    const confirmed = await db.order.create({
+      data: {
+        planId: plan.id,
+        version: 2,
+        status: 'CONFIRMED',
+        processingStatus: 'READY',
+        confirmedByMemberId: memberId,
+        confirmedAt: new Date(),
+        orderMenus: { create: { menuId: original.id } },
+        items: {
+          create: {
+            memberId,
+            menuItemId: original.items[0].id,
+            itemName: 'Trà',
+            quantity: 1,
+            unitPrice: 35000n,
+          },
+        },
+      },
+    });
+    const invalid = await replaceTextMenu(actor, plan.id, original.id, {
+      rawText: 'Bánh - 10000\nSai',
+      expectedUpdatedAt: original.updatedAt.toISOString(),
+    });
+    expect(invalid.menu).toBeNull();
+    expect((await db.menuItem.findUniqueOrThrow({ where: { id: original.items[0].id } })).isAvailable).toBe(
+      true,
+    );
+    const updated = await replaceTextMenu(actor, plan.id, original.id, {
+      rawText: 'Bánh - 10000',
+      expectedUpdatedAt: original.updatedAt.toISOString(),
+    });
+    expect(updated.menu?.items.filter((item) => item.isAvailable)).toMatchObject([
+      { name: 'Bánh', basePrice: '10000' },
+    ]);
+    expect((await db.order.findUniqueOrThrow({ where: { id: draft.id } })).processingStatus).toBe('PENDING');
+    expect(await db.orderItem.findFirstOrThrow({ where: { orderId: confirmed.id } })).toMatchObject({
+      itemName: 'Trà',
+      unitPrice: 35000n,
+    });
+    await expect(
+      replaceTextMenu(actor, plan.id, original.id, {
+        rawText: 'Khác - 10000',
+        expectedUpdatedAt: original.updatedAt.toISOString(),
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      replaceTextMenu(outsider, plan.id, original.id, {
+        rawText: 'Khác - 10000',
+        expectedUpdatedAt: updated.menu!.updatedAt.toISOString(),
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('associates the new photo with the replaced menu after extraction', async () => {
+    const plan = await db.plan.create({
+      data: { groupId, title: 'Replace image', createdByMemberId: memberId, buyerMemberId: memberId },
+    });
+    const original = (await createTextMenu(actor, plan.id, { rawText: 'Trà - 35000' })).menu!;
+    const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    const uploaded = await startImageUpload(actor, plan.id, {
+      contentType: 'image/jpeg',
+      size: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    });
+    await uploadLocalImage(
+      actor,
+      plan.id,
+      uploaded.imageId,
+      new Request('http://localhost/upload', { method: 'PUT', body: new Uint8Array(bytes) }),
+    );
+    const result = await replaceImageMenu(actor, plan.id, original.id, {
+      imageIds: [uploaded.imageId],
+      expectedUpdatedAt: original.updatedAt.toISOString(),
+    });
+    expect(result.menu.id).toBe(original.id);
+    expect(result.menu.sourceImageIds).toEqual([uploaded.imageId]);
+    expect(result.menu.items.some((item) => item.isAvailable)).toBe(true);
+    expect(
+      (await listMenus(actor, plan.id)).menus.filter((menu) => menu.processingStatus === 'READY'),
+    ).toHaveLength(1);
+  });
+
+  it('keeps the image-menu cap when replacing a text menu', async () => {
+    const plan = await db.plan.create({
+      data: { groupId, title: 'Replacement quota', createdByMemberId: memberId, buyerMemberId: memberId },
+    });
+    const original = (await createTextMenu(actor, plan.id, { rawText: 'Trà - 35000' })).menu!;
+    await db.menu.createMany({
+      data: Array.from({ length: 20 }, () => ({
+        planId: plan.id,
+        uploadedByMemberId: memberId,
+        sourceType: 'IMAGE',
+        processingStatus: 'READY',
+        createdAt: new Date(Date.now() - 2 * 24 * 60 * 60_000),
+      })),
+    });
+    const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    const uploaded = await startImageUpload(actor, plan.id, {
+      contentType: 'image/jpeg',
+      size: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    });
+    await uploadLocalImage(
+      actor,
+      plan.id,
+      uploaded.imageId,
+      new Request('http://localhost/upload', { method: 'PUT', body: new Uint8Array(bytes) }),
+    );
+    await expect(
+      replaceImageMenu(actor, plan.id, original.id, {
+        imageIds: [uploaded.imageId],
+        expectedUpdatedAt: original.updatedAt.toISOString(),
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect((await listMenus(actor, plan.id)).menus.find((menu) => menu.id === original.id)?.sourceType).toBe(
+      'TEXT',
+    );
+    const existing = await db.menu.findFirstOrThrow({ where: { planId: plan.id, sourceType: 'IMAGE' } });
+    const replaced = await replaceImageMenu(actor, plan.id, existing.id, {
+      imageIds: [uploaded.imageId],
+      expectedUpdatedAt: existing.updatedAt.toISOString(),
+    });
+    expect(replaced.menu.id).toBe(existing.id);
+    expect(
+      await db.menu.count({ where: { planId: plan.id, sourceType: 'IMAGE', processingStatus: 'READY' } }),
+    ).toBe(20);
   });
 });

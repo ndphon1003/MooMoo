@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,6 +55,8 @@ import app.moomoo.app.ui.components.MooIconBadge
 import app.moomoo.app.ui.components.PlaceholderSheet
 import app.moomoo.shared.feature.groups.GroupRepository
 import app.moomoo.shared.feature.menus.MenuRepository
+import app.moomoo.shared.feature.menus.PlanMenu
+import app.moomoo.app.feature.menus.ViewMenuSheet
 import app.moomoo.shared.feature.orders.OrderRepository
 import app.moomoo.shared.feature.plans.Conversation
 import app.moomoo.shared.feature.plans.PlanDetail
@@ -131,6 +134,9 @@ fun PlanScreen(
     LaunchedEffect(order != null, plan?.groupId) { if (order != null) vm.loadMembers() }
     var tab by rememberSaveable { mutableStateOf(initialTab) }
     var addingMenu by rememberSaveable { mutableStateOf(false) }
+    var viewingMenu by rememberSaveable { mutableStateOf(false) }
+    var menuUpdated by rememberSaveable { mutableStateOf(false) }
+    var editingMenu by remember { mutableStateOf<PlanMenu?>(null) }
     var reviewingOrder by rememberSaveable { mutableStateOf(false) }
     var sheet by rememberSaveable { mutableStateOf<PocScreen?>(null) }
     val openOrder: () -> Unit = { reviewingOrder = true }
@@ -232,6 +238,7 @@ fun PlanScreen(
                                 action?.takeUnless { state.requestingOrder }?.let {
                                     ChatShortcut(it.first, if (noMenu) MooGlyph.Menu else actionIcon, it.second)
                                 },
+                                if (!noMenu) ChatShortcut("Xem menu", MooGlyph.Menu) { viewingMenu = true } else null,
                                 order?.takeUnless { state.generating }?.let {
                                     ChatShortcut(if (it.isDraft) "Duyệt đơn" else "Xem đơn", MooGlyph.Menu, openOrder)
                                 },
@@ -267,6 +274,26 @@ fun PlanScreen(
                 addingMenu = false
                 vm.refresh()
             },
+        )
+    }
+    if (viewingMenu && plan != null) {
+        ViewMenuSheet(
+            planId = planId,
+            menus = menus,
+            canEdit = plan.status == "ACTIVE",
+            showUpdated = menuUpdated,
+            onDismiss = { viewingMenu = false; menuUpdated = false },
+            onEdit = { viewingMenu = false; menuUpdated = false; editingMenu = it },
+        )
+    }
+    editingMenu?.takeIf { plan?.status == "ACTIVE" }?.let { menu ->
+        AddMenuSheet(
+            planId = planId,
+            menus = menus,
+            showSampleMenu = false,
+            replacing = menu,
+            onDismiss = { editingMenu = null; viewingMenu = true },
+            onSaved = { editingMenu = null; menuUpdated = true; viewingMenu = true; vm.refresh() },
         )
     }
     if (reviewingOrder && order != null) {

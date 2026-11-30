@@ -18,6 +18,23 @@ import kotlin.test.assertNotNull
 
 class MenuRepositoryTest {
     @Test
+    fun replacementUsesTheVersionOfTheMenuTheUserViewed() = runTest {
+        val json = headersOf(HttpHeaders.ContentType, "application/json")
+        val engine = MockEngine { request ->
+            assertEquals(HttpMethod.Post, request.method)
+            assertEquals("/api/plans/plan/menus/menu/replace-text", request.url.encodedPath)
+            assertEquals(
+                ApiJson.parseToJsonElement("""{"rawText":"Trà - 20000","expectedUpdatedAt":"2026-11-29T12:00:00.000Z"}"""),
+                ApiJson.parseToJsonElement(request.body.toByteArray().decodeToString()),
+            )
+            respond("""{"menu":{"itemCount":1},"errors":[]}""", HttpStatusCode.OK, json)
+        }
+        val repository = MenuRepository(ApiClient("http://test", engine) { "session" })
+        val menu = PlanMenu(id = "menu", processingStatus = "READY", updatedAt = "2026-11-29T12:00:00.000Z")
+        assertEquals(1, repository.replaceText("plan", menu, "Trà - 20000").menu?.itemCount)
+    }
+
+    @Test
     fun uploadsAnImageThenPassesItsIdToExtraction() = runTest {
         val basePath = "/api/plans/plan-06"
         val requested = mutableListOf<String>()
