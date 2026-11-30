@@ -75,6 +75,7 @@ import app.moomoo.shared.feature.bills.BillText
 import app.moomoo.shared.feature.bills.OrderItemRef
 import app.moomoo.shared.feature.bills.PlanBill
 import app.moomoo.shared.feature.bills.PlanBillSplit
+import app.moomoo.shared.feature.bills.explain
 import app.moomoo.shared.feature.debts.PaymentRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.datetime.TimeZone
@@ -698,6 +699,7 @@ private fun Shares(
 ) {
     val colors = MaterialTheme.colorScheme
     var confirming by remember(bill.id) { mutableStateOf<Pair<PlanBillSplit, String>?>(null) }
+    var explaining by remember(bill.id) { mutableStateOf(emptySet<String>()) }
     val sum = bill.splits.sumOf { it.finalAmount.toLongOrNull() ?: 0 }
     val total = bill.totalAmount.toLongOrNull() ?: 0
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -720,7 +722,16 @@ private fun Shares(
         Column {
             bill.splits.forEachIndexed { index, split ->
                 if (index > 0) HorizontalDivider(color = colors.outlineVariant)
-                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                val open = split.memberId in explaining
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable(
+                            enabled = split.details.isNotEmpty(),
+                            onClickLabel = if (open) "Ẩn giải thích" else "Xem vì sao ra số này",
+                        ) { explaining = if (open) explaining - split.memberId else explaining + split.memberId }
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     MemberAvatar(members[split.memberId] ?: "?", seed = split.memberId, size = 36)
                     Column(Modifier.weight(1f).padding(start = 12.dp)) {
                         Text(
@@ -736,12 +747,21 @@ private fun Shares(
                             color = colors.onSurfaceVariant,
                             style = MaterialTheme.typography.bodySmall,
                         )
+                        if (split.details.isNotEmpty()) {
+                            Text(
+                                if (open) "Ẩn chi tiết" else "Vì sao ra số này?",
+                                color = colors.primary,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                     }
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(amount(split.finalAmount), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                         if (bill.isConfirmed && split.owes) PaidChip(split)
                     }
                 }
+                if (open) SplitExplanation(bill, split)
                 if (receiving && split.owes) {
                     Row(
                         Modifier.fillMaxWidth().padding(start = 62.dp, end = 14.dp, bottom = 10.dp),
@@ -771,6 +791,38 @@ private fun Shares(
                 TextButton(onClick = { confirming = null; onReceived(split, key) }) { Text("Đã nhận") }
             },
         )
+    }
+}
+
+/** SP-03: the lines behind one member's share; they add up to the amount shown. */
+@Composable
+private fun SplitExplanation(bill: PlanBill, split: PlanBillSplit) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth().padding(start = 62.dp, end = 14.dp, bottom = 12.dp)
+            .background(colors.surfaceVariant, RoundedCornerShape(12.dp)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        bill.explain(split).forEach { line ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(line.label, style = MaterialTheme.typography.bodyMedium)
+                    if (line.detail.isNotEmpty()) {
+                        Text(line.detail, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                Text(
+                    (if (line.amount < 0) "−" else "") + kotlin.math.abs(line.amount).formatVnd(),
+                    color = if (line.amount < 0) MooMooTheme.money.receive else colors.onSurface,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        HorizontalDivider(color = colors.outlineVariant)
+        Row {
+            Text("Phải trả", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+            Text(amount(split.finalAmount), fontWeight = FontWeight.Bold)
+        }
     }
 }
 
