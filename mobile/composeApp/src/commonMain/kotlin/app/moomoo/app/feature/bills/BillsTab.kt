@@ -405,6 +405,10 @@ private fun BillDetail(
     var revising by remember(bill.id) { mutableStateOf(false) }
     var discarding by remember(bill.id) { mutableStateOf(false) }
     var choosingDiscount by remember(bill.id) { mutableStateOf(false) }
+    var confirmingRematch by remember(bill.id) { mutableStateOf(false) }
+    // Matching again replaces matches the buyer already reviewed, so ask first.
+    val hasReviewedMatches = bill.items.any { it.matches.isNotEmpty() } || bill.discrepancies.isNotEmpty()
+    val readAgain = { if (hasReviewedMatches) confirmingRematch = true else onReadAgain() }
     val share = rememberShareText()
     val index = state.bills.indexOfFirst { it.id == bill.id } + 1
     val unmatched = bill.isReadable && bill.items.none { it.matches.isNotEmpty() } && bill.discrepancies.isEmpty()
@@ -481,7 +485,7 @@ private fun BillDetail(
             }
         }
         if (bill.isDraft && canEdit && !bill.isReadable && bill.sourceType == "IMAGE") {
-            OutlinedButton(onClick = onReadAgain, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = readAgain, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
                 Text("Đọc lại ảnh")
             }
         }
@@ -490,7 +494,7 @@ private fun BillDetail(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Chưa ghép với đơn", style = MaterialTheme.typography.titleMedium)
                     Text("Ghép từng món với người đã đặt để chia tiền.", color = colors.onSurfaceVariant)
-                    Button(onClick = onReadAgain, enabled = !state.busy) { Text("Ghép với đơn đã duyệt") }
+                    Button(onClick = readAgain, enabled = !state.busy) { Text("Ghép với đơn đã duyệt") }
                 }
             }
         }
@@ -520,6 +524,17 @@ private fun BillDetail(
         }
     }
     if (viewingImage) BillImageDialog(planId, bill.id, repository) { viewingImage = false }
+    if (confirmingRematch) {
+        AlertDialog(
+            onDismissRequest = { confirmingRematch = false },
+            title = { Text("Ghép lại hóa đơn?") },
+            text = { Text("Ghép lại sẽ thay kết quả ghép món bạn đã kiểm tra. Tiếp tục?") },
+            dismissButton = { TextButton(onClick = { confirmingRematch = false }) { Text("Huỷ") } },
+            confirmButton = {
+                TextButton(onClick = { confirmingRematch = false; onReadAgain() }) { Text("Ghép lại") }
+            },
+        )
+    }
     if (revising) {
         AlertDialog(
             onDismissRequest = { revising = false },
