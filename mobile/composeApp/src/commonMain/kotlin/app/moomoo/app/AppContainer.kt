@@ -4,6 +4,7 @@ import app.moomoo.shared.core.network.ApiClient
 import app.moomoo.shared.core.session.InMemorySessionStorage
 import app.moomoo.shared.core.session.SessionStorage
 import app.moomoo.shared.core.session.SessionStore
+import app.moomoo.shared.feature.bills.BillRepository
 import app.moomoo.shared.feature.debts.DebtRepository
 import app.moomoo.shared.feature.groups.GroupRepository
 import app.moomoo.shared.feature.home.HomeTaskRepository
@@ -39,5 +40,6 @@ class AppContainer(
     val plans = PlanRepository(api)
     val menus = MenuRepository(api)
     val orders = OrderRepository(api)
+    val bills = BillRepository(api)
     val homeTasks = HomeTaskRepository(api, groups)
 }
