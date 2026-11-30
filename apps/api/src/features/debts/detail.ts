@@ -106,6 +106,8 @@ export async function getDebtDetails(userId: string, groupId: string, planId?: s
           confirmedAt: row.confirmed_at,
           amount: (signed < 0n ? -signed : signed).toString(),
           offset: forward ? signed < 0n : signed > 0n,
+          // DB-04: the bill's payer gives back what a member overpaid after the bill was revised.
+          refund: row.amount < 0n,
         })),
       };
     })

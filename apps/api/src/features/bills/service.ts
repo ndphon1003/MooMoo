@@ -983,7 +983,9 @@ export async function reviseBill(userId: string, planId: string, billId: string,
       },
       include,
     });
-    const receipt = receiptFrom(bill);
+    // Keep when the bill was paid: a revision corrects it, it is not a new purchase.
+    const paidAt = bill.purchasedAt ?? bill.confirmedAt;
+    const receipt = { ...receiptFrom(bill), purchasedAt: paidAt?.toISOString() ?? null };
     const saved = await saveReceipt(tx, created, receipt);
     const context = await orderContext(tx, planId, bill.orderId, plan.groupId, bill.id);
     const draftBill = await saveReconciliation(

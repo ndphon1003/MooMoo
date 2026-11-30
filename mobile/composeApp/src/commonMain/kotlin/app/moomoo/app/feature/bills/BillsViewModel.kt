@@ -209,12 +209,11 @@ internal class BillsViewModel(
         if (suspected.isNotEmpty() && !snapshot.duplicatesReviewed) return
         act {
             val review = suspected.takeIf { it.isNotEmpty() }?.let { DuplicateReview(it, "Người mua đã kiểm tra, không trùng hóa đơn khác") }
-            put(repository.confirm(planId, bill, resolutions, review))
-            if (bill.isRevision) {
-                // The old version leaves the list; show the new one with its paid status (screen 18).
-                put(repository.bill(planId, bill.id))
-                reloadList()
-            }
+            repository.confirm(planId, bill, resolutions, review)
+            // Details carry each member's paid status (screen 18), which the confirm response does not.
+            put(repository.bill(planId, bill.id))
+            // A confirmed revision replaces the old version in the list.
+            if (bill.isRevision) reloadList()
             onConfirmed()
         }
     }

@@ -11,7 +11,13 @@ import {
   reviseBill,
 } from '@/features/bills';
 import { completePurchases, getPlan } from '@/features/groups';
-import { confirmReceived, createPaymentRequests, getGroupDebts, listPaymentRequests } from '@/features/debts';
+import {
+  confirmReceived,
+  createPaymentRequests,
+  getDebtDetails,
+  getGroupDebts,
+  listPaymentRequests,
+} from '@/features/debts';
 
 // DB-04: revising a confirmed bill keeps money already received and recalculates debts.
 vi.mock('../../src/features/bills/ai', () => ({ readReceipt: vi.fn(), suggestReceiptMatches: vi.fn() }));
@@ -162,6 +168,14 @@ describe.skipIf(!enabled)('Bill revisions on disposable PostgreSQL', () => {
     const revised = await confirm(f, edited);
     expect(revised.status).toBe('CONFIRMED');
     expect((await getBill(f.buyer, f.planId, original.id)).status).toBe('SUPERSEDED');
+    // The payment time stays the original one.
+    expect(new Date(revised.purchasedAt!).getTime()).toBe(new Date(original.confirmedAt!).getTime());
+    const refund = (await getDebtDetails(f.buyer, f.groupId)).debts.find(
+      (row) => row.receiver.memberId === f.aId,
+    );
+    expect(refund?.bills).toEqual([
+      expect.objectContaining({ amount: '10000', refund: true, offset: false }),
+    ]);
     expect((await listBills(f.buyer, f.planId)).bills.map((row) => row.id)).toEqual([revised.id]);
     expect((await pair(f, f.buyer)).sort()).toEqual(['Thảo>Vũ=25000', 'Vũ>Phôn=10000']);
     const shares = (await getBill(f.buyer, f.planId, revised.id)).splits;
