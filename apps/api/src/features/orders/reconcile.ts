@@ -331,6 +331,19 @@ function compoundChange(message: Message): CompoundChange | undefined {
     };
   }
   if (!cancellation) return;
+  // "bỏ X, lấy Y" names both the cancelled item and its replacement: a replacement, not a bare cancel.
+  const swap = /^(?:bo|huy|khong lay) (.+?) (?:lay|goi|doi sang|doi qua|thay bang) (.+)$/.exec(text);
+  if (swap) {
+    const target = swap[1].replace(/^\d{1,3} (?:ly |coc |phan |cai )?/, '');
+    const explicit = requestClauses('Cho minh ' + swap[2])[0];
+    return {
+      kind: 'REPLACE',
+      target,
+      replacement: explicit?.name ?? swap[2],
+      quantity: explicit?.quantity,
+      size: explicit?.size,
+    };
+  }
   const cancel =
     /^(?:bo|huy|khong lay|khong goi) (.+)$/.exec(text) ??
     /^(.+?) (?:bo|huy)(?: nhe| nha| di)?(?: \d+ .+ giu nguyen)?$/.exec(text);
@@ -775,6 +788,49 @@ function auditCompoundRequests(data: OrderInput, output: Output) {
   }
 }
 
+const sameIds = (a: string[], b: string[]) => a.length === b.length && a.every((value) => b.includes(value));
+
+// "Mình giống X" where X's single earlier message is too rich for the narrow grammar (for example
+// "1 mì cay bò, ít cay"). Keep the AI's copy only when it equals X's line built from exactly that
+// earlier message (with the requested size, if any); otherwise the caller asks the buyer as before.
+function keepVerifiedCopy(
+  data: OrderInput,
+  output: Output,
+  message: Message,
+  copy: { memberId: string; size?: Size },
+  earlier: Message[],
+  related: Line[],
+) {
+  if (earlier.length !== 1 || related.length !== 1) return false;
+  const reference = earlier[0];
+  const referenced = output.lines.filter(
+    (line) =>
+      line.memberId === copy.memberId && ownSources(line).some((source) => source.messageId === reference.id),
+  );
+  if (referenced.length !== 1) return false;
+  const original = referenced[0];
+  const own = ownSources(original);
+  if (own.length !== 1 || own[0].sourceType !== 'REQUEST') return false;
+  const line = related[0];
+  if (line.memberId !== message.memberId || line.menuItemId !== original.menuItemId) return false;
+  if (line.quantity !== original.quantity || (line.note ?? null) !== (original.note ?? null)) return false;
+  const item = data.catalog.find((entry) => entry.id === original.menuItemId);
+  if (!item) return false;
+  const isSize = (id: string) =>
+    item.options.some((option) => option.id === id && option.optionType === 'SIZE');
+  const expected = copy.size
+    ? [...original.optionIds.filter((id) => !isSize(id)), ...(sizeIds(item, copy.size) ?? [])]
+    : original.optionIds;
+  if (copy.size && sizeIds(item, copy.size) === undefined) return false;
+  if (!sameIds(line.optionIds, expected)) return false;
+  if (!line.sources.some((source) => source.messageId === reference.id)) {
+    if (line.sources.length >= MAX_ORDER_SOURCES) return false;
+    line.sources.unshift({ messageId: reference.id, sourceType: 'REFERENCE' });
+  }
+  output.needsChoice = output.needsChoice.filter((entry) => entry.sourceMessageId !== message.id);
+  return true;
+}
+
 // Replay only explicit, independently attributable requests. Unknown turns invalidate the
 // referenced member's snapshot; never use the member's final order as their historical order.
 export function reconcileExplicitRequests(data: OrderInput, reviewed: Output): Output {
@@ -802,6 +858,7 @@ export function reconcileExplicitRequests(data: OrderInput, reviewed: Output): O
     );
     if (related.length > 1 || related.some((line) => ownSources(line).length !== 1)) continue;
     if (!request) {
+      if (copy && keepVerifiedCopy(data, output, message, copy, earlier, related)) continue;
       if (output.needsChoice.some((entry) => entry.sourceMessageId === message.id)) continue;
       if (output.needsChoice.length >= MAX_ORDER_AMBIGUITIES) capacityExceeded();
       output.lines = output.lines.filter((line) => !related.includes(line));
