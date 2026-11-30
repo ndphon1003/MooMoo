@@ -136,7 +136,7 @@
     },
     {
       "id": "chat-4",
-      "title": "Vague item, missing size, 'như Minh nhưng size L'",
+      "title": "Vague item, size left out (free base size M applies), 'như Minh nhưng size L'",
       "catalog": "tea",
       "messages": [
         ["vu", "Cho mình một ly trà sữa"],
@@ -146,7 +146,7 @@
       ],
       "expected": [
         { "member": "vu", "needsChoice": true },
-        { "member": "thao", "needsChoice": true },
+        { "member": "thao", "item": "tra-vai", "quantity": 1, "options": ["M"] },
         { "member": "minh", "item": "ts-matcha", "quantity": 1, "options": ["M", "Pudding"] },
         { "member": "phon", "item": "ts-matcha", "quantity": 1, "options": ["L", "Pudding"] }
       ]

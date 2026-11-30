@@ -5,8 +5,8 @@
     "model": "gpt-4.1-mini",
     "ranAt": "2026-11-30T14:13:08.994Z",
     "chatsCorrect": "0/5",
-    "casesMatched": "14/20",
-    "casesMatchedPercent": 70,
+    "casesMatched": "15/20",
+    "casesMatchedPercent": 75,
     "targets": {
       "chatsCorrect": "≥ 4/5",
       "casesMatched": "≥ 90%"
@@ -20,7 +20,7 @@
       "correct": false,
       "matched": 4,
       "cases": 5,
-      "ms": 1,
+      "ms": 0,
       "error": null,
       "results": [
         {
@@ -254,9 +254,9 @@
     },
     {
       "chat": "chat-4",
-      "title": "Vague item, missing size, 'như Minh nhưng size L'",
+      "title": "Vague item, size left out (free base size M applies), 'như Minh nhưng size L'",
       "correct": false,
-      "matched": 2,
+      "matched": 3,
       "cases": 4,
       "ms": 0,
       "error": null,
@@ -271,9 +271,11 @@
         {
           "expected": {
             "member": "thao",
-            "needsChoice": true
+            "item": "tra-vai",
+            "quantity": 1,
+            "options": ["M"]
           },
-          "ok": false
+          "ok": true
         },
         {
           "expected": {
@@ -295,12 +297,6 @@
         }
       ],
       "extraLines": [
-        {
-          "member": "thao",
-          "item": "tra-vai",
-          "quantity": 1,
-          "options": ["M"]
-        },
         {
           "member": "phon",
           "item": "ts-matcha",

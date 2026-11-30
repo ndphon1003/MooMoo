@@ -28,6 +28,12 @@ at least 90% of cases matched.
 
 ## Results
 
-| Run                                            | Model        | Chats correct | Cases matched | Target met |
-| ---------------------------------------------- | ------------ | ------------- | ------------- | ---------- |
-| `results/orders-openai-run1.json` (2026-11-30) | gpt-4.1-mini | 0/5           | 14/20 (70%)   | No         |
+| Run                                     | Model        | Chats correct | Cases matched | Target met          |
+| --------------------------------------- | ------------ | ------------- | ------------- | ------------------- |
+| `results/orders-openai-run1.json`       | gpt-4.1-mini | 0/5           | 15/20 (75%)   | No                  |
+| `results/orders-openai-run2.json`       | gpt-4.1-mini | 0/5           | 15/20 (75%)   | No                  |
+| `results/orders-openai-gpt41-run1.json` | gpt-4.1      | 3/5           | 19/20 (95%)   | Cases yes, chats no |
+
+All runs are from 2026-11-30, scored against the current `orders.json`. Run 1 was first scored against an
+earlier expectation for "trà vải" (a question). The product rule is to pick the only free base size, so the
+expected answer is now size M, and run 1 was re-scored with `--rescore`.

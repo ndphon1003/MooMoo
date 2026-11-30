@@ -85,8 +85,9 @@ async function run() {
     };
     const started = Date.now();
     const saved = rescore?.chats.find((c: { chat: string }) => c.chat === chat.id);
-    let got: { member: string; item: string; quantity: number; options: string[] }[];
+    let got: { member: string; item: string; quantity: number; options: string[]; note?: string | null }[];
     let asked: string[];
+    let questions: { member: string; source: string; question: string }[] = saved?.questions ?? [];
     let error: string | null = null;
     if (saved) {
       got = saved.got;
@@ -106,8 +107,14 @@ async function run() {
         item: [...byKey].find(([, v]) => v.id === line.menuItemId)?.[0] ?? line.menuItemId,
         quantity: line.quantity,
         options: line.optionIds.map((o) => optionName(line.menuItemId, o)).sort(),
+        note: line.note ?? null,
       }));
       asked = (output?.needsChoice ?? []).map((n) => memberKey.get(n.memberId) ?? n.memberId);
+      questions = (output?.needsChoice ?? []).map((n) => ({
+        member: memberKey.get(n.memberId) ?? n.memberId,
+        source: n.sourceMessageId,
+        question: n.question,
+      }));
     }
     const unused = [...got];
     const results = chat.expected.map((expected) => {
@@ -146,6 +153,7 @@ async function run() {
       extraQuestions,
       got,
       needsChoice: asked,
+      questions,
     });
     console.log(
       `${correct ? 'PASS' : 'FAIL'} ${chat.id} ${ok}/${results.length} cases${unused.length ? `, ${unused.length} extra line(s)` : ''}${error ? ` · ${error}` : ''}`,
