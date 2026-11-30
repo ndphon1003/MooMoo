@@ -27,7 +27,9 @@ export const receiptSchema = z.strictObject({
 export type Receipt = z.infer<typeof receiptSchema>;
 
 // The model can report unreadable fields honestly. Only a complete receipt can be persisted.
+// Models often print the receipt's wall-clock time without a zone; completeReceipt normalizes it.
 export const aiReceiptSchema = receiptSchema.extend({
+  purchasedAt: z.string().max(64).nullable().optional(),
   subtotal: money.nullable(),
   totalDiscount: money.nullable(),
   totalFee: money.nullable(),

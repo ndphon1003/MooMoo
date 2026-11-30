@@ -6,6 +6,7 @@ import { orderPrompt } from './prompt';
 import { assertCredentialFree } from './credential-guard';
 import { outputSchema, parseOutput, type Output } from './schema';
 import type { CatalogItem } from './pricing';
+import { normalizeOrderOutput } from './normalize';
 import { InvalidReviewError, repairInstructions, reviewPrompt, reviewSchema, validateReview } from './review';
 import { highlandsMessages, isHighlandsCatalog, mockHighlands } from './highlands-fixture';
 import { reconcileExplicitRequests, requireGeneratedSizes } from './reconcile';
@@ -175,14 +176,20 @@ export async function buildOrder(
 
     let draft: Output;
     try {
-      draft = parseOutput(await infer('build_order', orderPrompt, outputSchema, data));
+      draft = parseOutput(
+        normalizeOrderOutput(await infer('build_order', orderPrompt, outputSchema, data), data),
+      );
     } catch (error) {
       if (!(error instanceof HttpError) || error.code !== 'invalid_ai_output') throw error;
       // A malformed proposal is not used. The independent review can reconstruct from the original input.
       draft = { lines: [], needsChoice: [] };
     }
     const reviewPayload = { ...data, proposedOrder: draft };
-    const reviewed = await infer('review_order', reviewPrompt, reviewSchema, reviewPayload);
+    const reviewed = normalizeOrderOutput(
+      await infer('review_order', reviewPrompt, reviewSchema, reviewPayload),
+      data,
+      true,
+    );
     try {
       return {
         output: requireGeneratedSizes(data, reconcileExplicitRequests(data, validateReview(data, reviewed))),
@@ -196,11 +203,15 @@ export async function buildOrder(
       const proposedOrder = previous.success
         ? { lines: previous.data.lines, needsChoice: previous.data.needsChoice }
         : draft;
-      const repaired = await infer('review_order', repairPrompt, reviewSchema, {
-        ...data,
-        proposedOrder,
-        validationReason: error.reason,
-      });
+      const repaired = normalizeOrderOutput(
+        await infer('review_order', repairPrompt, reviewSchema, {
+          ...data,
+          proposedOrder,
+          validationReason: error.reason,
+        }),
+        data,
+        true,
+      );
       return {
         output: requireGeneratedSizes(data, reconcileExplicitRequests(data, validateReview(data, repaired))),
         provider,

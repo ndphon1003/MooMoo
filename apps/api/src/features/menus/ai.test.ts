@@ -147,7 +147,56 @@ describe('menu AI adapter', () => {
     });
   });
 
-  it.each([null, '', '29.000', '1e4', true, -1, '1000000001'])(
+  it('repairs only certain menu output problems', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    send.mockResolvedValueOnce(
+      toolResponse({
+        merchantName: '   ',
+        source: 'extra top-level field',
+        items: [
+          {
+            name: 'PhinDi Hạnh Nhân',
+            description: 'x'.repeat(1200),
+            basePrice: '45.000đ',
+            confidence: 0.9,
+            options: [
+              { optionType: 'size', name: 'Nhỏ', additionalPrice: '0', extra: true },
+              { optionType: 'SIZE', name: 'Nhỏ', additionalPrice: 0 },
+              { optionType: ' Size ', name: 'Vừa', additionalPrice: '4.000 VND' },
+            ],
+          },
+          { name: 'Pate', description: 42, basePrice: '19,000₫' },
+        ],
+      }),
+    );
+    const menu = await readMenu([]);
+    expect(menu.merchantName).toBeNull();
+    expect(menu.items[0]).toMatchObject({ basePrice: 45000 });
+    expect(menu.items[0].description).toHaveLength(1000);
+    expect(menu.items[0].options).toEqual([
+      { optionType: 'SIZE', name: 'Nhỏ', additionalPrice: 0, isAvailable: true },
+      { optionType: 'SIZE', name: 'Vừa', additionalPrice: 4000, isAvailable: true },
+    ]);
+    expect(menu.items[1]).toMatchObject({ name: 'Pate', description: null, basePrice: 19000, options: [] });
+  });
+
+  it('still rejects a size repeated with another price and an unknown option type', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const item = (options: unknown[]) =>
+      toolResponse({ items: [{ name: 'Trà', basePrice: 45000, options }] });
+    send.mockResolvedValueOnce(
+      item([
+        { optionType: 'SIZE', name: 'Vừa', additionalPrice: 10000 },
+        { optionType: 'SIZE', name: 'Vừa', additionalPrice: 12000 },
+      ]),
+    );
+    await expect(readMenu([])).rejects.toMatchObject({ code: 'menu_unreadable' });
+    send.mockResolvedValueOnce(item([{ optionType: 'KÍCH CỠ', name: 'Vừa', additionalPrice: 10000 }]));
+    await expect(readMenu([])).rejects.toMatchObject({ code: 'menu_unreadable' });
+  });
+
+  it.each([null, '', '29.0', '1e4', true, -1, '1000000001'])(
     'rejects invalid or ambiguous model prices: %s',
     async (basePrice) => {
       vi.stubEnv('AI_PROVIDER', 'bedrock');

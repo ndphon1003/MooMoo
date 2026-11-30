@@ -13,7 +13,7 @@ const normalizedText = z
   .string()
   .normalize('NFC')
   .overwrite((value) => value.replace(/\s+/gu, ' ').trim());
-const name = normalizedText.min(1).max(200);
+export const name = normalizedText.min(1).max(200);
 const description = normalizedText.max(1000).nullable();
 const option = z.strictObject({
   optionType: z.enum(['SIZE', 'TOPPING', 'CUSTOMIZATION']),
@@ -91,7 +91,7 @@ export function validateItem(item: MenuItemInput): MenuItemInput {
   return item;
 }
 
-function price(raw: string): number | null {
+function parseVnd(raw: string): number | null {
   const match = /^(\d+(?:[.,]\d{3})*)(?:\s*(k|đ|₫|vnd))?$/i.exec(raw.trim());
   if (!match) return null;
   const n = Number(match[1].replace(/[.,]/g, '')) * (match[2]?.toLowerCase() === 'k' ? 1000 : 1);
@@ -104,7 +104,7 @@ export function parseText(raw: string) {
   for (const [index, line] of raw.split(/\r?\n/).entries()) {
     if (!line.trim()) continue;
     const match = /^(.+?)\s*[-–—:]\s*(.+)$/.exec(line.trim());
-    const parsed = match ? price(match[2]) : null;
+    const parsed = match ? parseVnd(match[2]) : null;
     const item = itemSchema.safeParse({ name: match?.[1], basePrice: parsed });
     if (!item.success || items.length >= MAX_ITEMS) {
       errors.push({ line: index + 1, text: line, reason: 'Use Tên món - giá (VND); maximum 100 items' });
