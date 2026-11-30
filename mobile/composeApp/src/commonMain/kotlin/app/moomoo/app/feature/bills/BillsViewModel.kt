@@ -93,7 +93,9 @@ internal class BillsViewModel(
         val bills = repository.list(planId)
         mutableState.update { state ->
             val selected = state.selected
-            state.copy(bills = if (selected != null && bills.none { it.id == selected.id }) bills + selected else bills)
+            // Keep the open bill's details (paid status), which the list does not include.
+            val merged = bills.map { if (it.id == selected?.id) selected else it }
+            state.copy(bills = if (selected != null && bills.none { it.id == selected.id }) merged + selected else merged)
         }
     }
 
