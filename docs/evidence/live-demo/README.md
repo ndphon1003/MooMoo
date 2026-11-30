@@ -10,14 +10,14 @@ The menu and bill are real Highlands Coffee photos that Vũ supplied.
 
 ![overview](overview.png)
 
-| Step | Result |
-| --- | --- |
-| [Menu photo](01-menu-highlands.png) | Read in about 13 s. 27 items with the correct Nhỏ/Vừa/Lớn prices. Four cakes from the second pastry column were missed (Mousse Cacao, Phô Mai Trà Xanh, Phô Mai Caramel, Sô-Cô-La Highlands), and two combo names were misread. |
-| [Plan chat](02-plan-chat.png) | Messages from three members arrived live. |
-| [AI order](03-ai-order.png) | Correct on the first try: 4 items for 3 people, 178.000 ₫, in about 23 s. |
-| [Bill photo](04-bill-read.png) | Read in about 7 s: bill number, time, 4 lines, MoMo voucher −20.000 ₫, 158.000 ₫ paid. Every line was matched to the right person. This needed the fix in this PR. |
-| [Split](05-split.png) | The voucher is split by item price: Chi 74.562 ₫, Bình 43.494 ₫, An 39.944 ₫. The amounts add up to 158.000 ₫. |
-| [Transfer](06-transfer.png) / [after](07-after-payment.png) | Bình paid An 43.494 ₫ from a simulated MoMo wallet. Bình's debt went to 0 ₫. |
+| Step                                                        | Result                                                                                                                                                                                                                          |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Menu photo](01-menu-highlands.png)                         | Read in about 13 s. 27 items with the correct Nhỏ/Vừa/Lớn prices. Four cakes from the second pastry column were missed (Mousse Cacao, Phô Mai Trà Xanh, Phô Mai Caramel, Sô-Cô-La Highlands), and two combo names were misread. |
+| [Plan chat](02-plan-chat.png)                               | Messages from three members arrived live.                                                                                                                                                                                       |
+| [AI order](03-ai-order.png)                                 | Correct on the first try: 4 items for 3 people, 178.000 ₫, in about 23 s.                                                                                                                                                       |
+| [Bill photo](04-bill-read.png)                              | Read in about 7 s: bill number, time, 4 lines, MoMo voucher −20.000 ₫, 158.000 ₫ paid. Every line was matched to the right person. This needed the fix in this PR.                                                              |
+| [Split](05-split.png)                                       | The voucher is split by item price: Chi 74.562 ₫, Bình 43.494 ₫, An 39.944 ₫. The amounts add up to 158.000 ₫.                                                                                                                  |
+| [Transfer](06-transfer.png) / [after](07-after-payment.png) | Bình paid An 43.494 ₫ from a simulated MoMo wallet. Bình's debt went to 0 ₫.                                                                                                                                                    |
 
 ## Problems found
 
