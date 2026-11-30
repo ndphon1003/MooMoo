@@ -139,4 +139,28 @@ class BillRepositoryTest {
         val draft = BillDraft.fromBill(bill)
         repository.edit("p", bill, draft.receipt(), draft.matches(emptyList()), Allocation("PROPORTIONAL"))
     }
+    @Test
+    fun revisionStartsFromTheConfirmedRevisionAndCarriesReasons() = runTest {
+        val revisionJson = """{"id":"b2","orderId":"o","status":"DRAFT","processingStatus":"READY","paidByMemberId":"m1",
+            "revision":"2026-11-30T02:00:00.000Z","version":2,"previousBillId":"b","nextBill":null,
+            "discrepancies":[{"id":"d2","billItemId":null,"orderItemId":"oi2","type":"QUANTITY","expectedValue":"1",
+              "actualValue":"0","status":"OPEN","resolution":{"reason":"Món này ở bill khác","notPurchased":false}}],
+            "splits":[{"memberId":"m2","finalAmount":"35000","settledAmount":"45000","outstandingAmount":"-10000"}]}"""
+        val engine = MockEngine { request ->
+            assertEquals(HttpMethod.Post, request.method)
+            assertEquals("/api/plans/p/bills/b/revise", request.url.encodedPath)
+            assertEquals(
+                ApiJson.parseToJsonElement("""{"expectedRevision":"2026-11-30T01:00:00.000Z","requestId":"r2"}"""),
+                ApiJson.parseToJsonElement(request.body.toByteArray().decodeToString()),
+            )
+            respond(revisionJson, HttpStatusCode.Created, json)
+        }
+        val repository = BillRepository(ApiClient("http://test", engine) { "t" })
+        val confirmed = ApiJson.decodeFromString(PlanBill.serializer(), billJson.replace("\"DRAFT\"", "\"CONFIRMED\""))
+        val revision = repository.revise("p", confirmed, "r2")
+        assertTrue(revision.isRevision)
+        assertEquals("Đang sửa", BillText.status(revision))
+        assertEquals(listOf(Resolution("d2", "Món này ở bill khác")), revision.carriedResolutions)
+        assertTrue(revision.splits.single().overpaid)
+    }
 }

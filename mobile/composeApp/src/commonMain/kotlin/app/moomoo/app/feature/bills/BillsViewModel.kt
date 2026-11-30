@@ -70,8 +70,33 @@ internal class BillsViewModel(
     }
 
     fun select(id: String?) {
-        mutableState.update { it.copy(selectedId = id, error = null, acknowledged = emptyMap(), duplicatesReviewed = false) }
+        val carried = state.value.bills.firstOrNull { it.id == id }?.carriedResolutions.orEmpty()
+        mutableState.update {
+            it.copy(selectedId = id, error = null, acknowledged = carried.associateBy { r -> r.discrepancyId }, duplicatesReviewed = false)
+        }
         if (id != null) viewModelScope.launch { refreshSelected(id) }
+    }
+
+    /**
+     * DB-04 "Sửa bill" on a confirmed bill: opens a draft copy for review (screens 16/17). Debts keep the
+     * confirmed version until the copy is confirmed again; money already received carries over.
+     */
+    fun revise(bill: PlanBill) = act {
+        val draft = repository.revise(planId, bill, Uuid.random().toString())
+        put(draft, select = true)
+        mutableState.update { it.copy(acknowledged = draft.carriedResolutions.associateBy { r -> r.discrepancyId }) }
+        reloadList()
+    }
+
+    /** The list hides older versions, so it changes when a revision starts, is confirmed or is discarded. */
+    private suspend fun reloadList() {
+        val bills = repository.list(planId)
+        mutableState.update { state ->
+            val selected = state.selected
+            // Keep the open bill's details (paid status), which the list does not include.
+            val merged = bills.map { if (it.id == selected?.id) selected else it }
+            state.copy(bills = if (selected != null && bills.none { it.id == selected.id }) merged + selected else merged)
+        }
     }
 
     /** Details include duplicate candidates, which the list does not. */
@@ -186,7 +211,11 @@ internal class BillsViewModel(
         if (suspected.isNotEmpty() && !snapshot.duplicatesReviewed) return
         act {
             val review = suspected.takeIf { it.isNotEmpty() }?.let { DuplicateReview(it, "Người mua đã kiểm tra, không trùng hóa đơn khác") }
-            put(repository.confirm(planId, bill, resolutions, review))
+            repository.confirm(planId, bill, resolutions, review)
+            // Details carry each member's paid status (screen 18), which the confirm response does not.
+            put(repository.bill(planId, bill.id))
+            // A confirmed revision replaces the old version in the list.
+            if (bill.isRevision) reloadList()
             onConfirmed()
         }
     }
@@ -219,6 +248,8 @@ internal class BillsViewModel(
     fun discard(bill: PlanBill) = act {
         repository.discard(planId, bill)
         mutableState.update { state -> state.copy(bills = state.bills.filterNot { it.id == bill.id }, selectedId = null) }
+        // Discarding a revision brings the confirmed bill back to the list.
+        if (bill.isRevision) reloadList()
     }
 
     private fun act(block: suspend () -> Unit) {
@@ -256,6 +287,9 @@ internal class BillsViewModel(
         "confirmed_order_required" -> "Cần duyệt đơn trước khi thêm hóa đơn."
         "invalid_bill_allocation" -> "Chọn lại món được giảm giá. Chia đều không được làm phần của ai âm."
         "debt_changed" -> "Khoản nợ vừa thay đổi. Đã tải lại, kiểm tra rồi thử lại."
+        "bill_revision_stale" -> "Hóa đơn gốc vừa được sửa ở nơi khác. Tải lại rồi thử lần nữa."
+        "bill_not_confirmed" -> "Chỉ sửa được hóa đơn đã chốt."
+        "purchases_closed" -> "Plan đã chốt mua nên không thêm hóa đơn mới được."
         else -> if (e is ApiException) "Chưa xử lý được hóa đơn. Thử lại nhé." else "Mất kết nối. Kiểm tra mạng rồi thử lại."
     }
 }

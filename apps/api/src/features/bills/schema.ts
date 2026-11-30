@@ -83,6 +83,11 @@ export const editSchema = z.strictObject({
   matches,
   allocation: allocationSchema.optional(),
 });
+// DB-04: start a new draft version of a confirmed bill.
+export const reviseSchema = z.strictObject({
+  expectedRevision: z.string().datetime(),
+  requestId: uuid,
+});
 export const reconcileSchema = z.strictObject({
   expectedRevision: z.string().datetime(),
   overwrite: z.literal(true).optional(),
