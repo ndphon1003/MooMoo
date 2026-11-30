@@ -42,3 +42,10 @@ Các cặp đã bù trừ hết không xuất hiện trong danh sách còn nợ.
 `GET /api/groups/:groupId/bills/:billId` trả chi tiết bill đã chốt trong cùng nhóm, gồm plan,
 người trả, món, số tiền và phần mỗi người. Cả hai endpoint yêu cầu thành viên đang hoạt động;
 không trả bill nháp, tài nguyên nhóm khác hoặc storage key của ảnh.
+
+Thêm `memberId=<uuid>` để chỉ giữ các cặp mà thành viên đó trả hoặc nhận (DB-03). Bộ lọc áp dụng
+sau bù trừ nên số tiền mỗi cặp giống khi không lọc; có thể kết hợp với `planId`.
+
+Thanh toán (PM-01..04) chuyển vào ví MoMo mô phỏng gắn với tài khoản người nhận (US-03,
+`resolveRecipientWallet`). Kết quả giao dịch và yêu cầu thanh toán trả `receiverWallet`
+`{ walletMode: "simulated", phoneNumber: "••• 0001" }`; không bao giờ trả số điện thoại đầy đủ.

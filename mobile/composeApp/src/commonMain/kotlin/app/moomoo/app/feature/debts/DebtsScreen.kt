@@ -111,9 +111,20 @@ fun DebtsScreen(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 18.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    PlanFilter("Tất cả plan", debtState.selectedPlan == null) { debtVm.load(null) }
+                    PlanFilter("Tất cả plan", debtState.selectedPlan == null) { debtVm.load(planId = null) }
                     group.plans.forEach { plan ->
-                        PlanFilter(plan.title, debtState.selectedPlan == plan.id) { debtVm.load(plan.id) }
+                        PlanFilter(plan.title, debtState.selectedPlan == plan.id) { debtVm.load(planId = plan.id) }
+                    }
+                }
+                // DB-03: who pays or receives. Netting is unchanged; only the shown pairs are filtered.
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PlanFilter("Mọi người", debtState.selectedMember == null) { debtVm.load(memberId = null) }
+                    group.members.forEach { member ->
+                        val label = if (member.memberId == debtState.details?.myMemberId) "Bạn" else member.displayName
+                        PlanFilter(label, debtState.selectedMember == member.memberId) { debtVm.load(memberId = member.memberId) }
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -139,7 +150,14 @@ fun DebtsScreen(
                         Button(onClick = { debtVm.load() }) { Text("Thử lại") }
                     }
                     debtState.details?.debts.isNullOrEmpty() -> Text(
-                        if (debtState.selectedPlan == null) "Không còn công nợ trong nhóm" else "Plan này không có công nợ",
+                        when {
+                            debtState.selectedMember != null -> {
+                                val name = group.members.firstOrNull { it.memberId == debtState.selectedMember }?.displayName
+                                "Không có công nợ nào với ${name ?: "người này"}" + if (debtState.selectedPlan != null) " trong plan này" else ""
+                            }
+                            debtState.selectedPlan == null -> "Không còn công nợ trong nhóm"
+                            else -> "Plan này không có công nợ"
+                        },
                         modifier = Modifier.fillMaxWidth().padding(24.dp), textAlign = TextAlign.Center, color = colors.onSurfaceVariant,
                     )
                     else -> {
