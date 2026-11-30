@@ -46,6 +46,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.moomoo.app.feature.bills.BillsTab
 import app.moomoo.shared.feature.bills.BillRepository
+import app.moomoo.shared.feature.debts.PaymentRepository
 import app.moomoo.shared.feature.bills.OrderItemRef
 import app.moomoo.shared.feature.orders.OrderLine
 import app.moomoo.app.feature.menus.AddMenuSheet
@@ -142,6 +143,7 @@ fun PlanScreen(
     orders: OrderRepository,
     groups: GroupRepository,
     bills: BillRepository,
+    payments: PaymentRepository,
     initialTab: PlanTab,
     formatTime: (String) -> String,
     stageLabel: (String) -> String,
@@ -289,6 +291,9 @@ fun PlanScreen(
                 BillsTab(
                     planId = planId,
                     repository = bills,
+                    payments = payments,
+                    groupId = plan.groupId,
+                    myMemberId = plan.myMemberId,
                     merchantName = state.menus.firstNotNullOfOrNull { it.merchantName } ?: plan.title,
                     orderId = plan.confirmedOrderId ?: confirmed?.id,
                     order = orderItems,

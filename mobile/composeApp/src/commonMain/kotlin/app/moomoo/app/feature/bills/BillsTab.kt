@@ -3,6 +3,7 @@ package app.moomoo.app.feature.bills
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,15 +68,19 @@ import app.moomoo.app.ui.components.MooIcon
 import app.moomoo.app.ui.components.MooIconBadge
 import app.moomoo.app.ui.theme.MooMooTheme
 import app.moomoo.shared.core.money.formatVnd
+import app.moomoo.shared.feature.bills.Allocation
 import app.moomoo.shared.feature.bills.BillDiscrepancy
 import app.moomoo.shared.feature.bills.BillRepository
 import app.moomoo.shared.feature.bills.BillText
 import app.moomoo.shared.feature.bills.OrderItemRef
 import app.moomoo.shared.feature.bills.PlanBill
+import app.moomoo.shared.feature.bills.PlanBillSplit
+import app.moomoo.shared.feature.debts.PaymentRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
+import kotlin.uuid.Uuid
 
 internal val PendingSoft = Color(0xFFFFF1DC)
 internal val PendingText = Color(0xFFB45309)
@@ -90,6 +95,9 @@ private val ConfirmedText = Color(0xFF087A44)
 internal fun BillsTab(
     planId: String,
     repository: BillRepository,
+    payments: PaymentRepository,
+    groupId: String,
+    myMemberId: String?,
     merchantName: String?,
     orderId: String?,
     order: List<OrderItemRef>,
@@ -98,7 +106,7 @@ internal fun BillsTab(
     showSampleBill: Boolean,
     onConfirmed: () -> Unit,
 ) {
-    val vm: BillsViewModel = viewModel(key = "bills-$planId") { BillsViewModel(repository, planId, onConfirmed) }
+    val vm: BillsViewModel = viewModel(key = "bills-$planId") { BillsViewModel(repository, payments, groupId, planId, onConfirmed) }
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(vm) { vm.load() }
     val colors = MaterialTheme.colorScheme
@@ -113,7 +121,7 @@ internal fun BillsTab(
             when {
                 reading != null -> ReadingProgress(reading)
                 selected != null -> BillDetail(
-                    planId, repository, selected, state, members, orderNames, canAddBill,
+                    planId, repository, selected, state, members, orderNames, canAddBill, myMemberId,
                     onBack = { vm.select(null) },
                     onAcknowledge = vm::acknowledge,
                     onUndo = vm::undo,
@@ -121,6 +129,9 @@ internal fun BillsTab(
                     onEdit = { vm.startEdit(selected) },
                     onReadAgain = { vm.readAgain(selected) },
                     onDiscard = { vm.discard(selected) },
+                    onReceived = { split, key -> vm.markReceived(selected, split, key) },
+                    onUndoReceived = { vm.undoReceived(selected, it) },
+                    onApplyDiscount = { vm.applyDiscount(selected, order, it) },
                 )
                 !state.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 state.bills.isEmpty() -> EmptyBills(orderId != null, state.loadError, vm::load)
@@ -347,6 +358,7 @@ private fun BillDetail(
     members: Map<String, String>,
     orderNames: Map<String, String>,
     canEdit: Boolean,
+    myMemberId: String?,
     onBack: () -> Unit,
     onAcknowledge: (String, String, Boolean) -> Unit,
     onUndo: (String) -> Unit,
@@ -354,10 +366,14 @@ private fun BillDetail(
     onEdit: () -> Unit,
     onReadAgain: () -> Unit,
     onDiscard: () -> Unit,
+    onReceived: (PlanBillSplit, String) -> Unit,
+    onUndoReceived: (String) -> Unit,
+    onApplyDiscount: (Allocation) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     var viewingImage by remember(bill.id) { mutableStateOf(false) }
     var discarding by remember(bill.id) { mutableStateOf(false) }
+    var choosingDiscount by remember(bill.id) { mutableStateOf(false) }
     val index = state.bills.indexOfFirst { it.id == bill.id } + 1
     val unmatched = bill.isReadable && bill.items.none { it.matches.isNotEmpty() } && bill.discrepancies.isEmpty()
     Column(
@@ -387,7 +403,8 @@ private fun BillDetail(
                         color = colors.onSurfaceVariant,
                     )
                 } else {
-                    BillLines(bill, members)
+                    val voucher = bill.isDraft && canEdit && !state.busy && (bill.totalDiscount.toLongOrNull() ?: 0) > 0
+                    BillLines(bill, members, onDiscount = if (voucher) { { choosingDiscount = true } } else null)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (bill.imageUrl != null) {
@@ -421,11 +438,26 @@ private fun BillDetail(
         if (bill.isDraft && (bill.openDiscrepancies.isNotEmpty() || bill.duplicateCandidates.isNotEmpty())) {
             Differences(bill, state, orderNames, canEdit, onAcknowledge, onUndo, onReviewDuplicates)
         }
-        if (bill.splits.isNotEmpty()) Shares(bill, members)
+        if (bill.splits.isNotEmpty()) {
+            Shares(
+                bill, members,
+                receiving = bill.isConfirmed && myMemberId != null && myMemberId == bill.paidByMemberId,
+                received = state.received.keys,
+                busy = state.busy,
+                onReceived = onReceived,
+                onUndo = onUndoReceived,
+            )
+        }
         if (bill.isDraft && canEdit) {
             TextButton(onClick = { discarding = true }, enabled = !state.busy, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                 Text("Bỏ hóa đơn này", color = colors.error)
             }
+        }
+    }
+    if (choosingDiscount) {
+        VoucherSheet(bill, members, onDismiss = { choosingDiscount = false }) {
+            choosingDiscount = false
+            onApplyDiscount(it)
         }
     }
     if (viewingImage) BillImageDialog(planId, bill.id, repository) { viewingImage = false }
@@ -451,7 +483,7 @@ private fun Fact(label: String, value: String, modifier: Modifier) {
 }
 
 @Composable
-private fun ColumnScope.BillLines(bill: PlanBill, members: Map<String, String>) {
+private fun ColumnScope.BillLines(bill: PlanBill, members: Map<String, String>, onDiscount: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.padding(top = 6.dp)) {
         Text("Món", Modifier.weight(1f), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
@@ -476,7 +508,22 @@ private fun ColumnScope.BillLines(bill: PlanBill, members: Map<String, String>) 
     }
     HorizontalDivider(color = colors.outlineVariant)
     TotalRow("Tạm tính", amount(bill.subtotal))
-    if (bill.totalDiscount != "0") TotalRow("Giảm giá", "−" + amount(bill.totalDiscount), MooMooTheme.money.receive)
+    if (bill.totalDiscount != "0") {
+        val allocation = bill.discountAllocation
+        val how = if (allocation.method == "EQUAL") "chia đều" else "theo giá món"
+        val scope = allocation.billIndices?.let { " · ${it.size} món" } ?: ""
+        Row(
+            Modifier.fillMaxWidth().then(
+                if (onDiscount != null) Modifier.clickable(onClickLabel = "Chọn cách chia giảm giá", onClick = onDiscount) else Modifier,
+            ).padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Giảm giá", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(" ($how$scope)", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            Text("−" + amount(bill.totalDiscount), color = MooMooTheme.money.receive, style = MaterialTheme.typography.bodyLarge)
+            if (onDiscount != null) MooIcon(MooGlyph.Right, colors.primary, 14.dp)
+        }
+    }
     if (bill.totalFee != "0") TotalRow("Phí", amount(bill.totalFee))
     HorizontalDivider(color = colors.outlineVariant)
     TotalRow("Thực trả", amount(bill.totalAmount), bold = true)
@@ -615,8 +662,17 @@ private fun AckButton(done: Boolean, label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Shares(bill: PlanBill, members: Map<String, String>) {
+private fun Shares(
+    bill: PlanBill,
+    members: Map<String, String>,
+    receiving: Boolean,
+    received: Set<String>,
+    busy: Boolean,
+    onReceived: (PlanBillSplit, String) -> Unit,
+    onUndo: (String) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
+    var confirming by remember(bill.id) { mutableStateOf<Pair<PlanBillSplit, String>?>(null) }
     val sum = bill.splits.sumOf { it.finalAmount.toLongOrNull() ?: 0 }
     val total = bill.totalAmount.toLongOrNull() ?: 0
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -656,11 +712,58 @@ private fun Shares(bill: PlanBill, members: Map<String, String>) {
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    Text(amount(split.finalAmount), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(amount(split.finalAmount), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        if (bill.isConfirmed && split.owes) PaidChip(split)
+                    }
+                }
+                if (receiving && split.owes) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 62.dp, end = 14.dp, bottom = 10.dp),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        when {
+                            !split.paid -> OutlinedButton(onClick = { confirming = split to Uuid.random().toString() }, enabled = !busy) {
+                                Text("Đã nhận ${amount(split.outstandingAmount ?: "0")}")
+                            }
+                            split.memberId in received -> TextButton(onClick = { onUndo(split.memberId) }, enabled = !busy) {
+                                Text("Hoàn tác")
+                            }
+                        }
+                    }
                 }
             }
         }
     }
+    confirming?.let { (split, key) ->
+        val name = members[split.memberId] ?: "thành viên"
+        AlertDialog(
+            onDismissRequest = { confirming = null },
+            title = { Text("Đã nhận tiền từ $name?") },
+            text = { Text("Xác nhận bạn đã nhận ${amount(split.outstandingAmount ?: "0")} cho hóa đơn này. Khoản nợ của $name sẽ giảm tương ứng.") },
+            dismissButton = { TextButton(onClick = { confirming = null }) { Text("Chưa") } },
+            confirmButton = {
+                TextButton(onClick = { confirming = null; onReceived(split, key) }) { Text("Đã nhận") }
+            },
+        )
+    }
+}
+
+/** Screen 18 (PM-04): whether a member has paid the payer for this bill. */
+@Composable
+private fun PaidChip(split: PlanBillSplit) {
+    val (text, background, content) = when {
+        split.paid -> Triple("Đã trả", MooMooTheme.money.receiveSoft, ConfirmedText)
+        (split.settledAmount?.toLongOrNull() ?: 0) > 0 -> Triple("Còn ${amount(split.outstandingAmount ?: "0")}", PendingSoft, PendingText)
+        else -> Triple("Chưa trả", PendingSoft, PendingText)
+    }
+    Text(
+        text,
+        Modifier.background(background, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp),
+        color = content,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+    )
 }
 
 @Composable

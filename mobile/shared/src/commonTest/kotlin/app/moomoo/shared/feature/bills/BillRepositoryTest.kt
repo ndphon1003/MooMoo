@@ -79,4 +79,64 @@ class BillRepositoryTest {
         assertEquals("Đơn có 1 phần, hóa đơn này có 0", text.detail)
         assertNull(bill.duplicateCandidates.firstOrNull())
     }
+
+    @Test
+    fun confirmedSharesReportWhoHasPaid() {
+        val bill = ApiJson.decodeFromString<PlanBill>(
+            billJson.replace(
+                """"splits":[{"memberId":"m1","finalAmount":"63000"}]""",
+                """"splits":[{"id":"s1","memberId":"m1","finalAmount":"63000"},
+                {"id":"s2","memberId":"m2","finalAmount":"42000","settledAmount":"42000","outstandingAmount":"0"},
+                {"id":"s3","memberId":"m3","finalAmount":"28000","settledAmount":"0","outstandingAmount":"28000"}]""",
+            ),
+        )
+        val (payer, paid, owing) = bill.splits
+        assertTrue(!payer.owes && paid.paid && owing.owes && !owing.paid)
+    }
+
+    @Test
+    fun receivedConfirmationIsLimitedToTheBillShare() = runTest {
+        val engine = MockEngine { request ->
+            assertEquals("/api/groups/g/received", request.url.encodedPath)
+            assertEquals(
+                ApiJson.parseToJsonElement("""{"payerMemberId":"m3","idempotencyKey":"k","amount":28000}"""),
+                ApiJson.parseToJsonElement(request.body.toByteArray().decodeToString()),
+            )
+            respond(
+                """{"id":"t","groupId":"g","provider":"MANUAL","status":"SUCCESS","amount":"28000","transactionCode":"MM1",
+                "payer":{"memberId":"m3","userId":"u3","displayName":"Thảo"},
+                "receiver":{"memberId":"m1","userId":"u1","displayName":"Phôn"},"createdAt":"2026-11-30T04:00:00.000Z"}""",
+                HttpStatusCode.OK,
+                json,
+            )
+        }
+        val payments = app.moomoo.shared.feature.debts.PaymentRepository(ApiClient("http://test", engine) { "t" })
+        assertEquals("t", payments.confirmReceived("g", "m3", "k", 28_000).id)
+    }
+
+    @Test
+    fun voucherChoiceIsReadFromAdjustmentsAndSentWithTheEdit() = runTest {
+        val twoLines = billJson.replace(
+            """"discrepancies":""",
+            """"adjustments":[{"type":"DISCOUNT","amount":"20000","allocationMethod":"EQUAL","items":[{"billItemId":"i1"}]}],
+            "discrepancies":""",
+        ).replace(
+            """"items":[{"id":"i1"""",
+            """"items":[{"id":"i0","itemName":"Trà","quantity":1,"unitPrice":"60000","totalAmount":"60000"},{"id":"i1"""",
+        )
+        val bill = ApiJson.decodeFromString<PlanBill>(twoLines)
+        assertEquals(Allocation("EQUAL", listOf(1)), bill.discountAllocation)
+        val engine = MockEngine { request ->
+            assertEquals(HttpMethod.Patch, request.method)
+            val body = ApiJson.parseToJsonElement(request.body.toByteArray().decodeToString())
+            assertEquals(
+                ApiJson.parseToJsonElement("""{"method":"PROPORTIONAL"}"""),
+                (body as kotlinx.serialization.json.JsonObject)["allocation"],
+            )
+            respond(billJson, HttpStatusCode.OK, json)
+        }
+        val repository = BillRepository(ApiClient("http://test", engine) { "t" })
+        val draft = BillDraft.fromBill(bill)
+        repository.edit("p", bill, draft.receipt(), draft.matches(emptyList()), Allocation("PROPORTIONAL"))
+    }
 }

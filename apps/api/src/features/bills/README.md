@@ -118,3 +118,5 @@ receipt and simulated exact-name/variant suggestions, not real AI; production re
 - For independent promotions, allocation may include discounts: [{ amount, method, billIndices }, ...]. Parts must sum to totalDiscount and have disjoint selected scopes. Multiple overlapping discounts are not supported; enter independent scopes or explicitly choose a single aggregate policy. AI does not infer promotion eligibility. Each part is persisted as its own adjustment and explanation.
 
 - Confirmation revalidates split explanation totals and aggregate adjustment amounts. Duplicate candidate retrieval filters out rows that cannot share checksum, identity or receipt totals; large group histories still need indexed fingerprints and pagination.
+
+- GET /:billId on a confirmed bill adds settledAmount and outstandingAmount to each split (from v_outstanding_debts), so screen 18 can show who has paid. Both are null for the payer's own share and for drafts.
