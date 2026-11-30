@@ -1,0 +1,173 @@
+{
+  "source": "Written by Claude for the OR-02 accuracy check (#12, #127, #128). Synthetic chats in the style of a real group, not collected from real people. Prices are illustrative.",
+  "members": { "phon": "Phôn", "vu": "Vũ", "thao": "Thảo", "minh": "Minh" },
+  "catalogs": {
+    "sasin": [
+      {
+        "key": "mi-bo",
+        "name": "Mì cay bò",
+        "price": 45000,
+        "options": ["CUSTOMIZATION:Ít cay", "TOPPING:Thêm chả cá:10000"]
+      },
+      {
+        "key": "mi-ga",
+        "name": "Mì cay gà",
+        "price": 50000,
+        "options": ["CUSTOMIZATION:Ít cay", "TOPPING:Thêm chả cá:10000"]
+      },
+      {
+        "key": "mi-hai-san",
+        "name": "Mì cay hải sản",
+        "price": 59000,
+        "options": ["CUSTOMIZATION:Ít cay", "TOPPING:Thêm chả cá:10000"]
+      },
+      {
+        "key": "mi-kim-chi-bo",
+        "name": "Mì cay kim chi bò",
+        "price": 70000,
+        "options": ["CUSTOMIZATION:Ít cay", "TOPPING:Thêm chả cá:10000"]
+      },
+      {
+        "key": "mi-kim-chi-ga",
+        "name": "Mì cay kim chi gà",
+        "price": 60000,
+        "options": ["CUSTOMIZATION:Ít cay", "TOPPING:Thêm chả cá:10000"]
+      },
+      { "key": "tra-dao", "name": "Trà đào", "price": 30000, "options": [] },
+      { "key": "tra-tac", "name": "Trà tắc", "price": 15000, "options": [] }
+    ],
+    "tea": [
+      {
+        "key": "ts-truyen-thong",
+        "name": "Trà sữa truyền thống",
+        "price": 35000,
+        "options": [
+          "SIZE:M",
+          "SIZE:L:7000",
+          "TOPPING:Trân châu đen:5000",
+          "TOPPING:Pudding:7000",
+          "CUSTOMIZATION:Ít đá",
+          "CUSTOMIZATION:50% đường"
+        ]
+      },
+      {
+        "key": "ts-matcha",
+        "name": "Trà sữa matcha",
+        "price": 42000,
+        "options": [
+          "SIZE:M",
+          "SIZE:L:7000",
+          "TOPPING:Trân châu đen:5000",
+          "TOPPING:Pudding:7000",
+          "CUSTOMIZATION:Ít đá",
+          "CUSTOMIZATION:50% đường"
+        ]
+      },
+      {
+        "key": "hong-tra",
+        "name": "Hồng trà kem cheese",
+        "price": 39000,
+        "options": ["SIZE:M", "SIZE:L:7000", "CUSTOMIZATION:Ít đá", "CUSTOMIZATION:50% đường"]
+      },
+      {
+        "key": "tra-vai",
+        "name": "Trà vải",
+        "price": 32000,
+        "options": ["SIZE:M", "SIZE:L:6000", "CUSTOMIZATION:Ít đá"]
+      },
+      { "key": "cf-sua", "name": "Cà phê sữa đá", "price": 25000, "options": [] }
+    ]
+  },
+  "chats": [
+    {
+      "id": "chat-1",
+      "title": "Simple orders, 'giống Vũ', two items in one message",
+      "catalog": "sasin",
+      "messages": [
+        ["phon", "Trưa nay ăn Sasin nha, mọi người gọi đi"],
+        ["vu", "Cho mình 1 mì cay bò, ít cay"],
+        ["thao", "Mình giống Vũ"],
+        ["minh", "1 mì hải sản + 1 trà tắc"],
+        ["phon", "Mình mì gà nhé"]
+      ],
+      "expected": [
+        { "member": "vu", "item": "mi-bo", "quantity": 1, "options": ["Ít cay"] },
+        { "member": "thao", "item": "mi-bo", "quantity": 1, "options": ["Ít cay"] },
+        { "member": "minh", "item": "mi-hai-san", "quantity": 1, "options": [] },
+        { "member": "minh", "item": "tra-tac", "quantity": 1, "options": [] },
+        { "member": "phon", "item": "mi-ga", "quantity": 1, "options": [] }
+      ]
+    },
+    {
+      "id": "chat-2",
+      "title": "Change of mind and replacing an item",
+      "catalog": "sasin",
+      "messages": [
+        ["vu", "Mình 1 mì kim chi bò thêm chả cá"],
+        ["thao", "Cho mình mì gà với trà đào"],
+        ["thao", "À thôi bỏ trà đào, lấy trà tắc đi"],
+        ["minh", "mình 2 trà đào nha"],
+        ["vu", "đổi qua kim chi gà đi, vẫn thêm chả cá"]
+      ],
+      "expected": [
+        { "member": "vu", "item": "mi-kim-chi-ga", "quantity": 1, "options": ["Thêm chả cá"] },
+        { "member": "thao", "item": "mi-ga", "quantity": 1, "options": [] },
+        { "member": "thao", "item": "tra-tac", "quantity": 1, "options": [] },
+        { "member": "minh", "item": "tra-dao", "quantity": 2, "options": [] }
+      ]
+    },
+    {
+      "id": "chat-3",
+      "title": "Sizes, toppings and short names",
+      "catalog": "tea",
+      "messages": [
+        ["phon", "Ai uống trà sữa không, mình đặt luôn"],
+        ["vu", "1 trà sữa truyền thống size L, trân châu đen"],
+        ["thao", "matcha M ít đá nha"],
+        ["minh", "cho 2 cà phê sữa đá"],
+        ["phon", "mình hồng trà kem cheese L, 50% đường"]
+      ],
+      "expected": [
+        { "member": "vu", "item": "ts-truyen-thong", "quantity": 1, "options": ["L", "Trân châu đen"] },
+        { "member": "thao", "item": "ts-matcha", "quantity": 1, "options": ["M", "Ít đá"] },
+        { "member": "minh", "item": "cf-sua", "quantity": 2, "options": [] },
+        { "member": "phon", "item": "hong-tra", "quantity": 1, "options": ["L", "50% đường"] }
+      ]
+    },
+    {
+      "id": "chat-4",
+      "title": "Vague item, missing size, 'như Minh nhưng size L'",
+      "catalog": "tea",
+      "messages": [
+        ["vu", "Cho mình một ly trà sữa"],
+        ["thao", "trà vải"],
+        ["minh", "matcha size M thêm pudding"],
+        ["phon", "mình như Minh nhưng size L"]
+      ],
+      "expected": [
+        { "member": "vu", "needsChoice": true },
+        { "member": "thao", "needsChoice": true },
+        { "member": "minh", "item": "ts-matcha", "quantity": 1, "options": ["M", "Pudding"] },
+        { "member": "phon", "item": "ts-matcha", "quantity": 1, "options": ["L", "Pudding"] }
+      ]
+    },
+    {
+      "id": "chat-5",
+      "title": "Small talk, a member not ordering, quantity reduced later",
+      "catalog": "sasin",
+      "messages": [
+        ["phon", "Hôm nay mình bao nước nha"],
+        ["minh", "mình ăn mì bò, 2 tô luôn vì đói"],
+        ["vu", "mì kim chi"],
+        ["thao", "mình không ăn đâu, no rồi"],
+        ["phon", "3 trà đào cho cả nhóm, ghi tên mình"],
+        ["minh", "à 1 tô thôi, bỏ bớt 1"]
+      ],
+      "expected": [
+        { "member": "minh", "item": "mi-bo", "quantity": 1, "options": [] },
+        { "member": "vu", "needsChoice": true },
+        { "member": "phon", "item": "tra-dao", "quantity": 3, "options": [] }
+      ]
+    }
+  ]
+}

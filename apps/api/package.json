@@ -13,7 +13,8 @@
     "db:studio": "dotenv -e .env.local -- prisma studio",
     "db:reset": "dotenv -e .env.local -- prisma migrate reset --force",
     "db:test-views": "dotenv -e .env.local -- sh -c 'psql \"$DIRECT_URL\" -v ON_ERROR_STOP=1 -q -f prisma/tests/debt-views.sql'",
-    "db:seed:demo": "dotenv -e .env.local -- tsx prisma/seed.ts"
+    "db:seed:demo": "dotenv -e .env.local -- tsx prisma/seed.ts",
+    "eval:orders": "tsx scripts/eval-orders.ts"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.900.0",
