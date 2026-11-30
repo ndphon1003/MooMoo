@@ -268,7 +268,10 @@ describe.skipIf(!enabled)('Bill lifecycle and debt on disposable PostgreSQL', ()
     ).rejects.toThrow('AI unavailable');
     const saved = await getBill(f.buyer, f.planId, bill.id);
     expect(saved.revision).toBe(bill.revision);
-    expect(saved.splits).toEqual(bill.splits);
+    // GET adds paid status, which is null on a draft (#225).
+    expect(saved.splits).toEqual(
+      bill.splits.map((split) => ({ ...split, settledAmount: null, outstandingAmount: null })),
+    );
     expect(saved.reconciliationRunning).toBe(false);
   });
 

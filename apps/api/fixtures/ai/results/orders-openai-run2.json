@@ -1,0 +1,417 @@
+{
+  "summary": {
+    "task": "OR-02",
+    "provider": "openai",
+    "model": "gpt-4.1-mini",
+    "ranAt": "2026-11-30T14:19:53.123Z",
+    "chatsCorrect": "0/5",
+    "casesMatched": "15/20",
+    "casesMatchedPercent": 75,
+    "targets": {
+      "chatsCorrect": "≥ 4/5",
+      "casesMatched": "≥ 90%"
+    },
+    "pass": false
+  },
+  "chats": [
+    {
+      "chat": "chat-1",
+      "title": "Simple orders, 'giống Vũ', two items in one message",
+      "correct": false,
+      "matched": 3,
+      "cases": 5,
+      "ms": 17954,
+      "error": null,
+      "results": [
+        {
+          "expected": {
+            "member": "vu",
+            "item": "mi-bo",
+            "quantity": 1,
+            "options": ["Ít cay"]
+          },
+          "ok": true
+        },
+        {
+          "expected": {
+            "member": "thao",
+            "item": "mi-bo",
+            "quantity": 1,
+            "options": ["Ít cay"]
+          },
+          "ok": false
+        },
+        {
+          "expected": {
+            "member": "minh",
+            "item": "mi-hai-san",
+            "quantity": 1,
+            "options": []
+          },
+          "ok": true
+        },
+        {
+          "expected": {
+            "member": "minh",
+            "item": "tra-tac",
+            "quantity": 1,
+            "options": []
+          },
+          "ok": true
+        },
+        {
+          "expected": {
+            "member": "phon",
+            "item": "mi-ga",
+            "quantity": 1,
+            "options": []
+          },
+          "ok": false
+        }
+      ],
+      "extraLines": [
+        {
+          "member": "phon",
+          "item": "mi-ga",
+          "quantity": 1,
+          "options": ["Ít cay"],
+          "note": null
+        }
+      ],
+      "extraQuestions": ["thao"],
+      "got": [
+        {
+          "member": "vu",
+          "item": "mi-bo",
+          "quantity": 1,
+          "options": ["Ít cay"],
+          "note": null
+        },
+        {
+          "member": "minh",
+          "item": "mi-hai-san",
+          "quantity": 1,
+          "options": [],
+          "note": null
+        },
+        {
+          "member": "minh",
+          "item": "tra-tac",
+          "quantity": 1,
+          "options": [],
+          "note": null
+        },
+        {
+          "member": "phon",
+          "item": "mi-ga",
+          "quantity": 1,
+          "options": ["Ít cay"],
+          "note": null
+        }
+      ],
+      "needsChoice": ["thao"]
+    },
+    {
+      "chat": "chat-2",
+      "title": "Change of mind and replacing an item",
+      "correct": false,
+      "matched": 4,
+      "cases": 4,
+      "ms": 14865,
+      "error": null,
+      "results": [
+        {
+          "expected": {
+            "member": "vu",
+            "item": "mi-kim-chi-ga",
+            "quantity": 1,
+            "options": ["Thêm chả cá"]
+          },
+          "ok": true
+        },
+        {
+          "expected": {
+            "member": "thao",
+            "item": "mi-ga",
+            "quantity": 1,
+            "options": []
+          },
+          "ok": true
+        },
+        {
+          "expected": {
+            "member": "thao",
+            "item": "tra-tac",
+            "quantity": 1,
+            "options": []
+          },
+          "ok": true
+        },
+        {
+          "expected": {
+            "member": "minh",
+            "item": "tra-dao",
+            "quantity": 2,
+            "options": []
+          },
+          "ok": true
+        }
+      ],
+      "extraLines": [],
+      "extraQuestions": ["thao"],
+      "got": [
+        {
+          "member": "vu",
+          "item": "mi-kim-chi-ga",
+          "quantity": 1,
+          "options": ["Thêm chả cá"],
+          "note": null
+        },
+        {
+          "member": "thao",
+          "item": "mi-ga",
+          "quantity": 1,
+          "options": [],
+          "note": null
+        },
+        {
+          "member": "thao",
+          "item": "tra-tac",
+          "quantity": 1,
+          "options": [],
+          "note": null
+        },
+        {
+          "member": "minh",
+          "item": "tra-dao",
+          "quantity": 2,
+          "options": [],
+          "note": null
+        }
+      ],
+      "needsChoice": ["thao"]
+    },
+    {
+      "chat": "chat-3",
+      "title": "Sizes, toppings and short names",
+      "correct": false,
+      "matched": 3,
+      "cases": 4,
+      "ms": 12837,
+      "error": null,
+      "results": [
+        {
+          "expected": {
+            "member": "vu",
+            "item": "ts-truyen-thong",
+            "quantity": 1,
+            "options": ["L", "Trân châu đen"]
+          },
+          "ok": true
+        },
+        {
+          "expected": {
+            "member": "thao",
+            "item": "ts-matcha",
+            "quantity": 1,
+            "options": ["M", "Ít đá"]
+          },
+          "ok": true
+        },
+        {
+          "expected": {
+            "member": "minh",
+            "item": "cf-sua",
+            "quantity": 2,
+            "options": []
+          },
+          "ok": true
+        },
+        {
+          "expected": {
+            "member": "phon",
+            "item": "hong-tra",
+            "quantity": 1,
+            "options": ["L", "50% đường"]
+          },
+          "ok": false
+        }
+      ],
+      "extraLines": [
+        {
+          "member": "phon",
+          "item": "hong-tra",
+          "quantity": 1,
+          "options": ["L"],
+          "note": "50% đường"
+        }
+      ],
+      "extraQuestions": [],
+      "got": [
+        {
+          "member": "vu",
+          "item": "ts-truyen-thong",
+          "quantity": 1,
+          "options": ["L", "Trân châu đen"],
+          "note": null
+        },
+        {
+          "member": "thao",
+          "item": "ts-matcha",
+          "quantity": 1,
+          "options": ["M", "Ít đá"],
+          "note": "ít đá"
+        },
+        {
+          "member": "minh",
+          "item": "cf-sua",
+          "quantity": 2,
+          "options": [],
+          "note": null
+        },
+        {
+          "member": "phon",
+          "item": "hong-tra",
+          "quantity": 1,
+          "options": ["L"],
+          "note": "50% đường"
+        }
+      ],
+      "needsChoice": []
+    },
+    {
+      "chat": "chat-4",
+      "title": "Vague item, size left out (free base size M applies), 'như Minh nhưng size L'",
+      "correct": false,
+      "matched": 3,
+      "cases": 4,
+      "ms": 13804,
+      "error": null,
+      "results": [
+        {
+          "expected": {
+            "member": "vu",
+            "needsChoice": true
+          },
+          "ok": true
+        },
+        {
+          "expected": {
+            "member": "thao",
+            "item": "tra-vai",
+            "quantity": 1,
+            "options": ["M"]
+          },
+          "ok": true
+        },
+        {
+          "expected": {
+            "member": "minh",
+            "item": "ts-matcha",
+            "quantity": 1,
+            "options": ["M", "Pudding"]
+          },
+          "ok": true
+        },
+        {
+          "expected": {
+            "member": "phon",
+            "item": "ts-matcha",
+            "quantity": 1,
+            "options": ["L", "Pudding"]
+          },
+          "ok": false
+        }
+      ],
+      "extraLines": [],
+      "extraQuestions": ["phon"],
+      "got": [
+        {
+          "member": "thao",
+          "item": "tra-vai",
+          "quantity": 1,
+          "options": ["M"],
+          "note": null
+        },
+        {
+          "member": "minh",
+          "item": "ts-matcha",
+          "quantity": 1,
+          "options": ["M", "Pudding"],
+          "note": null
+        }
+      ],
+      "needsChoice": ["phon", "vu"]
+    },
+    {
+      "chat": "chat-5",
+      "title": "Small talk, a member not ordering, quantity reduced later",
+      "correct": false,
+      "matched": 2,
+      "cases": 3,
+      "ms": 10039,
+      "error": null,
+      "results": [
+        {
+          "expected": {
+            "member": "minh",
+            "item": "mi-bo",
+            "quantity": 1,
+            "options": []
+          },
+          "ok": true
+        },
+        {
+          "expected": {
+            "member": "vu",
+            "needsChoice": true
+          },
+          "ok": false
+        },
+        {
+          "expected": {
+            "member": "phon",
+            "item": "tra-dao",
+            "quantity": 3,
+            "options": []
+          },
+          "ok": true
+        }
+      ],
+      "extraLines": [
+        {
+          "member": "vu",
+          "item": "mi-kim-chi-bo",
+          "quantity": 1,
+          "options": [],
+          "note": null
+        }
+      ],
+      "extraQuestions": [],
+      "got": [
+        {
+          "member": "minh",
+          "item": "mi-bo",
+          "quantity": 1,
+          "options": [],
+          "note": null
+        },
+        {
+          "member": "vu",
+          "item": "mi-kim-chi-bo",
+          "quantity": 1,
+          "options": [],
+          "note": null
+        },
+        {
+          "member": "phon",
+          "item": "tra-dao",
+          "quantity": 3,
+          "options": [],
+          "note": "ghi tên mình"
+        }
+      ],
+      "needsChoice": []
+    }
+  ]
+}

@@ -76,6 +76,7 @@ import app.moomoo.shared.feature.bills.OrderItemRef
 import app.moomoo.shared.feature.bills.PlanBill
 import app.moomoo.shared.feature.bills.PlanBillSplit
 import app.moomoo.shared.feature.bills.explain
+import app.moomoo.shared.feature.bills.shareText
 import app.moomoo.shared.feature.debts.PaymentRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.datetime.TimeZone
@@ -131,13 +132,14 @@ internal fun BillsTab(
                     onEdit = { vm.startEdit(selected) },
                     onReadAgain = { vm.readAgain(selected) },
                     onDiscard = { vm.discard(selected) },
+                    onRevise = { vm.revise(selected) },
                     onReceived = { split, key -> vm.markReceived(selected, split, key) },
                     onUndoReceived = { vm.undoReceived(selected, it) },
                     onApplyDiscount = { vm.applyDiscount(selected, order, it) },
                 )
                 !state.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 state.bills.isEmpty() -> EmptyBills(orderId != null, state.loadError, vm::load)
-                else -> BillList(state.bills, members, vm::select)
+                else -> BillList(state.bills.filterNot { it.beingRevised }, members, vm::select)
             }
         }
         state.error?.takeIf { state.editor == null && !addingBill }?.let {
@@ -192,7 +194,7 @@ private fun BottomAction(
     val colors = MaterialTheme.colorScheme
     if (selected?.isConfirmed == true) {
         // Screen 18: the payer asks members who still owe for this bill (opens the PM-01 sheet, #222).
-        val owing = selected.splits.any { it.owes && !it.paid }
+        val owing = selected.splits.any { it.owes && !it.paid && !it.overpaid }
         if (myMemberId == null || myMemberId != selected.paidByMemberId || !owing) return
         Surface(color = colors.surface, shadowElevation = 3.dp) {
             Button(
@@ -247,6 +249,7 @@ private fun BottomAction(
                         definite -> "Hóa đơn đã được chốt trước đó"
                         duplicates -> "Kiểm tra hóa đơn trùng để chốt"
                         selected.splits.isEmpty() -> "Ghép với đơn để chốt"
+                        selected.isRevision -> "Chốt lại hóa đơn"
                         else -> "Chốt hóa đơn"
                     },
                     style = MaterialTheme.typography.titleMedium,
@@ -395,11 +398,18 @@ private fun BillDetail(
     onReceived: (PlanBillSplit, String) -> Unit,
     onUndoReceived: (String) -> Unit,
     onApplyDiscount: (Allocation) -> Unit,
+    onRevise: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     var viewingImage by remember(bill.id) { mutableStateOf(false) }
+    var revising by remember(bill.id) { mutableStateOf(false) }
     var discarding by remember(bill.id) { mutableStateOf(false) }
     var choosingDiscount by remember(bill.id) { mutableStateOf(false) }
+    var confirmingRematch by remember(bill.id) { mutableStateOf(false) }
+    // Matching again replaces matches the buyer already reviewed, so ask first.
+    val hasReviewedMatches = bill.items.any { it.matches.isNotEmpty() } || bill.discrepancies.isNotEmpty()
+    val readAgain = { if (hasReviewedMatches) confirmingRematch = true else onReadAgain() }
+    val share = rememberShareText()
     val index = state.bills.indexOfFirst { it.id == bill.id } + 1
     val unmatched = bill.isReadable && bill.items.none { it.matches.isNotEmpty() } && bill.discrepancies.isEmpty()
     Column(
@@ -432,23 +442,50 @@ private fun BillDetail(
                     val voucher = bill.isDraft && canEdit && !state.busy && (bill.totalDiscount.toLongOrNull() ?: 0) > 0
                     BillLines(bill, members, onDiscount = if (voucher) { { choosingDiscount = true } } else null)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (bill.imageUrl != null || bill.splits.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (bill.imageUrl != null) {
                         OutlinedButton(onClick = { viewingImage = true }, modifier = Modifier.weight(1f)) {
                             MooIcon(MooGlyph.Receipt, colors.onSurface, 18.dp)
                             Text("Ảnh gốc", Modifier.padding(start = 6.dp), color = colors.onSurface)
                         }
                     }
+                    if (bill.splits.isNotEmpty()) {
+                        OutlinedButton(onClick = { share(bill.shareText(members)) }, modifier = Modifier.weight(1f)) {
+                            MooIcon(MooGlyph.Share, colors.onSurface, 18.dp)
+                            Text("Chia sẻ", Modifier.padding(start = 6.dp), color = colors.onSurface)
+                        }
+                    }
+                }
+                // Edits get their own row so "Ảnh gốc" and "Chia sẻ" keep the design's two-button layout.
+                val editable = bill.isDraft && canEdit && bill.isReadable && !bill.needsCorrection
+                if (editable || (bill.isConfirmed && canEdit)) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (bill.isDraft && canEdit && bill.isReadable && !bill.needsCorrection) {
                         OutlinedButton(onClick = onEdit, enabled = !state.busy, modifier = Modifier.weight(1f)) {
                             Text("Sửa hóa đơn", color = colors.onSurface)
                         }
                     }
+                    // DB-04: the buyer corrects a confirmed bill by opening a new version.
+                    if (bill.isConfirmed && canEdit) {
+                        OutlinedButton(onClick = { revising = true }, enabled = !state.busy, modifier = Modifier.weight(1f)) {
+                            Text(if (bill.beingRevised) "Tiếp tục sửa" else "Sửa hóa đơn", color = colors.onSurface)
+                        }
+                    }
                 }
             }
         }
+        if (bill.isRevision) {
+            Surface(shape = RoundedCornerShape(16.dp), color = PendingSoft) {
+                Text(
+                    "Đang sửa hóa đơn đã chốt (lần ${bill.version}). Công nợ vẫn theo bản cũ đến khi bạn chốt lại. " +
+                        "Số tiền mọi người đã trả được giữ nguyên.",
+                    Modifier.padding(14.dp),
+                    color = PendingText,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
         if (bill.isDraft && canEdit && !bill.isReadable && bill.sourceType == "IMAGE") {
-            OutlinedButton(onClick = onReadAgain, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = readAgain, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
                 Text("Đọc lại ảnh")
             }
         }
@@ -457,7 +494,7 @@ private fun BillDetail(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Chưa ghép với đơn", style = MaterialTheme.typography.titleMedium)
                     Text("Ghép từng món với người đã đặt để chia tiền.", color = colors.onSurfaceVariant)
-                    Button(onClick = onReadAgain, enabled = !state.busy) { Text("Ghép với đơn đã duyệt") }
+                    Button(onClick = readAgain, enabled = !state.busy) { Text("Ghép với đơn đã duyệt") }
                 }
             }
         }
@@ -476,7 +513,7 @@ private fun BillDetail(
         }
         if (bill.isDraft && canEdit) {
             TextButton(onClick = { discarding = true }, enabled = !state.busy, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                Text("Bỏ hóa đơn này", color = colors.error)
+                Text(if (bill.isRevision) "Bỏ bản sửa" else "Bỏ hóa đơn này", color = colors.error)
             }
         }
     }
@@ -487,11 +524,41 @@ private fun BillDetail(
         }
     }
     if (viewingImage) BillImageDialog(planId, bill.id, repository) { viewingImage = false }
+    if (confirmingRematch) {
+        AlertDialog(
+            onDismissRequest = { confirmingRematch = false },
+            title = { Text("Ghép lại hóa đơn?") },
+            text = { Text("Ghép lại sẽ thay kết quả ghép món bạn đã kiểm tra. Tiếp tục?") },
+            dismissButton = { TextButton(onClick = { confirmingRematch = false }) { Text("Huỷ") } },
+            confirmButton = {
+                TextButton(onClick = { confirmingRematch = false; onReadAgain() }) { Text("Ghép lại") }
+            },
+        )
+    }
+    if (revising) {
+        AlertDialog(
+            onDismissRequest = { revising = false },
+            title = { Text("Sửa hóa đơn đã chốt?") },
+            text = {
+                Text(
+                    "Hóa đơn mở lại để bạn sửa món, giá và người ăn. Công nợ giữ như cũ đến khi bạn chốt lại. " +
+                        "Ai đã trả thì vẫn được tính, ai trả dư sẽ được trả lại phần chênh.",
+                )
+            },
+            dismissButton = { TextButton(onClick = { revising = false }) { Text("Thôi") } },
+            confirmButton = { TextButton(onClick = { revising = false; onRevise() }) { Text("Sửa hóa đơn") } },
+        )
+    }
     if (discarding) {
         AlertDialog(
             onDismissRequest = { discarding = false },
-            title = { Text("Bỏ hóa đơn này?") },
-            text = { Text("Hóa đơn nháp và ảnh của nó sẽ bị xóa. Hóa đơn đã chốt không bị ảnh hưởng.") },
+            title = { Text(if (bill.isRevision) "Bỏ bản sửa?" else "Bỏ hóa đơn này?") },
+            text = {
+                Text(
+                    if (bill.isRevision) "Các thay đổi sẽ bị bỏ. Hóa đơn đã chốt và công nợ giữ nguyên."
+                    else "Hóa đơn nháp và ảnh của nó sẽ bị xóa. Hóa đơn đã chốt không bị ảnh hưởng.",
+                )
+            },
             dismissButton = { TextButton(onClick = { discarding = false }) { Text("Giữ lại") } },
             confirmButton = {
                 TextButton(onClick = { discarding = false; onDiscard() }) { Text("Bỏ hóa đơn", color = colors.error) }
@@ -762,7 +829,7 @@ private fun Shares(
                     }
                 }
                 if (open) SplitExplanation(bill, split)
-                if (receiving && split.owes) {
+                if (receiving && split.owes && !split.overpaid) {
                     Row(
                         Modifier.fillMaxWidth().padding(start = 62.dp, end = 14.dp, bottom = 10.dp),
                         horizontalArrangement = Arrangement.End,
@@ -831,6 +898,8 @@ private fun SplitExplanation(bill: PlanBill, split: PlanBillSplit) {
 private fun PaidChip(split: PlanBillSplit) {
     val (text, background, content) = when {
         split.paid -> Triple("Đã trả", MooMooTheme.money.receiveSoft, ConfirmedText)
+        // DB-04: paid more than the revised share, so the payer gives the difference back.
+        split.overpaid -> Triple("Trả lại ${amount((-(split.outstandingAmount?.toLongOrNull() ?: 0)).toString())}", PendingSoft, PendingText)
         (split.settledAmount?.toLongOrNull() ?: 0) > 0 -> Triple("Còn ${amount(split.outstandingAmount ?: "0")}", PendingSoft, PendingText)
         else -> Triple("Chưa trả", PendingSoft, PendingText)
     }

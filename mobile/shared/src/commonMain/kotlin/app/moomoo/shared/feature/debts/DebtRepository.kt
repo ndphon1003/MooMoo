@@ -13,6 +13,8 @@ data class DebtPerson(val memberId: String, val userId: String, val displayName:
 data class DebtBill(
     val billId: String, val planId: String, val planTitle: String, val merchantName: String? = null,
     val confirmedAt: String? = null, val amount: String, val offset: Boolean = false,
+    /** DB-04: money the bill's payer gives back to a member who overpaid after a revision. */
+    val refund: Boolean = false,
 )
 
 @Serializable

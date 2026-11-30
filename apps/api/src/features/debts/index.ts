@@ -8,4 +8,7 @@ export {
   listTransactions,
   confirmReceived,
   undoReceived,
+  lockGroup,
+  afterBillRevised,
+  formatVnd,
 } from './payments';

@@ -12,6 +12,7 @@ type ReceiptRow = {
   totalFee: bigint;
   totalAmount: bigint;
   items: { itemName: string; quantity: number; unitPrice: bigint }[];
+  previousBillId?: string | null;
 };
 
 function normalized(value: string | null) {
@@ -85,7 +86,8 @@ export async function duplicateReceiptCandidates(
   };
   const others = await tx.bill.findMany({
     where: {
-      id: { not: bill.id },
+      // A revision never duplicates the bill it replaces.
+      id: { notIn: bill.previousBillId ? [bill.id, bill.previousBillId] : [bill.id] },
       plan: { groupId },
       status: 'CONFIRMED',
       OR: [
