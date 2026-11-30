@@ -103,6 +103,10 @@ The mock returns synthetic items, **not** OCR results. AWS: `STORAGE_DRIVER=s3`,
 `BEDROCK_MODEL_ID=global.amazon.nova-2-lite-v1:0`. AWS SDK uses the server's default
 credential chain (Amplify compute role in production). Never configure AWS credentials on mobile.
 
+OpenAI: `AI_PROVIDER=openai`, `OPENAI_API_KEY` (API process only) and optionally `OPENAI_MODEL`
+(default `gpt-4.1-mini`). The same prompt, forced `read_menu` function call and Zod validation apply;
+images are sent inline as data URLs with `store: false`.
+
 Nova 2 Lite is invoked using Converse with forced tool calling and Zod validation (not native
 Bedrock structured output). The versioned system prompt in `prompt.ts` defines image traversal,
 Vietnamese naming, printed price units, combo handling, size surcharges, topping scope, exact

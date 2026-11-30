@@ -204,3 +204,52 @@ describe('menu AI adapter', () => {
     await expect(readMenu([])).rejects.toMatchObject({ code: 'ai_unavailable' });
   });
 });
+
+describe('menu AI on OpenAI', () => {
+  function openAi(body: unknown, status = 200) {
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status }));
+    vi.stubGlobal('fetch', fetch);
+    return fetch;
+  }
+  const call = (input: unknown) => ({
+    status: 'completed',
+    output: [{ type: 'function_call', name: 'read_menu', arguments: JSON.stringify(input) }],
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('sends the menu prompt and images, then validates like Bedrock', async () => {
+    vi.stubEnv('AI_PROVIDER', 'openai');
+    vi.stubEnv('OPENAI_API_KEY', 'test-key');
+    const fetch = openAi(
+      call({
+        merchantName: null,
+        items: [{ name: 'Cà phê sữa', description: null, basePrice: '29000', options: [] }],
+      }),
+    );
+    const bytes = Buffer.from([0xff, 0xd8, 0xff]);
+    const result = await readMenu([{ mime: 'image/jpeg', bytes }]);
+    expect(result).toMatchObject({ provider: 'openai', items: [{ name: 'Cà phê sữa', basePrice: 29000 }] });
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(body.instructions).toBe(menuExtractionPrompt);
+    expect(body.tool_choice).toEqual({ type: 'function', name: 'read_menu' });
+    expect(body.input[0].content[0]).toEqual({
+      type: 'input_image',
+      image_url: 'data:image/jpeg;base64,' + bytes.toString('base64'),
+      detail: 'auto',
+    });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('maps malformed output to menu_unreadable and provider errors to ai_unavailable', async () => {
+    vi.stubEnv('AI_PROVIDER', 'openai');
+    vi.stubEnv('OPENAI_API_KEY', 'test-key');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    openAi({ status: 'completed', output: [] });
+    await expect(readMenu([])).rejects.toMatchObject({ code: 'menu_unreadable' });
+    openAi(call({ merchantName: null, items: [{ name: 'X', basePrice: '29k', options: [] }] }));
+    await expect(readMenu([])).rejects.toMatchObject({ code: 'menu_unreadable' });
+    openAi({ error: { message: 'secret detail' } }, 500);
+    await expect(readMenu([])).rejects.toMatchObject({ status: 503, code: 'ai_unavailable' });
+  });
+});

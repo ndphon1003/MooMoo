@@ -1,6 +1,7 @@
 import { BedrockRuntimeClient, ConverseCommand, type ContentBlock } from '@aws-sdk/client-bedrock-runtime';
 import { z } from 'zod';
 import { HttpError } from '@/lib/http';
+import { openAiImage, openAiToolCall } from '@/lib/openai';
 import type { StoredImage } from '@/lib/storage';
 import { menuExtractionPrompt } from './prompt';
 import { aiOutputSchema, itemSchema, validateItem } from './schema';
@@ -167,12 +168,41 @@ class BedrockMenuReader implements MenuReader {
   }
 }
 
+class OpenAiMenuReader implements MenuReader {
+  async readMenu(images: StoredImage[]) {
+    try {
+      return await openAiToolCall({
+        name: 'read_menu',
+        description: 'Trích xuất tên món tiếng Việt, mô tả, giá VND và tùy chọn từ menu',
+        instructions: menuExtractionPrompt,
+        schema: aiOutputSchema,
+        content: [
+          ...images.map(openAiImage),
+          {
+            type: 'input_text',
+            text: 'Đọc toàn bộ ảnh và gọi read_menu đúng một lần theo system prompt và schema.',
+          },
+        ],
+        signal: AbortSignal.timeout(inferenceTimeoutMs),
+        maxOutputTokens: maxOutputTokens,
+      });
+    } catch (error) {
+      if (error instanceof HttpError && error.code === 'invalid_ai_output') {
+        throw new HttpError(422, 'menu_unreadable', 'Could not read menu; try another image or enter text');
+      }
+      throw new HttpError(503, 'ai_unavailable', 'Menu AI is unavailable; try again or enter text');
+    }
+  }
+}
+
+const readers = { mock: MockMenuReader, bedrock: BedrockMenuReader, openai: OpenAiMenuReader } as const;
+
 export async function readMenu(images: StoredImage[]) {
   const provider = process.env.AI_PROVIDER ?? 'bedrock';
-  if (provider !== 'mock' && provider !== 'bedrock') {
+  if (!Object.hasOwn(readers, provider)) {
     throw new HttpError(503, 'ai_unavailable', 'Menu AI is not configured');
   }
-  const reader = provider === 'mock' ? new MockMenuReader() : new BedrockMenuReader();
+  const reader = new readers[provider as keyof typeof readers]();
   const parsed = aiOutputSchema.safeParse(normalizeAIOutput(await reader.readMenu(images)));
   if (!parsed.success) {
     logInvalidOutput(parsed.error);

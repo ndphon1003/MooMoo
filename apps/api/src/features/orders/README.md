@@ -32,7 +32,7 @@ toppings, so none are invented.
 No hard-coded database UUIDs, no real chat, no fake plan messages, no database writes.
 The result contains testMode:true, persisted:false, menuIds, messages, lines, ambiguities and subtotal.
 Synthetic IDs are not foreign keys; they are only returned in the preview.
-With AI_PROVIDER=mock the fixture runs without AWS; bedrock calls the configured model.
+With AI_PROVIDER=mock the fixture runs without AWS; bedrock or openai (`OPENAI_API_KEY`, `OPENAI_MODEL`) calls the configured model with the same draft, review and repair passes, after the group AI consent check.
 Test mode is rejected in NODE_ENV=production. It does not make the other endpoints fake:
 those still use real persisted orders and ordinary authorization.
 

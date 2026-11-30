@@ -310,3 +310,73 @@ describe('Bedrock order review', () => {
     },
   );
 });
+
+describe('OpenAI order review', () => {
+  function openAiResponses(...calls: [string, unknown][]) {
+    const fetch = vi.fn();
+    for (const [name, input] of calls) {
+      fetch.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            status: 'completed',
+            output: [{ type: 'function_call', name, arguments: JSON.stringify(input) }],
+          }),
+        ),
+      );
+    }
+    vi.stubGlobal('fetch', fetch);
+    return fetch;
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('runs the same draft and review passes and returns the reviewed order', async () => {
+    vi.stubEnv('AI_PROVIDER', 'openai');
+    vi.stubEnv('OPENAI_API_KEY', 'test-key');
+    const { data, expected, reviewed } = scenario();
+    const fetch = openAiResponses(['build_order', expected], ['review_order', reviewed]);
+    const beforeInference = vi.fn().mockResolvedValue(undefined);
+    await expect(buildOrder(data, beforeInference)).resolves.toEqual({
+      provider: 'openai',
+      output: expected,
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(beforeInference).toHaveBeenCalledTimes(2);
+    const [first, second] = fetch.mock.calls.map((call) => JSON.parse(call[1].body));
+    expect(first.tool_choice).toEqual({ type: 'function', name: 'build_order' });
+    expect(second.tool_choice).toEqual({ type: 'function', name: 'review_order' });
+    expect(JSON.parse(second.input[0].content[0].text)).toHaveProperty('proposedOrder');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('reconstructs from the input when the OpenAI draft is malformed', async () => {
+    vi.stubEnv('AI_PROVIDER', 'openai');
+    vi.stubEnv('OPENAI_API_KEY', 'test-key');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { data, expected, reviewed } = scenario();
+    const fetch = openAiResponses(['wrong_tool', {}], ['review_order', reviewed]);
+    await expect(buildOrder(data)).resolves.toEqual({ provider: 'openai', output: expected });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops before calling OpenAI when the consent check fails', async () => {
+    vi.stubEnv('AI_PROVIDER', 'openai');
+    vi.stubEnv('OPENAI_API_KEY', 'test-key');
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const { HttpError } = await import('@/lib/http');
+    const beforeInference = vi.fn().mockRejectedValue(new HttpError(403, 'ai_consent_required', 'denied'));
+    await expect(buildOrder(scenario().data, beforeInference)).rejects.toMatchObject({
+      code: 'ai_consent_required',
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('reports an OpenAI outage without falling back', async () => {
+    vi.stubEnv('AI_PROVIDER', 'openai');
+    vi.stubEnv('OPENAI_API_KEY', 'test-key');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('detail', { status: 500 })));
+    await expect(buildOrder(scenario().data)).rejects.toMatchObject({ status: 503, code: 'ai_unavailable' });
+  });
+});

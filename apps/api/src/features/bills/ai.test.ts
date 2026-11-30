@@ -173,3 +173,70 @@ describe('bill AI adapter', () => {
     expect(command.messages[0].content[0].text).not.toContain('private-member');
   });
 });
+
+describe('bill AI on OpenAI', () => {
+  function openAi(name: string, input: unknown) {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          status: 'completed',
+          output: [{ type: 'function_call', name, arguments: JSON.stringify(input) }],
+        }),
+      ),
+    );
+    vi.stubGlobal('fetch', fetch);
+    return fetch;
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('reads a receipt image with the extraction prompt and completes it', async () => {
+    vi.stubEnv('AI_PROVIDER', 'openai');
+    vi.stubEnv('OPENAI_API_KEY', 'test-key');
+    const fetch = openAi('read_bill', { ...receipt, totalFee: null });
+    expect(await readReceipt(image)).toEqual(receipt);
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(body.instructions).toBe(billExtractionPrompt);
+    expect(body.tool_choice).toEqual({ type: 'function', name: 'read_bill' });
+    expect(body.input[0].content[0].image_url).toBe(
+      'data:image/jpeg;base64,' + image.bytes.toString('base64'),
+    );
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('rejects schema-invalid output and hides provider failures', async () => {
+    vi.stubEnv('AI_PROVIDER', 'openai');
+    vi.stubEnv('OPENAI_API_KEY', 'test-key');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    openAi('read_bill', { ...receipt, subtotal: '90k' });
+    await expect(readReceipt(image)).rejects.toMatchObject({ code: 'bill_ai_invalid' });
+    openAi('wrong_tool', receipt);
+    await expect(readReceipt(image)).rejects.toMatchObject({ code: 'bill_ai_invalid' });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('detail', { status: 429 })));
+    await expect(readReceipt(image)).rejects.toMatchObject({ status: 503, code: 'ai_unavailable' });
+  });
+
+  it('matches with text only and without member identities', async () => {
+    vi.stubEnv('AI_PROVIDER', 'openai');
+    vi.stubEnv('OPENAI_API_KEY', 'test-key');
+    const id = '00000000-0000-4000-8000-000000000001';
+    const suggestions = { suggestions: [{ billIndex: 0, orderItemIds: [id] }] };
+    const fetch = openAi('match_bill', suggestions);
+    const result = await suggestReceiptMatches(receipt, [
+      {
+        id,
+        memberId: 'private-member',
+        itemName: 'Cà phê mẫu',
+        quantity: 1,
+        remaining: 1,
+        unitPrice: 40000n,
+      },
+    ]);
+    expect(result).toEqual(suggestions.suggestions);
+    const body = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(body.instructions).toBe(billReconciliationPrompt);
+    expect(body.input[0].content).toHaveLength(1);
+    expect(body.input[0].content[0].type).toBe('input_text');
+    expect(body.input[0].content[0].text).not.toContain('private-member');
+  });
+});
