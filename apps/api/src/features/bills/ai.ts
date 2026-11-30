@@ -6,6 +6,7 @@ import type { StoredImage } from '@/lib/storage';
 import { assertCredentialFree } from '@/features/orders';
 import { aiReceiptSchema, suggestionsSchema, type Receipt } from './schema';
 import { completeReceipt } from './complete-receipt';
+import { normalizeReceiptOutput, normalizeSuggestions } from './normalize';
 import { billExtractionPrompt, billReconciliationPrompt } from './prompt';
 import { mockSuggestions, type ExpectedItem } from './reconcile';
 
@@ -24,6 +25,7 @@ async function invokeOpenAi<T>(
   prompt: string,
   content: OpenAiContent[],
   schema: z.ZodType<T>,
+  normalize: (value: unknown) => unknown,
 ) {
   let raw: unknown;
   try {
@@ -40,7 +42,7 @@ async function invokeOpenAi<T>(
     if (error instanceof HttpError && error.code === 'invalid_ai_output') invalidBill();
     throw new HttpError(503, 'ai_unavailable', 'Bill AI is unavailable; retry or enter manually');
   }
-  const result = schema.safeParse(raw);
+  const result = schema.safeParse(normalize(raw));
   if (!result.success) invalidBill();
   assertCredentialFree(result.data);
   return result.data;
@@ -51,6 +53,7 @@ async function invokeBedrock<T>(
   prompt: string,
   content: ContentBlock[],
   schema: z.ZodType<T>,
+  normalize: (value: unknown) => unknown,
 ) {
   const client = new BedrockRuntimeClient({
     region: process.env.APP_REGION ?? 'ap-southeast-1',
@@ -80,7 +83,7 @@ async function invokeBedrock<T>(
     );
     const calls = response.output?.message?.content?.filter((block) => block.toolUse);
     const call = calls?.[0]?.toolUse;
-    const result = schema.safeParse(call?.input);
+    const result = schema.safeParse(normalize(call?.input));
     if (response.stopReason !== 'tool_use' || calls?.length !== 1 || call?.name !== name || !result.success) {
       invalidBill();
     }
@@ -125,6 +128,7 @@ export async function readReceipt(image: StoredImage): Promise<Receipt> {
       billExtractionPrompt,
       [openAiImage(image), { type: 'input_text', text: instruction }],
       aiReceiptSchema,
+      normalizeReceiptOutput,
     );
     return completeReceipt(extracted);
   }
@@ -141,6 +145,7 @@ export async function readReceipt(image: StoredImage): Promise<Receipt> {
       { text: instruction },
     ],
     aiReceiptSchema,
+    normalizeReceiptOutput,
   );
   return completeReceipt(extracted);
 }
@@ -173,7 +178,14 @@ export async function suggestReceiptMatches(receipt: Receipt, order: ExpectedIte
           billReconciliationPrompt,
           [{ type: 'input_text', text }],
           suggestionsSchema,
+          normalizeSuggestions,
         )
-      : await invokeBedrock('match_bill', billReconciliationPrompt, [{ text }], suggestionsSchema);
+      : await invokeBedrock(
+          'match_bill',
+          billReconciliationPrompt,
+          [{ text }],
+          suggestionsSchema,
+          normalizeSuggestions,
+        );
   return result.suggestions;
 }

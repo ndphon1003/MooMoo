@@ -4,7 +4,7 @@ import { HttpError } from '@/lib/http';
 import { openAiImage, openAiToolCall } from '@/lib/openai';
 import type { StoredImage } from '@/lib/storage';
 import { menuExtractionPrompt } from './prompt';
-import { aiOutputSchema, itemSchema, validateItem } from './schema';
+import { aiOutputSchema, itemSchema, name, optionKey, validateItem } from './schema';
 
 const defaultModelId = 'global.amazon.nova-2-lite-v1:0';
 const maxOutputTokens = 10_000;
@@ -54,28 +54,72 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-// Accept exact integer strings from the model, not currency labels, fractions or guessed units.
+const optionTypes = ['SIZE', 'TOPPING', 'CUSTOMIZATION'] as const;
+const optionalName = name.nullable().catch(null);
+const shortDescription = z.string().normalize('NFC').max(1000).nullable();
+
+// Accept a price only when it reads as one exact VND amount: 45000, "45000", "45.000", "45.000đ", "45,000 VND".
+// Units that change the amount ("45k") and bare thousands ("45" on a "đơn vị 1.000 VND" menu) stay rejected.
 function normalizePrice(value: unknown): unknown {
-  return typeof value === 'string' && /^-?\d{1,10}$/.test(value.trim()) ? Number(value) : value;
+  if (typeof value !== 'string') return value;
+  const match = /^(-?)(\d{1,3}(?:[.,]\d{3})+|\d{1,10})\s*(?:đ|₫|vnd|vnđ)?$/i.exec(value.trim());
+  return match ? Number(match[1] + match[2].replace(/[.,]/g, '')) : value;
+}
+
+function normalizeOptionType(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  const upper = value.trim().toUpperCase();
+  return optionTypes.find((type) => type === upper) ?? value;
 }
 
 function normalizeOption(option: unknown): unknown {
   if (!isRecord(option)) return option;
-  return { ...option, additionalPrice: normalizePrice(option.additionalPrice) };
+  return {
+    optionType: normalizeOptionType(option.optionType),
+    name: option.name,
+    additionalPrice: normalizePrice(option.additionalPrice),
+  };
 }
 
+function normalizeDescription(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const text = value.normalize('NFC').replace(/\s+/gu, ' ').trim();
+  if (!text) return null;
+  return [...text].slice(0, 1000).join('');
+}
+
+// Keep one copy of an option repeated with the same type, name and price. A repeat with a
+// different price is a real conflict and is left for validation to reject.
+function dedupeOptions(options: unknown[]): unknown[] {
+  const seen = new Set<string>();
+  return options.filter((option) => {
+    if (!isRecord(option) || typeof option.name !== 'string' || typeof option.optionType !== 'string')
+      return true;
+    const key =
+      optionKey({ optionType: option.optionType, name: option.name }) + ':' + String(option.additionalPrice);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+// Repair only what has one certain meaning. Unknown fields are dropped; prices and names are never guessed.
 function normalizeAIOutput(value: unknown): unknown {
   if (!isRecord(value) || !Array.isArray(value.items)) return value;
   return {
-    ...value,
-    merchantName: value.merchantName ?? null,
+    merchantName: optionalName.parse(value.merchantName ?? null),
     items: value.items.map((item: unknown) => {
       if (!isRecord(item)) return item;
       return {
-        ...item,
-        description: item.description ?? null,
+        name: item.name,
+        description: shortDescription.safeParse(normalizeDescription(item.description)).data ?? null,
         basePrice: normalizePrice(item.basePrice),
-        options: Array.isArray(item.options) ? item.options.map(normalizeOption) : item.options,
+        options:
+          item.options === undefined || item.options === null
+            ? []
+            : Array.isArray(item.options)
+              ? dedupeOptions(item.options.map(normalizeOption))
+              : item.options,
       };
     }),
   };
