@@ -105,6 +105,7 @@ internal fun BillsTab(
     canAddBill: Boolean,
     showSampleBill: Boolean,
     onConfirmed: () -> Unit,
+    onRequestPayment: () -> Unit,
 ) {
     val vm: BillsViewModel = viewModel(key = "bills-$planId") { BillsViewModel(repository, payments, groupId, planId, onConfirmed) }
     val state by vm.state.collectAsStateWithLifecycle()
@@ -148,7 +149,7 @@ internal fun BillsTab(
             )
         }
         if (state.reading == null) {
-            BottomAction(selected, state, enabled, vm, onAdd = { vm.clearError(); addingBill = true })
+            BottomAction(selected, state, enabled, myMemberId, vm, onAdd = { vm.clearError(); addingBill = true }, onRequestPayment)
         }
     }
     if (addingBill && enabled && orderId != null) {
@@ -178,9 +179,33 @@ internal fun BillsTab(
 }
 
 @Composable
-private fun BottomAction(selected: PlanBill?, state: BillsState, enabled: Boolean, vm: BillsViewModel, onAdd: () -> Unit) {
+private fun BottomAction(
+    selected: PlanBill?,
+    state: BillsState,
+    enabled: Boolean,
+    myMemberId: String?,
+    vm: BillsViewModel,
+    onAdd: () -> Unit,
+    onRequestPayment: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
-    if (selected?.isConfirmed == true) return
+    if (selected?.isConfirmed == true) {
+        // Screen 18: the payer asks members who still owe for this bill (opens the PM-01 sheet, #222).
+        val owing = selected.splits.any { it.owes && !it.paid }
+        if (myMemberId == null || myMemberId != selected.paidByMemberId || !owing) return
+        Surface(color = colors.surface, shadowElevation = 3.dp) {
+            Button(
+                onClick = onRequestPayment,
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp).heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                MooIcon(MooGlyph.Bell, colors.onPrimary, 20.dp)
+                Text("Gửi yêu cầu thanh toán", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleMedium)
+            }
+        }
+        return
+    }
     if (selected != null && !enabled) return
     Surface(color = colors.surface, shadowElevation = 3.dp) {
         val modifier = Modifier.fillMaxWidth().navigationBarsPadding()
