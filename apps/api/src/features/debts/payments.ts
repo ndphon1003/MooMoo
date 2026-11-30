@@ -48,9 +48,14 @@ export function formatVnd(amount: bigint) {
   return amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ' ₫';
 }
 
-type Split = { id: string; payer: string; receiver: string; outstanding: bigint };
+/**
+ * One split seen as a debt from `payer` to `receiver`. A split whose member paid more than a revised
+ * share (negative outstanding) is a `refund`: the bill payer owes that member the difference, and
+ * settling it writes REFUND rows on the split.
+ */
+type Split = { id: string; payer: string; receiver: string; outstanding: bigint; refund: boolean };
 
-/** Current unpaid splits between two members, oldest bill first. */
+/** Current unsettled splits between two members, oldest bill first. */
 async function pairSplits(tx: Tx, groupId: string, a: string, b: string): Promise<Split[]> {
   const rows = await tx.$queryRaw<
     {
@@ -63,16 +68,27 @@ async function pairSplits(tx: Tx, groupId: string, a: string, b: string): Promis
     SELECT o.bill_split_id, o.payer_member_id, o.receiver_member_id, o.outstanding_amount
     FROM v_outstanding_debts o
     JOIN bills b ON b.id = o.bill_id
-    WHERE o.group_id = ${groupId}::uuid AND o.outstanding_amount > 0
+    WHERE o.group_id = ${groupId}::uuid AND o.outstanding_amount <> 0
       AND ((o.payer_member_id = ${a}::uuid AND o.receiver_member_id = ${b}::uuid)
         OR (o.payer_member_id = ${b}::uuid AND o.receiver_member_id = ${a}::uuid))
     ORDER BY b.confirmed_at NULLS LAST, b.created_at, o.bill_split_id`);
-  return rows.map((r) => ({
-    id: r.bill_split_id,
-    payer: r.payer_member_id,
-    receiver: r.receiver_member_id,
-    outstanding: r.outstanding_amount,
-  }));
+  return rows.map((r) =>
+    r.outstanding_amount > 0n
+      ? {
+          id: r.bill_split_id,
+          payer: r.payer_member_id,
+          receiver: r.receiver_member_id,
+          outstanding: r.outstanding_amount,
+          refund: false,
+        }
+      : {
+          id: r.bill_split_id,
+          payer: r.receiver_member_id,
+          receiver: r.payer_member_id,
+          outstanding: -r.outstanding_amount,
+          refund: true,
+        },
+  );
 }
 
 /** What `payer` still owes `receiver` after netting both directions (0 if nothing). */
@@ -86,7 +102,7 @@ async function netDebt(tx: Tx, groupId: string, payer: string, receiver: string)
 }
 
 /** Serializes every money movement in one group so balances are read and written consistently. */
-async function lockGroup(tx: Tx, groupId: string) {
+export async function lockGroup(tx: Tx, groupId: string) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'payments:' + groupId}, 0))`;
 }
 
@@ -130,7 +146,7 @@ async function settle(
     rows.push({
       transactionId: input.transactionId,
       billSplitId: split.id,
-      type,
+      type: split.refund ? 'REFUND' : type,
       amount,
       nettingBatchId: batch ?? null,
       idempotencyKey: `${input.transactionId}:${rows.length}`,
@@ -151,7 +167,7 @@ async function settle(
 }
 
 /** PENDING requests whose debt changed or expired are no longer valid; paid ones become SETTLED. */
-async function refreshRequests(tx: Tx, groupId: string) {
+export async function refreshRequests(tx: Tx, groupId: string) {
   const open = await tx.paymentRequest.findMany({ where: { groupId, status: 'PENDING' } });
   for (const request of open) {
     const net = await netDebt(tx, groupId, request.payerMemberId, request.receiverMemberId);
@@ -170,7 +186,7 @@ async function groupMember(tx: Tx, groupId: string, memberId: string) {
   return member;
 }
 
-async function postSystem(
+export async function postSystem(
   tx: Tx,
   groupId: string,
   content: string,
@@ -577,4 +593,16 @@ export async function undoReceived(userId: string, groupId: string, transactionI
       }),
     );
   });
+}
+
+/**
+ * DB-04: called inside the transaction that confirms a revised bill. Serializes with payments,
+ * expires payment requests whose amount changed and tells the group what happened.
+ */
+export async function afterBillRevised(
+  tx: Tx,
+  input: { groupId: string; planId: string; content: string; metadata: Prisma.InputJsonObject },
+) {
+  await refreshRequests(tx, input.groupId);
+  await postSystem(tx, input.groupId, input.content, input.metadata, input.planId);
 }

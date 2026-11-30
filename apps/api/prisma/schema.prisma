@@ -832,9 +832,9 @@ model PaymentSettlement {
   id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   transactionId     String?  @map("transaction_id") @db.Uuid
   billSplitId       String   @map("bill_split_id") @db.Uuid
-  /// PAYMENT | NETTING | REVERSAL
+  /// PAYMENT | NETTING | REFUND | REVERSAL
   type              String
-  /// đồng, positive; a REVERSAL cancels the row it points at
+  /// đồng, positive; REFUND lowers the settled amount, a REVERSAL cancels the row it points at
   amount            BigInt
   nettingBatchId    String?  @map("netting_batch_id") @db.Uuid
   reversalOfId      String?  @unique @map("reversal_of_id") @db.Uuid

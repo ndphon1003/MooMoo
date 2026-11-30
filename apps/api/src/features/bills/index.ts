@@ -6,6 +6,7 @@ export {
   reconcileBill,
   editBill,
   confirmBill,
+  reviseBill,
   listBills,
   getBill,
   getBillImage,
