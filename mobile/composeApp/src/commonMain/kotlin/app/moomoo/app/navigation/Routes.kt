@@ -45,7 +45,7 @@ sealed interface Route {
     @Serializable data class SourceBill(val groupId: String, val billId: String) : Route
 
     /** 22 Chuyển tiền thành công. */
-    @Serializable data class TransferDone(val paymentId: String) : Route
+    @Serializable data class TransferDone(val groupId: String, val paymentId: String) : Route
 
     /** For developers: the API status check and the list of all POC screens. */
     @Serializable data object DevTools : Route

@@ -55,8 +55,7 @@ import app.moomoo.app.ui.components.MooIcon
 import app.moomoo.app.ui.components.MooIconBadge
 import app.moomoo.app.ui.components.MooTopBar
 import app.moomoo.app.ui.components.PlanProgressSteps
-import app.moomoo.app.ui.components.PlaceholderLink
-import app.moomoo.app.ui.components.PlaceholderSheet
+import app.moomoo.app.feature.payments.PaymentSheets
 import app.moomoo.app.ui.components.RoundButton
 import app.moomoo.app.ui.components.SectionHeader
 import app.moomoo.app.ui.theme.MooMooTheme
@@ -82,7 +81,8 @@ fun GroupScreen(
     onOpenInfo: () -> Unit,
     onOpenDebts: () -> Unit,
     onOpenPlan: (planId: String) -> Unit,
-    onTransferDone: () -> Unit,
+    onTransferDone: (paymentId: String) -> Unit,
+    paymentSheets: PaymentSheets,
     createPlanSheet: @Composable (onDismiss: () -> Unit, onCreated: (String) -> Unit) -> Unit,
     vm: GroupViewModel = viewModel(key = "group-$groupId") { GroupViewModel(groups, groupId) },
 ) {
@@ -143,20 +143,16 @@ fun GroupScreen(
         }
     }
 
-    sheet?.let { open ->
-        PlaceholderSheet(
-            open,
-            onDismiss = { sheet = null },
-            primaryAction =
-                if (open == PocScreen.Transfer) {
-                    PlaceholderLink("Chuyển tiền") {
-                        sheet = null
-                        onTransferDone()
-                    }
-                } else {
-                    null
-                },
-        )
+    when (sheet) {
+        PocScreen.RequestPayment -> paymentSheets.request(group?.name.orEmpty(), null, null, { sheet = null }) {
+            sheet = null
+            vm.load()
+        }
+        PocScreen.Transfer -> paymentSheets.transfer(group?.name.orEmpty(), null, { sheet = null }) { paymentId ->
+            sheet = null
+            onTransferDone(paymentId)
+        }
+        else -> {}
     }
     if (creatingPlan) {
         createPlanSheet({ creatingPlan = false }) { planId ->

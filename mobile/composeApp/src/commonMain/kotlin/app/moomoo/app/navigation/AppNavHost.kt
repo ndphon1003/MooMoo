@@ -34,6 +34,7 @@ import app.moomoo.shared.feature.home.HomeTask
 import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.navigation.compose.currentBackStackEntryAsState
 import app.moomoo.app.feature.payments.TransferDoneScreen
+import app.moomoo.app.feature.payments.paymentSheets
 import app.moomoo.app.feature.plans.GroupChatScreen
 import app.moomoo.app.feature.plans.GroupChatDetails
 import app.moomoo.app.feature.plans.ChatMember
@@ -112,6 +113,7 @@ fun AppNavHost(
             LaunchedEffect(session?.userId) {
                 container.groups.clear()
                 container.homeTasks.clear()
+                container.payments.clear()
                 groupsError = null
                 if (session != null) {
                     try {
@@ -204,7 +206,8 @@ fun AppNavHost(
                 onOpenInfo = { nav.navigate(Route.GroupInfo(groupId)) },
                 onOpenDebts = { nav.navigate(Route.Debts(groupId)) },
                 onOpenPlan = { planId -> nav.navigate(Route.Plan(planId)) },
-                onTransferDone = { nav.navigate(Route.TransferDone(DemoIds.PAYMENT)) },
+                onTransferDone = { paymentId -> nav.navigate(Route.TransferDone(groupId, paymentId)) },
+                paymentSheets = paymentSheets(groupId, container.debts, container.payments, container.profiles),
                 createPlanSheet = { onDismiss, onCreated ->
                     CreatePlanSheet(groupId, container.plans, onDismiss, onCreated)
                 },
@@ -344,7 +347,10 @@ fun AppNavHost(
                 groupId = groupId,
                 groups = container.groups,
                 debts = container.debts,
+                payments = container.payments,
+                paymentSheets = paymentSheets(groupId, container.debts, container.payments, container.profiles),
                 onOpenBill = { billId -> nav.navigate(Route.SourceBill(groupId, billId)) },
+                onTransferDone = { paymentId -> nav.navigate(Route.TransferDone(groupId, paymentId)) },
                 onBack = { nav.popBackStack() },
             )
         }
@@ -353,9 +359,18 @@ fun AppNavHost(
             SourceBillScreen(route.groupId, route.billId, container.debts, onBack = { nav.popBackStack() })
         }
         composable<Route.TransferDone> { entry ->
+            val route = entry.toRoute<Route.TransferDone>()
             TransferDoneScreen(
-                paymentId = entry.toRoute<Route.TransferDone>().paymentId,
-                onDone = { nav.popBackStack<Route.Home>(inclusive = false) },
+                groupId = route.groupId,
+                paymentId = route.paymentId,
+                payments = container.payments,
+                onHome = { nav.popBackStack<Route.Home>(inclusive = false) },
+                // Back to the group page; it reloads balances on resume, so the debt is already updated.
+                onGroup = {
+                    if (!nav.popBackStack(Route.Group(route.groupId), inclusive = false)) {
+                        nav.navigate(Route.Group(route.groupId)) { popUpTo<Route.Home>() }
+                    }
+                },
             )
         }
         composable<Route.DevTools> {
