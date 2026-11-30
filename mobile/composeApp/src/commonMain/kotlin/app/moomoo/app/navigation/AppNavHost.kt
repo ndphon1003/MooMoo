@@ -242,6 +242,8 @@ fun AppNavHost(
                 onBack = { nav.popBackStack() },
                 onOpenPlan = { nav.navigate(Route.Plan(it)) },
                 onOpenDebts = { nav.navigate(Route.Debts(groupId)) },
+                paymentSheets = paymentSheets(groupId, container.debts, container.payments, container.profiles),
+                onTransferDone = { paymentId -> nav.navigate(Route.TransferDone(groupId, paymentId)) },
                 onSwitchAccount = if (canSwitch) { { switching = true } } else null,
                 onNewPlanCard = { groupVm.load() },
                 memberAvatars = {
@@ -314,6 +316,8 @@ fun AppNavHost(
                     nav.navigate(Route.MerchantOrder(route.planId, orderId, planTitle)) { launchSingleTop = true }
                 },
                 onBack = { nav.popBackStack() },
+                paymentSheets = { groupId -> paymentSheets(groupId, container.debts, container.payments, container.profiles) },
+                onTransferDone = { groupId, paymentId -> nav.navigate(Route.TransferDone(groupId, paymentId)) },
             )
             if (switching && isDemo) {
                 SwitchAccountSheet(

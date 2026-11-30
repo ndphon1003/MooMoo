@@ -56,6 +56,7 @@ import app.moomoo.app.ui.components.MooGlyph
 import app.moomoo.app.ui.components.MooIcon
 import app.moomoo.app.ui.components.MooIconBadge
 import app.moomoo.app.ui.components.PlaceholderSheet
+import app.moomoo.app.feature.payments.PaymentSheets
 import app.moomoo.shared.feature.groups.GroupRepository
 import app.moomoo.shared.feature.menus.MenuRepository
 import app.moomoo.shared.feature.menus.PlanMenu
@@ -78,6 +79,8 @@ fun GroupChatScreen(
     onSwitchAccount: (() -> Unit)?,
     onNewPlanCard: () -> Unit,
     memberAvatars: @Composable () -> Unit,
+    paymentSheets: PaymentSheets,
+    onTransferDone: (paymentId: String) -> Unit,
 ) {
     val vm: ChatViewModel = viewModel(key = "group-chat-$groupId") { ChatViewModel(plans, Conversation.Group(groupId)) }
     var createPlan by rememberSaveable { mutableStateOf(false) }
@@ -107,7 +110,28 @@ fun GroupChatScreen(
             onOpenPlan(it)
         })
     }
-    sheet?.let { PlaceholderSheet(it, onDismiss = { sheet = null }) }
+    PaymentSheet(sheet, group?.name.orEmpty(), planId = null, paymentSheets, onClose = { sheet = null }, onTransferDone)
+}
+
+/** Opens screen 19 or 21 for the shortcut the member tapped; [planId] tags requests sent from a plan chat. */
+@Composable
+private fun PaymentSheet(
+    sheet: PocScreen?,
+    groupName: String,
+    planId: String?,
+    paymentSheets: PaymentSheets,
+    onClose: () -> Unit,
+    onTransferDone: (paymentId: String) -> Unit,
+) {
+    when (sheet) {
+        PocScreen.RequestPayment -> paymentSheets.request(groupName, planId, null, onClose, onClose)
+        PocScreen.Transfer -> paymentSheets.transfer(groupName, null, onClose) { paymentId ->
+            onClose()
+            onTransferDone(paymentId)
+        }
+        null -> {}
+        else -> PlaceholderSheet(sheet, onDismiss = onClose)
+    }
 }
 
 @Composable
@@ -126,6 +150,8 @@ fun PlanScreen(
     showSampleMenu: Boolean,
     onOpenMerchant: (orderId: String, planTitle: String) -> Unit,
     onBack: () -> Unit,
+    paymentSheets: (groupId: String) -> PaymentSheets,
+    onTransferDone: (groupId: String, paymentId: String) -> Unit,
 ) {
     val vm: PlanViewModel = viewModel(key = "plan-$planId") { PlanViewModel(plans, orders, menus, groups, planId) }
     val chat: ChatViewModel = viewModel(key = "plan-chat-$planId") { ChatViewModel(plans, Conversation.Plan(planId)) }
@@ -313,7 +339,11 @@ fun PlanScreen(
         val chatState by chat.state.collectAsStateWithLifecycle()
         OrderReviewSheet(state, order, vm, chatState.messages, onDismiss = { reviewingOrder = false })
     }
-    sheet?.let { PlaceholderSheet(it, onDismiss = { sheet = null }) }
+    plan?.let { current ->
+        PaymentSheet(sheet, current.groupName.orEmpty(), planId, paymentSheets(current.groupId), onClose = { sheet = null }) {
+            onTransferDone(current.groupId, it)
+        }
+    }
 }
 
 @Composable

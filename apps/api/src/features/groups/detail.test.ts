@@ -220,6 +220,14 @@ describe('group detail', () => {
     mockDb.groupMember.findMany.mockResolvedValue([{ ...thao, joinedAt: at('08:30') }]);
 
     const group = await getGroup(me.id, groupId);
+    // An undone manual confirmation (all settlements reversed) is not listed as a payment.
+    expect(mockDb.paymentTransaction.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          settlements: { some: { type: { not: 'REVERSAL' }, reversedBy: null } },
+        }),
+      }),
+    );
     expect(group).toMatchObject({
       memberDebts: { 'm-phon': '45000', 'm-thao': '-15000' },
       receivable: '45000',
