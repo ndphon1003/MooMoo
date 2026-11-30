@@ -371,7 +371,11 @@ private fun DebtPairRow(
                         Text(listOfNotNull(bill.planTitle, bill.merchantName).joinToString(" · "),
                             style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                         val day = debtBillDate(bill.confirmedAt)
-                        val prefix = if (bill.offset) "Đối trừ" else "Còn thiếu"
+                        val prefix = when {
+                            bill.offset -> "Đối trừ"
+                            bill.refund -> "Trả lại"
+                            else -> "Còn thiếu"
+                        }
                         Text("${if (day.isNotEmpty()) "Chốt $day · " else ""}$prefix ${(bill.amount.toLongOrNull() ?: 0L).formatVnd()}",
                             style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     }

@@ -74,4 +74,62 @@ BEGIN
   RAISE NOTICE 'debt views OK';
 END $$;
 
+-- Migration 019. A draft revision (bill 4) must not hide bill 3, which is still current.
+INSERT INTO bills (id, plan_id, order_id, paid_by_member_id, source_type, status, version, previous_bill_id, total_amount) VALUES
+  ('00000000-0000-0000-0000-0000000000e4', '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-0000000000a2', 'MANUAL', 'DRAFT', 3, '00000000-0000-0000-0000-0000000000e3', 250000);
+-- C pays the full 100k on bill 3.
+INSERT INTO payment_settlements (bill_split_id, type, amount, idempotency_key, created_by_member_id)
+  SELECT id, 'PAYMENT', 100000, 'k4', '00000000-0000-0000-0000-0000000000a2' FROM bill_splits
+  WHERE bill_id = '00000000-0000-0000-0000-0000000000e3' AND member_id = '00000000-0000-0000-0000-0000000000c2';
+
+DO $$
+DECLARE got text;
+BEGIN
+  SELECT string_agg(concat(right(payer_member_id::text, 2), '>', right(receiver_member_id::text, 2), '=', outstanding_amount), ' ' ORDER BY payer_member_id, receiver_member_id)
+    INTO got FROM v_outstanding_debts;
+  IF got IS DISTINCT FROM 'a2>b2=30000 b2>a2=50000 c2>a2=0' THEN
+    RAISE EXCEPTION 'draft revision: got %', got;
+  END IF;
+END $$;
+
+-- Confirm bill 4: C's share drops to 60k, so A owes C 40k back. B's share stays 90k.
+UPDATE bills SET status = 'SUPERSEDED' WHERE id = '00000000-0000-0000-0000-0000000000e3';
+UPDATE bills SET status = 'CONFIRMED', confirmed_at = now(), confirmed_by_member_id = '00000000-0000-0000-0000-0000000000a2' WHERE id = '00000000-0000-0000-0000-0000000000e4';
+INSERT INTO bill_splits (id, bill_id, member_id, previous_split_id, item_amount, final_amount)
+  SELECT CASE member_id WHEN '00000000-0000-0000-0000-0000000000c2' THEN '00000000-0000-0000-0000-0000000004c1'::uuid ELSE gen_random_uuid() END,
+    '00000000-0000-0000-0000-0000000000e4', member_id, id,
+    CASE member_id WHEN '00000000-0000-0000-0000-0000000000c2' THEN 60000 ELSE final_amount END,
+    CASE member_id WHEN '00000000-0000-0000-0000-0000000000c2' THEN 60000 ELSE final_amount END
+  FROM bill_splits WHERE bill_id = '00000000-0000-0000-0000-0000000000e3';
+
+DO $$
+DECLARE got text;
+BEGIN
+  SELECT string_agg(concat(right(payer_member_id::text, 2), '>', right(receiver_member_id::text, 2), '=', outstanding_amount), ' ' ORDER BY payer_member_id, receiver_member_id)
+    INTO got FROM v_outstanding_debts;
+  IF got IS DISTINCT FROM 'a2>b2=30000 b2>a2=50000 c2>a2=-40000' THEN
+    RAISE EXCEPTION 'overpaid revision: got %', got;
+  END IF;
+  SELECT string_agg(concat(right(payer_member_id::text, 2), '>', right(receiver_member_id::text, 2), '=', net_amount), ' ' ORDER BY payer_member_id, receiver_member_id)
+    INTO got FROM v_net_debts;
+  IF got IS DISTINCT FROM 'a2>c2=40000 b2>a2=20000' THEN
+    RAISE EXCEPTION 'overpaid net: got %', got;
+  END IF;
+END $$;
+
+-- A pays C back: a REFUND row on C's split brings it to zero.
+INSERT INTO payment_settlements (bill_split_id, type, amount, idempotency_key, created_by_member_id) VALUES
+  ('00000000-0000-0000-0000-0000000004c1', 'REFUND', 40000, 'k5', '00000000-0000-0000-0000-0000000000a2');
+
+DO $$
+DECLARE got text;
+BEGIN
+  SELECT string_agg(concat(right(payer_member_id::text, 2), '>', right(receiver_member_id::text, 2), '=', net_amount), ' ' ORDER BY payer_member_id, receiver_member_id)
+    INTO got FROM v_net_debts;
+  IF got IS DISTINCT FROM 'b2>a2=20000' THEN
+    RAISE EXCEPTION 'after refund: got %', got;
+  END IF;
+  RAISE NOTICE 'bill revision views OK';
+END $$;
+
 ROLLBACK;

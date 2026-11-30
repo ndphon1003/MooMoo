@@ -5,6 +5,7 @@ import { badRequest, conflict, HttpError, notFound } from '@/lib/http';
 import { makeImageKey, readFormImage, storage, verifyImage } from '@/lib/storage';
 import { requireGroupMember } from '@/features/users';
 import { assertCredentialFree } from '@/features/orders';
+import { afterBillRevised, formatVnd, lockGroup } from '@/features/debts';
 import { readReceipt, suggestReceiptMatches } from './ai';
 import { billShares, defaultAllocation, discountBreakdown, discountParts, validateAllocation } from './split';
 import { audit, blocking, proposeMatches, type Difference, type ExpectedItem } from './reconcile';
@@ -15,6 +16,7 @@ import {
   createSchema,
   editSchema,
   input,
+  reviseSchema,
   reconcileSchema,
   receiptSchema,
   uuid,
@@ -29,6 +31,7 @@ const include = {
   discrepancies: { orderBy: { id: 'asc' } },
   adjustments: { include: { items: true }, orderBy: { type: 'asc' } },
   splits: { include: { details: { orderBy: { id: 'asc' } } }, orderBy: { memberId: 'asc' } },
+  nextBill: { select: { id: true, status: true, version: true } },
 } as const satisfies Prisma.BillInclude;
 type BillRow = Prisma.BillGetPayload<{ include: typeof include }>;
 const maxBills = 100;
@@ -52,7 +55,8 @@ async function transaction<T>(fn: (tx: Tx) => Promise<T>) {
     throw error;
   }
 }
-async function access(tx: Tx, userId: string, planId: string, write = false) {
+// `revision` writes are allowed after purchases close: revising a bill corrects amounts, it buys nothing.
+async function access(tx: Tx, userId: string, planId: string, write: boolean | 'revision' = false) {
   validId(planId);
   const plan = await tx.plan.findUnique({ where: { id: planId } });
   if (!plan) throw notFound('Plan not found');
@@ -61,8 +65,13 @@ async function access(tx: Tx, userId: string, planId: string, write = false) {
     throw new HttpError(403, 'buyer_required', 'Only the buyer can change bills');
   }
   if (write && plan.status !== 'ACTIVE') throw conflict('Plan is not active');
-  if (write && plan.purchasesClosedAt) throw conflict('Purchases are closed', 'purchases_closed');
+  if (write === true && plan.purchasesClosedAt) throw conflict('Purchases are closed', 'purchases_closed');
   return { plan, member };
+}
+/** Bill writes skip the purchase check in access(); this applies it, except to revisions. */
+function purchasesOpen(plan: { purchasesClosedAt: Date | null }, bill: { previousBillId: string | null }) {
+  if (plan.purchasesClosedAt && !bill.previousBillId)
+    throw conflict('Purchases are closed', 'purchases_closed');
 }
 async function findBill(tx: Tx, planId: string, billId: string) {
   validId(billId);
@@ -107,7 +116,15 @@ async function requireConfirmedOrder(tx: Tx, planId: string, orderId: string) {
   if (!order) throw conflict('A confirmed order in this plan is required', 'confirmed_order_required');
 }
 
-async function orderContext(tx: Tx, planId: string, orderId: string, groupId: string) {
+// `replacing` is the confirmed bill a draft revision replaces: its quantities are free for the revision.
+async function orderContext(
+  tx: Tx,
+  planId: string,
+  orderId: string,
+  groupId: string,
+  replacing?: string | null,
+) {
+  const others = replacing ? { id: { not: replacing } } : {};
   validId(orderId);
   const order = await tx.order.findFirst({
     where: { id: orderId, planId, status: 'CONFIRMED', processingStatus: 'READY' },
@@ -116,12 +133,16 @@ async function orderContext(tx: Tx, planId: string, orderId: string, groupId: st
   if (!order) throw conflict('A confirmed order in this plan is required', 'confirmed_order_required');
   const [already, groupMembers, waived] = await Promise.all([
     tx.billItemMatch.findMany({
-      where: { status: 'CONFIRMED', billItem: { bill: { orderId, status: 'CONFIRMED' } } },
+      where: { status: 'CONFIRMED', billItem: { bill: { orderId, status: 'CONFIRMED', ...others } } },
       select: { orderItemId: true, matchedQuantity: true },
     }),
     tx.groupMember.findMany({ where: { groupId, status: 'ACTIVE' }, select: { id: true } }),
     tx.billDiscrepancy.findMany({
-      where: { bill: { orderId, status: 'CONFIRMED' }, status: 'RESOLVED', unpurchasedQuantity: { gt: 0 } },
+      where: {
+        bill: { orderId, status: 'CONFIRMED', ...others },
+        status: 'RESOLVED',
+        unpurchasedQuantity: { gt: 0 },
+      },
       select: { orderItemId: true, unpurchasedQuantity: true },
     }),
   ]);
@@ -617,8 +638,9 @@ export async function extractBill(userId: string, planId: string, billId: string
 export async function reconcileBill(userId: string, planId: string, billId: string, body: unknown) {
   const { expectedRevision, allocation, overwrite } = input(reconcileSchema, body);
   const prepared = await transaction(async (tx) => {
-    const { plan } = await access(tx, userId, planId, true);
+    const { plan } = await access(tx, userId, planId, 'revision');
     const bill = await findBill(tx, planId, billId);
+    purchasesOpen(plan, bill);
     draft(bill, expectedRevision);
     ready(bill);
     if (bill.reconcileStartedAt && Date.now() - bill.reconcileStartedAt.getTime() < timeout) {
@@ -634,7 +656,7 @@ export async function reconcileBill(userId: string, planId: string, billId: stri
       where: { id: billId },
       data: { reconcileStartedAt: reservation, updatedAt: bill.updatedAt },
     });
-    const context = await orderContext(tx, planId, bill.orderId, plan.groupId);
+    const context = await orderContext(tx, planId, bill.orderId, plan.groupId, bill.previousBillId);
     return {
       reservation,
       receipt: receiptFrom(bill),
@@ -645,8 +667,9 @@ export async function reconcileBill(userId: string, planId: string, billId: stri
   try {
     const suggestions = await suggestReceiptMatches(prepared.receipt, prepared.items);
     return await transaction(async (tx) => {
-      const { plan } = await access(tx, userId, planId, true);
+      const { plan } = await access(tx, userId, planId, 'revision');
       const bill = await findBill(tx, planId, billId);
+      purchasesOpen(plan, bill);
       draft(bill, expectedRevision);
       ready(bill);
       if (
@@ -655,7 +678,7 @@ export async function reconcileBill(userId: string, planId: string, billId: stri
       ) {
         throw conflict('Reconciliation reservation expired', 'bill_ai_running');
       }
-      const context = await orderContext(tx, planId, bill.orderId, plan.groupId);
+      const context = await orderContext(tx, planId, bill.orderId, plan.groupId, bill.previousBillId);
       if (contextRevision(context) !== prepared.contextRevision) {
         throw conflict('Order coverage changed; reconcile again', 'bill_revision_conflict');
       }
@@ -682,13 +705,14 @@ export async function reconcileBill(userId: string, planId: string, billId: stri
 export async function editBill(userId: string, planId: string, billId: string, body: unknown) {
   const { expectedRevision, receipt, matches, allocation } = input(editSchema, body);
   return transaction(async (tx) => {
-    const { plan } = await access(tx, userId, planId, true);
+    const { plan } = await access(tx, userId, planId, 'revision');
     const bill = await findBill(tx, planId, billId);
+    purchasesOpen(plan, bill);
     draft(bill, expectedRevision);
     if (bill.processingStatus === 'PROCESSING' && Date.now() - bill.updatedAt.getTime() < timeout) {
       throw conflict('Bill extraction already running');
     }
-    const context = await orderContext(tx, planId, bill.orderId, plan.groupId);
+    const context = await orderContext(tx, planId, bill.orderId, plan.groupId, bill.previousBillId);
     const previous = allocationFrom(bill);
     if (
       !allocation &&
@@ -728,13 +752,16 @@ export async function confirmBill(userId: string, planId: string, billId: string
       throw new HttpError(403, 'buyer_required', 'Only the buyer can change bills');
     }
     if (bill.status === 'CONFIRMED') return publicBill(bill);
-    await access(tx, userId, planId, true);
+    await access(tx, userId, planId, 'revision');
+    purchasesOpen(plan, bill);
+    // A revision moves money between members: serialize with payments before reading what was paid.
+    if (bill.previousBillId) await lockGroup(tx as Prisma.TransactionClient, plan.groupId);
     draft(bill, expectedRevision);
     ready(bill);
     if (bill.reconcileStartedAt && Date.now() - bill.reconcileStartedAt.getTime() < timeout) {
       throw conflict('Bill reconciliation already running', 'bill_ai_running');
     }
-    const context = await orderContext(tx, planId, bill.orderId, plan.groupId);
+    const context = await orderContext(tx, planId, bill.orderId, plan.groupId, bill.previousBillId);
     if (!context.members.has(bill.paidByMemberId)) {
       throw conflict(
         'Bill payer is no longer active; restore membership or discard bill',
@@ -845,6 +872,8 @@ export async function confirmBill(userId: string, planId: string, billId: string
       where: { billId },
       data: { status: 'CONFIRMED', confirmedByMemberId: member.id },
     });
+    // Before this bill is CONFIRMED, while the view still shows what was paid on the old one.
+    const revised = bill.previousBillId ? await supersede(tx, bill, member.id, plan.groupId) : null;
     const confirmed = await tx.bill.update({
       where: { id: billId },
       data: {
@@ -857,11 +886,132 @@ export async function confirmBill(userId: string, planId: string, billId: string
       },
       include,
     });
+    // Now that the new version counts, expire payment requests for amounts that changed.
+    if (revised) await afterBillRevised(tx as Prisma.TransactionClient, revised);
     await tx.plan.update({
       where: { id: planId },
       data: { updatedAt: new Date(Math.max(Date.now(), plan.updatedAt.getTime() + 1)) },
     });
     return publicBill(confirmed);
+  });
+}
+/**
+ * DB-04: after a revision is confirmed, the bill it replaces becomes SUPERSEDED. Each member's new
+ * share points at their old one (previous_split_id), so money already received carries over and an
+ * overpaid share turns into a debt the other way. A member dropped from the new version who had paid
+ * something keeps a zero share, so that money is owed back instead of disappearing.
+ */
+async function supersede(tx: Tx, bill: BillRow, memberId: string, groupId: string) {
+  const old = await tx.bill.findFirst({
+    where: { id: bill.previousBillId!, planId: bill.planId },
+    include: { splits: true },
+  });
+  if (!old || old.status !== 'CONFIRMED') {
+    throw conflict('The bill this revision replaces is no longer current', 'bill_revision_stale');
+  }
+  const settled = new Map(
+    (
+      await tx.$queryRaw<{ bill_split_id: string; settled_amount: bigint }[]>(
+        Prisma.sql`SELECT bill_split_id, settled_amount FROM v_outstanding_debts WHERE bill_id = ${old.id}::uuid`,
+      )
+    ).map((row) => [row.bill_split_id, row.settled_amount]),
+  );
+  await tx.bill.update({ where: { id: old.id }, data: { status: 'SUPERSEDED' } });
+  for (const previous of old.splits) {
+    const current = bill.splits.find((split) => split.memberId === previous.memberId);
+    if (current) {
+      await tx.billSplit.update({ where: { id: current.id }, data: { previousSplitId: previous.id } });
+    } else if ((settled.get(previous.id) ?? 0n) !== 0n) {
+      await tx.billSplit.create({
+        data: {
+          billId: bill.id,
+          memberId: previous.memberId,
+          previousSplitId: previous.id,
+          itemAmount: 0n,
+          finalAmount: 0n,
+        },
+      });
+    }
+  }
+  const actor = await tx.groupMember.findUnique({
+    where: { id: memberId },
+    select: { user: { select: { displayName: true } } },
+  });
+  const name = bill.merchantName ?? 'hóa đơn';
+  const totals =
+    old.totalAmount === bill.totalAmount
+      ? `tổng vẫn ${formatVnd(bill.totalAmount)}`
+      : `tổng ${formatVnd(old.totalAmount)} → ${formatVnd(bill.totalAmount)}`;
+  return {
+    groupId,
+    planId: bill.planId,
+    content: `${actor?.user.displayName ?? 'Người trả'} đã sửa ${name} (lần ${bill.version}), ${totals}. Công nợ đã được tính lại, giữ nguyên số tiền đã trả.`,
+    metadata: { kind: 'BILL_REVISED', billId: bill.id, previousBillId: old.id, version: bill.version },
+  };
+}
+
+/**
+ * DB-04: "Sửa bill" on a confirmed bill. Creates a draft copy (same receipt, assignments and discount
+ * choice) that goes through the usual review and confirm. The confirmed bill stays current until then.
+ * Calling again for a bill that already has an open revision returns that draft.
+ */
+export async function reviseBill(userId: string, planId: string, billId: string, body: unknown) {
+  const { expectedRevision, requestId } = input(reviseSchema, body);
+  return transaction(async (tx) => {
+    const { plan } = await access(tx, userId, planId, 'revision');
+    const bill = await findBill(tx, planId, billId);
+    if (bill.nextBill?.status === 'DRAFT') {
+      return publicBill(await findBill(tx, planId, bill.nextBill.id));
+    }
+    if (bill.status !== 'CONFIRMED')
+      throw conflict('Only confirmed bills can be revised', 'bill_not_confirmed');
+    if (expectedRevision !== bill.updatedAt.toISOString()) {
+      throw conflict('Bill revision changed; refresh before editing', 'bill_revision_conflict');
+    }
+    if (await tx.bill.findUnique({ where: { id: requestId }, select: { id: true } })) {
+      throw conflict('Request ID already used', 'bill_request_conflict');
+    }
+    await capacity(tx, planId);
+    const created = await tx.bill.create({
+      data: {
+        id: requestId,
+        planId,
+        orderId: bill.orderId,
+        paidByMemberId: bill.paidByMemberId,
+        sourceType: bill.sourceType,
+        imageKey: bill.imageKey,
+        previousBillId: bill.id,
+        version: bill.version + 1,
+      },
+      include,
+    });
+    // Keep when the bill was paid: a revision corrects it, it is not a new purchase.
+    const paidAt = bill.purchasedAt ?? bill.confirmedAt;
+    const receipt = { ...receiptFrom(bill), purchasedAt: paidAt?.toISOString() ?? null };
+    const saved = await saveReceipt(tx, created, receipt);
+    const context = await orderContext(tx, planId, bill.orderId, plan.groupId, bill.id);
+    const draftBill = await saveReconciliation(
+      tx,
+      saved,
+      receipt,
+      context,
+      matchesFrom(bill),
+      allocationFrom(bill),
+    );
+    // Carry the reasons given last time to the same differences, so an unchanged bill needs no new answers.
+    const reasons = new Map(
+      bill.discrepancies.map((row) => [
+        JSON.stringify([row.orderItemId, row.type, row.expectedValue, row.actualValue]),
+        row.resolution,
+      ]),
+    );
+    for (const row of draftBill.discrepancies) {
+      const reason = reasons.get(
+        JSON.stringify([row.orderItemId, row.type, row.expectedValue, row.actualValue]),
+      );
+      if (reason) await tx.billDiscrepancy.update({ where: { id: row.id }, data: { resolution: reason } });
+    }
+    return publicBill(await findBill(tx, planId, created.id));
   });
 }
 async function removeDiscardedImage(imageKey: string | null) {
@@ -888,7 +1038,8 @@ export async function discardBill(userId: string, planId: string, billId: string
     ) {
       return bill.imageKey;
     }
-    await access(tx, userId, planId, true);
+    await access(tx, userId, planId, 'revision');
+    purchasesOpen(plan, bill);
     draft(bill, expectedRevision);
     await clearSplit(tx, billId);
     await tx.billDiscrepancy.deleteMany({ where: { billId } });
@@ -896,17 +1047,28 @@ export async function discardBill(userId: string, planId: string, billId: string
     await tx.billItem.deleteMany({ where: { billId } });
     await tx.bill.update({
       where: { id: billId },
-      data: { status: 'DISCARDED', reconcileStartedAt: null, updatedAt: nextRevision(bill) },
+      // Free previous_bill_id (unique) so the confirmed bill can be revised again.
+      data: {
+        status: 'DISCARDED',
+        previousBillId: null,
+        reconcileStartedAt: null,
+        updatedAt: nextRevision(bill),
+      },
     });
     return bill.imageKey;
   });
-  const cleaned = await removeDiscardedImage(imageKey);
+  // Revisions share the receipt image with the bill they revise; keep it while any version uses it.
+  const shared =
+    imageKey &&
+    (await db.bill.count({ where: { imageKey, id: { not: billId }, status: { not: 'DISCARDED' } } }));
+  const cleaned = shared ? true : await removeDiscardedImage(imageKey);
   return { discarded: true, cleanupPending: !cleaned };
 }
 export async function listBills(userId: string, planId: string) {
   await access(db, userId, planId);
   const bills = await db.bill.findMany({
-    where: { planId, status: { not: 'DISCARDED' } },
+    // Older versions of a revised bill stay readable by ID but leave the list.
+    where: { planId, status: { notIn: ['DISCARDED', 'SUPERSEDED'] } },
     include,
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
   });

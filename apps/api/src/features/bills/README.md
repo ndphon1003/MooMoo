@@ -12,6 +12,7 @@ The bill and split schema (migrations 006 and 007) is reused; migration 016 adds
 | POST   | /:billId/reconcile                          | AI matching, adjustment allocation and split preview                  |
 | PATCH  | /:billId                                    | Replace draft receipt, assignments and recalculate split              |
 | POST   | /:billId/confirm                            | Review and confirm                                                    |
+| POST   | /:billId/revise                             | Start a new draft version of a confirmed bill (DB-04)                 |
 | GET    | /                                           | List plan receipts                                                    |
 | GET    | /:billId                                    | Receipt details                                                       |
 | GET    | /:billId/image                              | Authorized original image                                             |
@@ -76,9 +77,7 @@ indices. Blocking discrepancies produce no splits. GET returns splits, adjustmen
 Confirm requires the stored split to equal recalculated amounts; it confirms adjustments and the bill
 atomically. Debt views exclude draft bills and the payer's own share.
 
-Confirmed bills are immutable in this implementation. Historical receipts and source images are
-readable, but post-confirmation correction/revision, payment
-and Mobile integration are not implemented here. AI_PROVIDER=mock returns a fixed development
+Confirmed financial rows are never changed in place. To correct a confirmed bill, revise it (DB-04, below). AI_PROVIDER=mock returns a fixed development
 receipt and simulated exact-name/variant suggestions, not real AI; production requires a real provider (`bedrock`, or `openai` with `OPENAI_API_KEY` and optional `OPENAI_MODEL`).
 
 ### Lifecycle and safeguards (migration 016)
@@ -120,6 +119,23 @@ receipt and simulated exact-name/variant suggestions, not real AI; production re
 - Confirmation revalidates split explanation totals and aggregate adjustment amounts. Duplicate candidate retrieval filters out rows that cannot share checksum, identity or receipt totals; large group histories still need indexed fingerprints and pagination.
 
 - GET /:billId on a confirmed bill adds settledAmount and outstandingAmount to each split (from v_outstanding_debts), so screen 18 can show who has paid. Both are null for the payer's own share and for drafts.
+
+### Revising a confirmed bill (DB-04, migration 019)
+
+- POST /:billId/revise with expectedRevision (the confirmed bill's revision) and a client requestId creates a DRAFT
+  copy: same receipt, image, assignments and discount choice, previousBillId set and version + 1. Reasons given for
+  the old bill's differences are copied to matching new ones as `resolution`. Calling it again while that draft is open
+  returns the same draft. Only the plan buyer can revise; it works after purchases are closed, not on cancelled plans.
+- The draft goes through the usual PATCH / reconcile / confirm. The confirmed bill stays current (and counted in debts)
+  until the revision is confirmed. Its quantities are free for the revision. Discarding the draft keeps the confirmed bill
+  and allows a new revision; the shared receipt image is kept.
+- Confirming a revision marks the old bill SUPERSEDED and links each member's new share to their old one
+  (previousSplitId), so money already received carries over. If someone paid more than their new share, outstanding goes
+  negative and the payer owes them the difference; paying it back (transfer or "Đã nhận") writes REFUND settlements.
+  A member removed from the bill after paying keeps a zero share so that money is owed back. Payment requests whose
+  amount changed expire, and the group and plan chat get a system message (metadata.kind BILL_REVISED).
+- GET list hides SUPERSEDED versions; GET by ID still returns them. Each bill has `nextBill` ({ id, status, version } or
+  null), so a client can show "Đang sửa" on a confirmed bill with an open draft.
 
 ## Split explanation (SP-03)
 
