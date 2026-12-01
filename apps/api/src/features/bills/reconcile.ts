@@ -37,8 +37,11 @@ function optionLabels(option: NonNullable<ExpectedItem['selectedOptions']>[numbe
     ['vừa', 'vua', 'm', 'medium'],
     ['lớn', 'lon', 'l', 'large'],
   ];
-  const group = groups.find((sizes) => sizes.includes(name)) ?? [name];
-  return group.flatMap((size) => [size, 'size ' + size]);
+  // Menus often print the cup volume with the size ("Vừa 16oz") while bills print only "Vừa".
+  const word = name.replace(/\s*\d+(?:[.,]\d+)?\s*(?:oz|ml)$/u, '').trim();
+  const group = groups.find((sizes) => sizes.includes(word)) ?? [name];
+  const labels = group.flatMap((size) => [size, 'size ' + size]);
+  return word !== name ? [name, ...labels] : labels;
 }
 
 function optionKey(item: ExpectedItem) {
@@ -68,8 +71,10 @@ function variantSuffix(value: string, item: ExpectedItem) {
   return prefix;
 }
 
+// Spacing is the only difference forgiven: "Phin Di Hạnh Nhân" on the bill is "PhinDi Hạnh Nhân" on the menu.
 function samePrintedVariant(item: ExpectedItem, name: string) {
-  return variantSuffix(name, item) === label(item.itemName);
+  const printed = variantSuffix(name, item);
+  return printed !== null && printed.replace(/ /gu, '') === label(item.itemName).replace(/ /gu, '');
 }
 
 // Development-only stand-in for the model. Production must use its own proposed IDs.

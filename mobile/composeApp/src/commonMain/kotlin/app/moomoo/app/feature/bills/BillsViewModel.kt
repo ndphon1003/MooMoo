@@ -50,7 +50,8 @@ internal class BillsViewModel(
     private val payments: PaymentRepository,
     private val groupId: String,
     private val planId: String,
-    private val onConfirmed: () -> Unit,
+    /** The plan's stage follows its bills, so every change that adds, confirms or removes one refreshes it. */
+    private val onPlanChanged: () -> Unit,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(BillsState())
     val state = mutableState.asStateFlow()
@@ -122,6 +123,7 @@ internal class BillsViewModel(
             try {
                 bill = repository.uploadPhoto(planId, orderId, Uuid.random().toString(), jpeg)
                 put(bill, select = true)
+                onPlanChanged()
                 mutableState.update { it.copy(reading = ReadStep.Read) }
                 bill = repository.extract(planId, bill.id)
                 put(bill)
@@ -183,6 +185,7 @@ internal class BillsViewModel(
                 }
                 put(saved, select = true)
                 mutableState.update { it.copy(editor = null, acknowledged = emptyMap()) }
+                onPlanChanged()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -212,11 +215,11 @@ internal class BillsViewModel(
         act {
             val review = suspected.takeIf { it.isNotEmpty() }?.let { DuplicateReview(it, "Người mua đã kiểm tra, không trùng hóa đơn khác") }
             repository.confirm(planId, bill, resolutions, review)
+            onPlanChanged()
             // Details carry each member's paid status (screen 18), which the confirm response does not.
             put(repository.bill(planId, bill.id))
             // A confirmed revision replaces the old version in the list.
             if (bill.isRevision) reloadList()
-            onConfirmed()
         }
     }
 
@@ -229,6 +232,7 @@ internal class BillsViewModel(
         val result = payments.confirmReceived(groupId, split.memberId, idempotencyKey, amount)
         mutableState.update { it.copy(received = it.received + (split.memberId to result.id)) }
         put(repository.bill(planId, bill.id))
+        onPlanChanged()
     }
 
     fun undoReceived(bill: PlanBill, memberId: String) = act {
@@ -236,6 +240,7 @@ internal class BillsViewModel(
         payments.undoReceived(groupId, transactionId)
         mutableState.update { it.copy(received = it.received - memberId) }
         put(repository.bill(planId, bill.id))
+        onPlanChanged()
     }
 
     /** Screen 17: which lines the discount applies to and how it is shared; the backend recalculates the split. */
@@ -250,6 +255,7 @@ internal class BillsViewModel(
         mutableState.update { state -> state.copy(bills = state.bills.filterNot { it.id == bill.id }, selectedId = null) }
         // Discarding a revision brings the confirmed bill back to the list.
         if (bill.isRevision) reloadList()
+        onPlanChanged()
     }
 
     private fun act(block: suspend () -> Unit) {
