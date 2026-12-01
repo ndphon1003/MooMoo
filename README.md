@@ -40,7 +40,7 @@ API (Next.js route handlers, apps/api) ──► Postgres trên Supabase (local:
 - **Lưu ảnh**: `local` ghi vào `apps/api/.uploads/`, `s3` dùng `S3_BUCKET`, `cloudinary` lưu file private bằng `CLOUDINARY_URL` trong thư mục `CLOUDINARY_FOLDER` (mặc định `moomoo`). Ảnh chỉ được trả qua route API có kiểm tra quyền.
 - **AI**: `mock` trả lời mẫu, không tốn tiền. `openai` dùng OpenAI Responses API với strict function calling (mặc định `gpt-4.1-mini`; demo dùng `gpt-4.1` qua `OPENAI_MODEL`). `bedrock` dùng Amazon Bedrock, mặc định `global.amazon.nova-2-lite-v1:0` (`BEDROCK_MODEL_ID`). AI chỉ đề xuất; server kiểm tra mọi ID và tự tính toàn bộ tiền.
 - **Mobile** (`mobile/`): `shared` chứa API client, lưu phiên đăng nhập (Android Keystore), repository và định dạng tiền, có test; `composeApp` chứa màn hình Compose và ViewModel. Phần iOS build được nhưng chưa có project Xcode.
-- **Hạ tầng** (`infra/`): AWS CDK, chỉ dùng khi phát hành. Code trên `main` không tự deploy.
+- **Deploy**: API chạy trên Render (region Singapore), cấu hình trong `render.yaml`. Mỗi lần merge vào `main` có sửa API thì Render tự build, chạy migration lên Supabase rồi deploy. Xem [Deploy API lên Render](#deploy-api-lên-render).
 
 ## Cấu trúc repo
 
@@ -49,7 +49,7 @@ API (Next.js route handlers, apps/api) ──► Postgres trên Supabase (local:
 | `apps/api/`          | API: route trong `app/api`, tính năng trong `src/features`, script và dữ liệu đánh giá AI |
 | `apps/api/prisma/`   | Schema database, migration và seed demo ([README](apps/api/prisma/README.md))             |
 | `mobile/`            | App Kotlin Multiplatform ([README](mobile/README.md))                                     |
-| `infra/`             | AWS CDK để phát hành ([README](infra/README.md))                                          |
+| `render.yaml`        | Cấu hình service API trên Render (Blueprint)                                              |
 | `docs/screens/`      | 23 màn hình thiết kế UI                                                                   |
 | `docs/evidence/`     | Ảnh chụp từ các lần test end-to-end                                                       |
 | `.github/workflows/` | CI cho PR, build mobile, phát hành                                                        |
@@ -112,12 +112,60 @@ APK nằm ở `mobile/composeApp/build/outputs/apk/debug/`. `MOOMOO_API_URL` đ�
 - Emulator: `http://10.0.2.2:<cổng>` là laptop khi nhìn từ emulator.
 - Điện thoại thật cùng Wi-Fi: `http://<IP LAN của laptop>:<cổng>`. IP LAN đổi khi sang mạng khác, nên phải build lại APK.
 - Bản release chặn `http` thường, nên APK cho điện thoại trỏ về laptop phải là bản debug (hoặc dùng URL `https`).
+- API trên Render: dùng địa chỉ `https` của service, chạy được trên mọi mạng và build được bản release:
+
+```bash
+MOOMOO_API_URL=https://moomoo-api.onrender.com ./gradlew :composeApp:assembleRelease --no-daemon
+```
+
+APK release nằm ở `mobile/composeApp/build/outputs/apk/release/` và được ký bằng debug key để cài trực tiếp.
 
 Ở chế độ demo, có thể gắn sẵn mật khẩu demo bằng `MOOMOO_DEMO_PASSWORD` hoặc `moomoo.demoPassword` trong `mobile/local.properties` (không commit). Gradle cần JDK 17 và `sdk.dir` trong `mobile/local.properties`.
 
+## Deploy API lên Render
+
+API (`apps/api`) chạy trên [Render](https://render.com) dạng Web Service Node, cấu hình trong [`render.yaml`](render.yaml):
+
+| Mục          | Giá trị                                                                                                               |
+| ------------ | --------------------------------------------------------------------------------------------------------------------- |
+| Region       | Singapore (gần Việt Nam và gần database Supabase ap-southeast-1)                                                      |
+| Node         | 22 (`NODE_VERSION`)                                                                                                   |
+| Build        | `corepack enable && pnpm install --frozen-lockfile && pnpm --filter api run db:deploy && pnpm --filter api run build` |
+| Start        | `pnpm --filter api exec next start -H 0.0.0.0 -p $PORT`                                                               |
+| Health check | `/api/health`                                                                                                         |
+| Tự deploy    | Mỗi commit lên `main` có sửa `apps/api/`, `package.json`, `pnpm-lock.yaml` hoặc `render.yaml`                         |
+
+Migration chạy trong bước build (`db:deploy` dùng `DIRECT_URL`). Nếu migration lỗi thì build dừng và bản cũ vẫn chạy. Ổ đĩa của Render bị xóa mỗi lần deploy hoặc khởi động lại, nên ảnh menu và bill lưu trên Cloudinary (`STORAGE_DRIVER=cloudinary`).
+
+### Tạo service lần đầu
+
+1. Đăng nhập Render bằng GitHub, cho Render quyền đọc repo `ndphon1003/MooMoo`.
+2. **New → Blueprint**, chọn repo, nhánh `main`. Render đọc `render.yaml` và tạo service `moomoo-api`.
+3. Render hỏi các biến `sync: false`. Dán giá trị vào đó (không ghi vào repo hay chat):
+
+| Biến             | Lấy ở đâu                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`   | Supabase → Connect → ORMs → Prisma: transaction pooler, cổng 6543, `?pgbouncer=true&connection_limit=1` |
+| `DIRECT_URL`     | Supabase → Connect → ORMs → Prisma: session pooler, cổng 5432                                           |
+| `CLOUDINARY_URL` | Cloudinary → Settings → API Keys (`cloudinary://<api_key>:<api_secret>@<cloud_name>`)                   |
+| `OPENAI_API_KEY` | Khóa OpenAI của đội                                                                                     |
+
+Các biến còn lại đã có sẵn trong `render.yaml`: `NODE_VERSION`, `STORAGE_DRIVER=cloudinary`, `AI_PROVIDER=openai`, `OPENAI_MODEL=gpt-4.1`, `DEMO_MODE=false`, `DEMO_RESET_ENABLED=false`. `JWT_SECRET` do Render tự sinh. Link mời dùng địa chỉ `https://….onrender.com` của service (`RENDER_EXTERNAL_URL`), trừ khi đặt `PUBLIC_APP_URL`.
+
+4. Bấm **Apply**, chờ build xong rồi mở `https://<tên-service>.onrender.com/api/health`. Kết quả đúng: `"ok": true`, `"database": true`, `"storage": "cloudinary"`, `"ai": "openai"`.
+5. Build APK release trỏ về địa chỉ đó (xem [APK Android](#apk-android)).
+
+Muốn dùng Bedrock thay OpenAI: đặt `AI_PROVIDER=bedrock`, `APP_REGION=ap-southeast-1` và `AWS_BEARER_TOKEN_BEDROCK` trong tab Environment.
+
+### Lưu ý cho ngày demo
+
+- Gói **Free** ngủ sau 15 phút không có request và mất khoảng 1 phút để thức dậy, lâu hơn thời gian chờ 15 giây của app. Trước buổi demo hãy chuyển service sang gói **Starter** (Settings → Instance Type), hoặc ít nhất mở `/api/health` vài phút trước khi bắt đầu.
+- Sau **03/12 23:59:59** (giờ Việt Nam) không được sửa app đang chạy, đúng luật cuộc thi: vào Settings → Build & Deploy, đặt **Auto-Deploy** thành **Off**.
+- Log của server xem ở tab **Logs** của service.
+
 ## CI và phát hành
 
-Mỗi PR chạy lint, format, typecheck, test, build API, kiểm tra migration khớp schema và `cdk synth`; PR sửa `mobile/` còn chạy test Kotlin, Android lint và build APK debug. Chỉ khi phát hành một GitHub Release (ví dụ `v1.0.0`) thì API mới được deploy lên AWS và APK release được đính kèm. Xem [infra/README.md](infra/README.md).
+Workflow trong `.github/workflows/` chạy lint, format, typecheck, test, build API và kiểm tra migration khớp schema; PR sửa `mobile/` còn chạy test Kotlin, Android lint và build APK debug. Khi phát hành một GitHub Release (ví dụ `v1.0.0`), workflow build APK release trỏ tới biến repo `MOOMOO_API_URL` (địa chỉ API trên Render) và đính kèm vào trang Release. API không deploy qua GitHub Actions mà do Render tự deploy từ `main`.
 
 ## Thành viên
 

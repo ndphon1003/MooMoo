@@ -1,10 +1,10 @@
 name: Release
 
-# Deploys only when a version is published: GitHub → Releases → "Draft a new release",
+# Runs when a version is published: GitHub → Releases → "Draft a new release",
 # pick a new tag like v0.1.0 on main, then "Publish release".
-# It re-runs every check on that commit and, only if they pass, moves the `release` branch to it.
-# Amplify deploys `release` on its own; no AWS credentials are stored in GitHub.
-# It also builds the Android APK (pointing at the repo variable MOOMOO_API_URL) and attaches it to the release.
+# It re-runs every check on that commit, builds the Android release APK (pointing at the repo
+# variable MOOMOO_API_URL, the API's https address on Render) and attaches it to the release.
+# The API itself is deployed by Render from main (see render.yaml), not by this workflow.
 on:
   release:
     types: [published]
@@ -23,7 +23,7 @@ jobs:
       release: true
       version_name: ${{ github.event.release.tag_name }}
 
-  deploy:
+  attach-apk:
     needs: [checks, mobile]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -35,38 +35,6 @@ jobs:
         run: |
           echo "::error::Tag versions like v0.1.0. Got: ${{ github.event.release.tag_name }}"
           exit 1
-      - name: Not a pre-release
-        if: ${{ github.event.release.prerelease }}
-        run: |
-          echo "::error::Pre-releases are not deployed. Untick 'Set as a pre-release' to deploy."
-          exit 1
-      - name: Submission freeze
-        # Contest rule: no changes to code or the live app after 03/12 23:59:59 (UTC+7).
-        # Set the repo variable ALLOW_AFTER_FREEZE=true only if the organizers allow a change.
-        if: ${{ vars.ALLOW_AFTER_FREEZE != 'true' }}
-        run: |
-          if [ "$(date -u +%s)" -gt "$(date -u -d '2026-12-03T16:59:59Z' +%s)" ]; then
-            echo "::error::Submission is frozen since 03/12 23:59:59 (UTC+7)."
-            exit 1
-          fi
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Tag must be on main
-        run: |
-          git fetch origin main
-          if ! git merge-base --is-ancestor HEAD origin/main; then
-            echo "::error::${{ github.event.release.tag_name }} is not on main. Create the release from main."
-            exit 1
-          fi
-      - name: Move release branch to this version
-        run: |
-          # Fast-forward only: fails instead of overwriting if someone pushed to release directly.
-          git push origin HEAD:refs/heads/release
-          {
-            echo "### Deploying ${{ github.event.release.tag_name }} (\`$(git rev-parse --short HEAD)\`)"
-            echo "Amplify is now building the \`release\` branch. Watch it in the Amplify console."
-          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/download-artifact@v4
         with:
           name: apk-release
@@ -74,4 +42,4 @@ jobs:
       - name: Attach the Android APK to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" apk/*.apk --clobber
+        run: gh release upload "${{ github.event.release.tag_name }}" apk/*.apk --clobber --repo "${{ github.repository }}"

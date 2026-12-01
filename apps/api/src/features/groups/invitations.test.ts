@@ -70,8 +70,14 @@ describe('invite codes', () => {
     expect(normalizeCode('')).toBeNull();
   });
 
-  it('builds the share link from the public URL, else the request origin', () => {
+  it('builds the share link from the public URL, else the Render URL, else the request origin', () => {
+    vi.stubEnv('PUBLIC_APP_URL', '');
+    vi.stubEnv('RENDER_EXTERNAL_URL', '');
     expect(inviteUrl('http://10.0.2.2:3001', 'K7QM2XPD')).toBe('http://10.0.2.2:3001/join/K7QM-2XPD');
+    vi.stubEnv('RENDER_EXTERNAL_URL', 'https://moomoo-api.onrender.com');
+    expect(inviteUrl('http://localhost:10000', 'K7QM2XPD')).toBe(
+      'https://moomoo-api.onrender.com/join/K7QM-2XPD',
+    );
     vi.stubEnv('PUBLIC_APP_URL', 'https://moomoo.example/');
     expect(inviteUrl('http://internal:3000', 'K7QM2XPD')).toBe('https://moomoo.example/join/K7QM-2XPD');
     vi.unstubAllEnvs();

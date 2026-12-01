@@ -1,0 +1,59 @@
+# Render Blueprint for the MooMoo API (apps/api, Next.js server).
+# Create it once in the Render dashboard: New → Blueprint → pick this repo. Render then asks for
+# every `sync: false` value below. Paste secrets there only; never put a value in this file.
+# Setup steps (in Vietnamese): README.md → "Deploy API lên Render".
+services:
+  - type: web
+    name: moomoo-api
+    runtime: node
+    # Closest Render region to Vietnam and to the Supabase database (ap-southeast-1).
+    region: singapore
+    # Free sleeps after 15 idle minutes and takes ~1 minute to wake, longer than the app's
+    # 15-second request timeout. Switch to starter for demo day, or open /api/health first.
+    plan: free
+    branch: main
+    # Every merge to main that touches the API deploys. Set to "off" after the 03/12 23:59:59
+    # submission freeze so nothing changes the live app.
+    autoDeployTrigger: commit
+    buildFilter:
+      paths:
+        - apps/api/**
+        - package.json
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+        - render.yaml
+    # Install, bring the Supabase schema up to date (DIRECT_URL), then build. If a migration
+    # fails, the build stops and the previous version keeps serving.
+    buildCommand: >-
+      corepack enable &&
+      pnpm install --frozen-lockfile &&
+      pnpm --filter api run db:deploy &&
+      pnpm --filter api run build
+    startCommand: pnpm --filter api exec next start -H 0.0.0.0 -p $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: '22'
+      # Database (Supabase): transaction pooler for the app, session pooler for migrations.
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      # Render's disk is wiped on every deploy and restart, so photos go to Cloudinary.
+      - key: STORAGE_DRIVER
+        value: cloudinary
+      - key: CLOUDINARY_URL
+        sync: false
+      - key: AI_PROVIDER
+        value: openai
+      - key: OPENAI_MODEL
+        value: gpt-4.1
+      - key: OPENAI_API_KEY
+        sync: false
+      # Real phone + password sign-in. Demo mode is only for an isolated demo database.
+      - key: DEMO_MODE
+        value: 'false'
+      - key: DEMO_RESET_ENABLED
+        value: 'false'

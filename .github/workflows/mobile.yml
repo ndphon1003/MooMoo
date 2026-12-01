@@ -52,7 +52,7 @@ jobs:
           MOOMOO_VERSION_CODE: ${{ github.run_number }}
         run: |
           if [ -z "$MOOMOO_API_URL" ]; then
-            echo "::error::Set the repo variable MOOMOO_API_URL to the WebUrl printed by cdk deploy."
+            echo "::error::Set the repo variable MOOMOO_API_URL to the API https URL on Render (https://<service>.onrender.com)."
             exit 1
           fi
           ./gradlew :composeApp:assembleRelease

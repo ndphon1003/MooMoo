@@ -1,7 +1,6 @@
 packages:
   - apps/*
   - packages/*
-  - infra
 
 # pnpm 10 skips install scripts unless listed. Prisma needs its engines and generated client.
 onlyBuiltDependencies:

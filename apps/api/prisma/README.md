@@ -22,7 +22,7 @@ Chạy trong `apps/api` (hoặc `pnpm --filter api <lệnh>` từ gốc). Đọc
 | `pnpm db:reset`      | Xóa sạch DB local và chạy lại mọi migration                                        |
 | `pnpm db:studio`     | Mở Prisma Studio để xem dữ liệu                                                    |
 | `pnpm db:test-views` | Chạy `tests/debt-views.sql` (cần `psql`)                                           |
-| `pnpm db:deploy`     | Chỉ áp migration đã có (Amplify chạy lệnh này trước mỗi lần deploy)                |
+| `pnpm db:deploy`     | Chỉ áp migration đã có (Render chạy lệnh này trong bước build mỗi lần deploy)      |
 
 ## Hai connection string
 
@@ -31,7 +31,7 @@ Chạy trong `apps/api` (hoặc `pnpm --filter api <lệnh>` từ gốc). Đọc
 | `DATABASE_URL` | `postgresql://moomoo:moomoo@localhost:5432/moomoo` | Transaction pooler, cổng 6543, `?pgbouncer=true&connection_limit=1` | App lúc chạy     |
 | `DIRECT_URL`   | giống `DATABASE_URL`                               | Session pooler, cổng 5432                                           | `prisma migrate` |
 
-Cách tạo project Supabase và lưu hai chuỗi này: [infra/README.md](../../../infra/README.md#database-supabase). Mật khẩu `moomoo` ở local chỉ dùng trên máy và trong CI, không phải bí mật.
+Lấy hai chuỗi này ở Supabase dashboard → **Connect → ORMs → Prisma**, rồi đặt vào tab Environment của service trên Render ([hướng dẫn deploy](../../../README.md#deploy-api-lên-render)). Mật khẩu `moomoo` ở local chỉ dùng trên máy và trong CI, không phải bí mật.
 
 ## Quy ước
 
