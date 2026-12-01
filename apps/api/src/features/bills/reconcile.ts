@@ -37,8 +37,11 @@ function optionLabels(option: NonNullable<ExpectedItem['selectedOptions']>[numbe
     ['vừa', 'vua', 'm', 'medium'],
     ['lớn', 'lon', 'l', 'large'],
   ];
-  const group = groups.find((sizes) => sizes.includes(name)) ?? [name];
-  return group.flatMap((size) => [size, 'size ' + size]);
+  // Menus often print the cup volume with the size ("Vừa 16oz") while bills print only "Vừa".
+  const word = name.replace(/\s*\d+(?:[.,]\d+)?\s*(?:oz|ml)$/u, '').trim();
+  const group = groups.find((sizes) => sizes.includes(word)) ?? [name];
+  const labels = group.flatMap((size) => [size, 'size ' + size]);
+  return word !== name ? [name, ...labels] : labels;
 }
 
 function optionKey(item: ExpectedItem) {
