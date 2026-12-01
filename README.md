@@ -1,77 +1,134 @@
 # MooMoo
 
-Trợ lý AI đặt món theo nhóm và chia bill, bài dự thi MoMo Techday 2027.
+**Trợ lý AI đặt món theo nhóm và chia bill.** MooMoo là bài dự thi MoMo Techday 2027 (đề "Chia Bill Nhóm").
 
-Cả nhóm tạo plan và nhắn món muốn ăn, AI đọc chat và menu để gom thành một đơn. Khi có hóa đơn, chụp ảnh bill, AI ghép từng dòng với đơn và báo chỗ lệch, rồi app chia tiền (đã tính voucher, phí ship), bù trừ công nợ và để mọi người trả nhau qua MoMo.
+Cả nhóm mở một plan, thêm menu của quán và nhắn trong chat xem mỗi người muốn gì. AI đọc ảnh menu và chat rồi gom thành một đơn chung. Mua xong, người mua chụp hóa đơn: AI đọc bill, ghép từng dòng với đơn và báo chỗ nào không khớp. Sau đó server chia số tiền thực trả (đã tính giảm giá, voucher và phí), bù trừ công nợ trong nhóm, và mọi người trả nhau qua ví MoMo.
+
+Giao diện app bằng tiếng Việt. Tiền luôn là số nguyên VND (`BIGINT` trong Postgres, `bigint` trong TypeScript, `Long` trong Kotlin). Chỉ server tính ai trả bao nhiêu; app chỉ hiển thị kết quả và gửi lựa chọn của người dùng.
+
+## Tính năng
+
+| Phần                    | Làm gì                                                                                                                                                                                                                                           |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Tài khoản               | Đăng ký và đăng nhập bằng số điện thoại + mật khẩu (JWT). Hồ sơ có tên hiển thị và avatar chữ cái. Mỗi tài khoản có một ví MoMo mô phỏng.                                                                                                        |
+| Nhóm                    | Tạo nhóm, thêm thành viên bằng số điện thoại hoặc chọn từ người quen (người đã chung nhóm). Trang nhóm có plan, hoạt động, số tin chưa đọc và công nợ. Rời nhóm.                                                                                 |
+| Mời vào nhóm            | Mã mời 8 ký tự (hạn 7 ngày), gửi dạng link mở thẳng vào app qua deep link `moomoo://join/CODE`.                                                                                                                                                  |
+| Chat                    | Chat nhóm và chat trong plan, cập nhật gần như tức thì (long polling bằng `LISTEN/NOTIFY` của Postgres). AI chỉ được đọc chat của plan sau khi nhóm cho phép.                                                                                    |
+| AI đọc menu             | Tải ảnh menu (hoặc dán chữ), AI trích ra món, size, topping và giá. Món nào cũng sửa, thêm hoặc xóa được sau đó.                                                                                                                                 |
+| AI lên đơn từ chat      | AI biến chat của plan thành đơn nháp cho từng người, dùng đúng ID món và tùy chọn trong menu. Yêu cầu mơ hồ thành câu hỏi cho người mua chứ không đoán. Người mua duyệt, sửa, chốt đơn, rồi có màn hình đơn để đọc cho quán.                     |
+| AI đọc hóa đơn          | Chụp bill (hoặc nhập tay). AI đọc tên quán, số hóa đơn, các dòng món, giảm giá, phí và tổng tiền. Một hóa đơn chỉ được chốt một lần trong mỗi nhóm.                                                                                              |
+| Đối soát bill           | AI đề xuất mỗi dòng bill thuộc dòng nào của đơn; server kiểm tra lại từng cặp và báo chỗ lệch (thiếu món, thừa món, lệch giá) để người mua xem trước khi chốt. Bill đã chốt có thể sửa thành phiên bản mới.                                      |
+| Chia giảm giá / voucher | Giảm giá chia theo tỉ lệ số tiền của mỗi người hoặc chia đều, có thể chỉ áp cho một số dòng bill. Phí chia theo tỉ lệ. Làm tròn bằng phương pháp **Largest Remainder** với số nguyên, nên tổng phần của mọi người luôn khớp đúng số tiền đã trả. |
+| Chi tiết từng người     | Mỗi người xem phần của mình được tính ra sao (món, giảm giá, phí, tổng) và chia sẻ đoạn giải thích đó qua bảng chia sẻ của Android.                                                                                                              |
+| Công nợ                 | Công nợ chỉ lấy từ bill đã chốt, được bù trừ theo từng cặp trên tất cả plan của nhóm, lọc được theo plan hoặc thành viên và dẫn về bill gốc. Trang chủ có tổng "Bạn cần thu / Bạn cần trả" và danh sách việc cần làm.                            |
+| Thanh toán MoMo         | Gửi yêu cầu thanh toán, chuyển tiền vào ví MoMo của người nhận (có idempotency key), màn hình chuyển thành công, và người nhận xác nhận "Đã nhận" (có hoàn tác). **Ví và giao dịch là mô phỏng (`provider: MOCK`); không gọi API MoMo thật.**    |
+| Chế độ demo             | Khi bật `DEMO_MODE=true` trên một database demo riêng, API tạo sẵn tài khoản mẫu và app hiện màn chọn tài khoản một chạm. Nếu không, app dùng đăng nhập thật bằng số điện thoại + mật khẩu.                                                      |
 
 ## Kiến trúc
 
 ```
-App di động (Kotlin Multiplatform, Android + iOS)
-        │  HTTPS / JSON
+App Android (Kotlin Multiplatform + Compose Multiplatform, mobile/)
+        │  HTTPS / JSON, Bearer JWT
         ▼
-API Next.js (apps/api) ──► Postgres trên Supabase (local: Docker)
-        ├──► Ảnh bill: S3 (local: thư mục .uploads/)
-        └──► AI: Bedrock Claude (local: mock)
+API (Next.js route handlers, apps/api) ──► Postgres trên Supabase (local: Docker), migration bằng Prisma
+        ├──► Lưu ảnh: STORAGE_DRIVER = local | s3 | cloudinary
+        └──► AI: AI_PROVIDER = mock | openai | bedrock
 ```
 
-- Server là nơi duy nhất quyết định chia tiền. App chỉ hiển thị và gửi lựa chọn của người dùng.
-- Tiền luôn là số nguyên VND (cột `BIGINT`, `bigint` bên TypeScript, `Long` bên Kotlin), không dùng số thực.
+- **API** (`apps/api`): route handler Next.js 15 trong `app/api`, logic theo tính năng trong `src/features/<tên>` (`users`, `groups`, `menus`, `orders`, `bills`, `debts`, `home`). Input và output của AI đều được kiểm tra bằng Zod.
+- **Database**: PostgreSQL qua Prisma (`apps/api/prisma`). Database dùng chung đặt trên Supabase (ap-southeast-1); khi code trên máy thì chạy bằng Docker. Số dư công nợ lấy từ các view SQL trên bill đã chốt và các khoản đã trả.
+- **Lưu ảnh**: `local` ghi vào `apps/api/.uploads/`, `s3` dùng `S3_BUCKET`, `cloudinary` lưu file private bằng `CLOUDINARY_URL` trong thư mục `CLOUDINARY_FOLDER` (mặc định `moomoo`). Ảnh chỉ được trả qua route API có kiểm tra quyền.
+- **AI**: `mock` trả lời mẫu, không tốn tiền. `openai` dùng OpenAI Responses API với strict function calling (mặc định `gpt-4.1-mini`; demo dùng `gpt-4.1` qua `OPENAI_MODEL`). `bedrock` dùng Amazon Bedrock, mặc định `global.amazon.nova-2-lite-v1:0` (`BEDROCK_MODEL_ID`). AI chỉ đề xuất; server kiểm tra mọi ID và tự tính toàn bộ tiền.
+- **Mobile** (`mobile/`): `shared` chứa API client, lưu phiên đăng nhập (Android Keystore), repository và định dạng tiền, có test; `composeApp` chứa màn hình Compose và ViewModel. Phần iOS build được nhưng chưa có project Xcode.
+- **Hạ tầng** (`infra/`): AWS CDK, chỉ dùng khi phát hành. Code trên `main` không tự deploy.
 
 ## Cấu trúc repo
 
-| Thư mục              | Nội dung                                                                                   |
-| -------------------- | ------------------------------------------------------------------------------------------ |
-| `mobile/`            | App Kotlin Multiplatform + Compose Multiplatform, xem [mobile/README.md](mobile/README.md) |
-| `apps/api/`          | API (Next.js) cho app: route trong `app/api`, logic theo tính năng trong `src/features`    |
-| `apps/api/prisma/`   | Schema database và migration, xem [apps/api/prisma/README.md](apps/api/prisma/README.md)   |
-| `infra/`             | Hạ tầng AWS (CDK), chỉ dùng khi phát hành, xem [infra/README.md](infra/README.md)          |
-| `.github/workflows/` | CI cho mỗi PR và workflow phát hành                                                        |
-| `docker-compose.yml` | Postgres chạy trên máy để code hằng ngày                                                   |
+| Đường dẫn            | Nội dung                                                                                  |
+| -------------------- | ----------------------------------------------------------------------------------------- |
+| `apps/api/`          | API: route trong `app/api`, tính năng trong `src/features`, script và dữ liệu đánh giá AI |
+| `apps/api/prisma/`   | Schema database, migration và seed demo ([README](apps/api/prisma/README.md))             |
+| `mobile/`            | App Kotlin Multiplatform ([README](mobile/README.md))                                     |
+| `infra/`             | AWS CDK để phát hành ([README](infra/README.md))                                          |
+| `docs/screens/`      | 23 màn hình thiết kế UI                                                                   |
+| `docs/evidence/`     | Ảnh chụp từ các lần test end-to-end                                                       |
+| `.github/workflows/` | CI cho PR, build mobile, phát hành                                                        |
 
-## Chạy trên máy (không tốn tiền AWS)
+## Chạy trên máy
 
-Cần: Node 22, Docker Desktop (hoặc Docker Engine), `corepack enable` để có pnpm.
+Cần: Node 22, Docker, pnpm (`corepack enable`), và để build app thì cần JDK 17 cùng Android SDK.
 
-```bash
-pnpm local:setup                  # cài thư viện, tạo apps/api/.env.local, bật Postgres
-pnpm --filter api db:migrate      # tạo bảng trong Postgres local
-pnpm dev                          # API ở http://localhost:3000
-```
-
-Kiểm tra: http://localhost:3000/api/health trả về `"database": true, "storage": "local", "ai": "mock"`.
-
-Schema (31 bảng + 3 view công nợ) và migration ở [apps/api/prisma](apps/api/prisma/README.md).
-
-Sau đó chạy app Android trên emulator theo [mobile/README.md](mobile/README.md). Bản debug tự gọi API ở máy bạn.
-
-| Lệnh               | Việc                                     |
-| ------------------ | ---------------------------------------- |
-| `pnpm local:up`    | Bật Postgres (sau khi khởi động lại máy) |
-| `pnpm local:down`  | Tắt Postgres, giữ dữ liệu                |
-| `pnpm local:reset` | Xóa sạch dữ liệu và bật lại              |
-
-Khi chạy local:
-
-- **Database**: Postgres 16 trong Docker, `postgresql://moomoo:moomoo@localhost:5432/moomoo` (mật khẩu chỉ dùng trên máy, không phải bí mật). Bản online dùng Supabase.
-- **Ảnh** (`STORAGE_DRIVER=local`): lưu vào `apps/api/.uploads/`. Muốn lưu trên Cloudinary thì đặt `STORAGE_DRIVER=cloudinary` và `CLOUDINARY_URL=cloudinary://<api_key>:<api_secret>@<cloud_name>` cho tiến trình API (ảnh lưu dạng private, không commit key)
-- **AI** (`AI_PROVIDER=mock`): trả lời mẫu, không gọi AWS. Muốn thử AI thật thì đổi thành `bedrock` trong `apps/api/.env.local` và đăng nhập AWS (`aws configure` hoặc chạy trong CloudShell); mỗi lần gọi tính tiền theo lượt. Hoặc đặt `AI_PROVIDER=openai` và `OPENAI_API_KEY` (mặc định model `gpt-4.1-mini`, đổi bằng `OPENAI_MODEL`); chỉ đặt key cho tiến trình API, không bao giờ commit hay đưa vào app Android.
-
-## Kiểm tra code
+### API
 
 ```bash
-pnpm check   # lint, format, typecheck, test: giống CI
-pnpm format  # tự sửa định dạng
+pnpm local:setup              # cài thư viện, chép .env.example thành apps/api/.env.local, bật Postgres
+pnpm --filter api db:migrate  # chạy migration lên Postgres local
+pnpm dev                      # API ở http://localhost:3000
 ```
 
-Phần Kotlin kiểm tra bằng Gradle trong `mobile/` (xem [mobile/README.md](mobile/README.md)).
+Mở http://localhost:3000/api/health để kiểm tra trạng thái database, driver lưu ảnh và nhà cung cấp AI.
 
-CI chạy trên mỗi PR: phần TypeScript (gồm build API, kiểm tra migration khớp schema, `cdk synth`) và, khi PR sửa `mobile/`, test Kotlin, Android lint và build APK.
+Chạy ở cổng khác, ví dụ cổng mà APK đang trỏ tới:
 
-## Phát hành
+```bash
+cd apps/api
+npx dotenv -e .env.local -- npx next dev -p 3040
+```
 
-Code trên `main` không tự lên AWS. Chỉ khi phát hành một phiên bản (GitHub Release với tag `v0.1.0`, `v1.0.0`…) và mọi kiểm tra đạt, API mới được deploy và APK được đính kèm vào trang Release. Cách tạo hạ tầng lần đầu, lịch tiết kiệm chi phí và trần tiêu tiền ở [infra/README.md](infra/README.md).
+| Lệnh                                | Việc                                            |
+| ----------------------------------- | ----------------------------------------------- |
+| `pnpm local:up` / `pnpm local:down` | Bật / tắt Postgres local (giữ dữ liệu)          |
+| `pnpm local:reset`                  | Xóa sạch dữ liệu local và bật lại               |
+| `pnpm --filter api db:deploy`       | Chạy migration lên database đã deploy           |
+| `pnpm --filter api db:seed:demo`    | Tạo tài khoản demo (chỉ trên database demo)     |
+| `pnpm --filter api eval:orders`     | Đo độ chính xác AI lên đơn trên các chat mẫu    |
+| `pnpm check`                        | Lint, kiểm tra format, typecheck và test như CI |
 
-## Làm việc cùng nhau
+### Biến môi trường
 
-Quy ước nhánh, PR và các quy tắc chi phí ở [CONTRIBUTING.md](CONTRIBUTING.md). Việc cần làm nằm ở tab Issues: 10 epic theo module (#38 đến #47), task có độ ưu tiên P0/P1/P2, chia vào milestone M2 Luồng chính và M3 Hoàn thiện & nộp bài.
+Đặt trong `apps/api/.env.local` (đã nằm trong .gitignore) hoặc trong môi trường của tiến trình API. Ý nghĩa từng biến có trong `.env.example`. **Không bao giờ commit giá trị, và không đưa bí mật vào app Android.**
+
+| Nhóm     | Biến                                                                                                                           |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Database | `DATABASE_URL`, `DIRECT_URL`                                                                                                   |
+| Xác thực | `JWT_SECRET`                                                                                                                   |
+| Lưu ảnh  | `STORAGE_DRIVER`, `S3_BUCKET`, `CLOUDINARY_URL`, `CLOUDINARY_FOLDER`                                                           |
+| AI       | `AI_PROVIDER`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `BEDROCK_MODEL_ID`, `APP_REGION`, `AI_ORDER_TIMEOUT_MS`, `AI_ORDER_TEST_MODE` |
+| Demo     | `DEMO_MODE`, `DEMO_PASSWORD`, `DEMO_DATABASE_NAME`, `DEMO_RESET_ENABLED`, `DEMO_RESET_TOKEN`                                   |
+| Link     | `PUBLIC_APP_URL` (địa chỉ gốc cho link mời)                                                                                    |
+
+Bedrock dùng cách đăng nhập AWS thông thường (ví dụ `aws configure`, SSO, hoặc API key của Bedrock trong `AWS_BEARER_TOKEN_BEDROCK`). API key của Bedrock có hạn dùng, nên cần làm mới trước buổi demo.
+
+### APK Android
+
+```bash
+cd mobile
+./gradlew :shared:testDebugUnitTest
+MOOMOO_API_URL=http://10.0.2.2:3040 ./gradlew :composeApp:assembleDebug --no-daemon
+```
+
+APK nằm ở `mobile/composeApp/build/outputs/apk/debug/`. `MOOMOO_API_URL` được gắn vào lúc build:
+
+- Emulator: `http://10.0.2.2:<cổng>` là laptop khi nhìn từ emulator.
+- Điện thoại thật cùng Wi-Fi: `http://<IP LAN của laptop>:<cổng>`. IP LAN đổi khi sang mạng khác, nên phải build lại APK.
+- Bản release chặn `http` thường, nên APK cho điện thoại trỏ về laptop phải là bản debug (hoặc dùng URL `https`).
+
+Ở chế độ demo, có thể gắn sẵn mật khẩu demo bằng `MOOMOO_DEMO_PASSWORD` hoặc `moomoo.demoPassword` trong `mobile/local.properties` (không commit). Gradle cần JDK 17 và `sdk.dir` trong `mobile/local.properties`.
+
+## CI và phát hành
+
+Mỗi PR chạy lint, format, typecheck, test, build API, kiểm tra migration khớp schema và `cdk synth`; PR sửa `mobile/` còn chạy test Kotlin, Android lint và build APK debug. Chỉ khi phát hành một GitHub Release (ví dụ `v1.0.0`) thì API mới được deploy lên AWS và APK release được đính kèm. Xem [infra/README.md](infra/README.md).
+
+## Thành viên
+
+| Thành viên | Phụ trách                                                          |
+| ---------- | ------------------------------------------------------------------ |
+| Vũ         | Nhóm, chat và plan, chia bill và voucher, công nợ, thanh toán MoMo |
+| Phôn       | Người dùng, menu, AI lên đơn, AI hóa đơn, trang tổng quan          |
+| Thảo       | Kiểm thử (end-to-end trên điện thoại thật) và video demo           |
+
+Quy ước nhánh, PR và chi phí ở [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Giấy phép
+
+BSD 3-Clause, xem [LICENSE](LICENSE).
