@@ -124,7 +124,7 @@ APK release nằm ở `mobile/composeApp/build/outputs/apk/release/` và đượ
 
 ## Deploy API lên Render
 
-API (`apps/api`) chạy trên [Render](https://render.com) dạng Web Service Node, cấu hình trong [`render.yaml`](render.yaml):
+API (`apps/api`) đang chạy trên [Render](https://render.com) tại **https://moomoo-api.onrender.com** (kiểm tra: [`/api/health`](https://moomoo-api.onrender.com/api/health)). Service này được tạo tay trên dashboard Render; [`render.yaml`](render.yaml) ghi lại đúng các thiết lập của nó, và dùng được để tạo lại service bằng Blueprint khi cần. Sửa thiết lập trên dashboard thì sửa cả file này.
 
 | Mục          | Giá trị                                                                                                               |
 | ------------ | --------------------------------------------------------------------------------------------------------------------- |
@@ -137,7 +137,7 @@ API (`apps/api`) chạy trên [Render](https://render.com) dạng Web Service No
 
 Migration chạy trong bước build (`db:deploy` dùng `DIRECT_URL`). Nếu migration lỗi thì build dừng và bản cũ vẫn chạy. Ổ đĩa của Render bị xóa mỗi lần deploy hoặc khởi động lại, nên ảnh menu và bill lưu trên Cloudinary (`STORAGE_DRIVER=cloudinary`).
 
-### Tạo service lần đầu
+### Tạo lại service (chỉ khi cần)
 
 1. Đăng nhập Render bằng GitHub, cho Render quyền đọc repo `ndphon1003/MooMoo`.
 2. **New → Blueprint**, chọn repo, nhánh `main`. Render đọc `render.yaml` và tạo service `moomoo-api`.

@@ -1,5 +1,8 @@
 # Render Blueprint for the MooMoo API (apps/api, Next.js server).
-# Create it once in the Render dashboard: New → Blueprint → pick this repo. Render then asks for
+# The live service is https://moomoo-api.onrender.com. It was created by hand in the Render
+# dashboard, so this file documents its settings; edits here do not change it until the service
+# is managed by a Blueprint. Keep both in sync.
+# To recreate it: Render dashboard → New → Blueprint → pick this repo. Render then asks for
 # every `sync: false` value below. Paste secrets there only; never put a value in this file.
 # Setup steps (in Vietnamese): README.md → "Deploy API lên Render".
 services:
@@ -46,6 +49,8 @@ services:
         value: cloudinary
       - key: CLOUDINARY_URL
         sync: false
+      - key: APP_REGION
+        value: ap-southeast-1
       - key: AI_PROVIDER
         value: openai
       - key: OPENAI_MODEL
