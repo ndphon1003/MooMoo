@@ -115,15 +115,6 @@ The APK is written to `mobile/composeApp/build/outputs/apk/debug/`. `MOOMOO_API_
 
 For demo mode, the demo password can be baked in with `MOOMOO_DEMO_PASSWORD` or `moomoo.demoPassword` in `mobile/local.properties` (git-ignored). Gradle needs JDK 17 and `sdk.dir` in `mobile/local.properties`.
 
-## Demo notes
-
-- The 03/12 demo runs the API on the laptop with Supabase, Cloudinary storage and `AI_PROVIDER=openai` with `OPENAI_MODEL=gpt-4.1` (or Bedrock Nova with a fresh API key).
-- New accounts start with a 0 ₫ simulated wallet and there is no top-up screen, so demo wallets are funded directly in the database.
-- A receipt can be confirmed only once per group, so each demo run needs a new group.
-- The first AI order in a group asks for consent to read the chat.
-- Review "Xem menu" after AI menu reading: models can misread a few prices, and the bill step flags any price difference.
-- AI accuracy so far: the AI order evaluation (OR-02) passes 20/20 cases on `gpt-4.1`. Menu and bill reading were measured on one real Highlands menu and bill, and need more photos before the accuracy targets can be confirmed.
-
 ## CI and releases
 
 Every pull request runs lint, format, typecheck, tests, the API build, a migration-vs-schema check and `cdk synth`; changes under `mobile/` also run Kotlin tests, Android lint and a debug APK build. Publishing a GitHub Release (for example `v1.0.0`) is the only path that deploys the API to AWS and attaches a release APK. See [infra/README.md](infra/README.md).
