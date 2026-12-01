@@ -131,6 +131,32 @@ describe('Highlands receipt variants', () => {
     expect(audit(highlands, variants, members, matches)).toEqual([]);
   });
 
+  it('matches sizes stored with a cup volume ("Vừa 16oz") against a bill that prints "Vừa"', () => {
+    const withVolume = variants.map((item) =>
+      item.selectedOptions
+        ? {
+            ...item,
+            itemName: item.itemName.replace('Phin Di', 'PhinDi'),
+            selectedOptions: [{ optionType: 'SIZE', name: item.id === 'small' ? 'Nhỏ 10oz' : 'Vừa 16oz' }],
+          }
+        : item,
+    );
+    const hints = [
+      { billIndex: 0, orderItemIds: ['small'] },
+      { billIndex: 1, orderItemIds: ['medium'] },
+      { billIndex: 2, orderItemIds: ['pate'] },
+      { billIndex: 3, orderItemIds: ['freeze'] },
+    ];
+    const matches = proposeMatches(highlands, withVolume, members, hints);
+    expect(matches.map((match) => match.orderItemId)).toEqual(['small', 'medium', 'pate', 'freeze']);
+  });
+
+  it('still refuses a volume-only size the bill does not print', () => {
+    const odd = [{ ...variants[3], selectedOptions: [{ optionType: 'SIZE', name: '16oz' }] }];
+    const matches = proposeMatches(highlands, odd, members, [{ billIndex: 3, orderItemIds: ['freeze'] }]);
+    expect(matches).toEqual([]);
+  });
+
   it('recognizes an explicit size alias even with a price change', () => {
     const changed = {
       ...highlands,
