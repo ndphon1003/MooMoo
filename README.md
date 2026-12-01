@@ -54,7 +54,7 @@ Sau đó chạy app Android trên emulator theo [mobile/README.md](mobile/README
 Khi chạy local:
 
 - **Database**: Postgres 16 trong Docker, `postgresql://moomoo:moomoo@localhost:5432/moomoo` (mật khẩu chỉ dùng trên máy, không phải bí mật). Bản online dùng Supabase.
-- **Ảnh** (`STORAGE_DRIVER=local`): lưu vào `apps/api/.uploads/`
+- **Ảnh** (`STORAGE_DRIVER=local`): lưu vào `apps/api/.uploads/`. Muốn lưu trên Cloudinary thì đặt `STORAGE_DRIVER=cloudinary` và `CLOUDINARY_URL=cloudinary://<api_key>:<api_secret>@<cloud_name>` cho tiến trình API (ảnh lưu dạng private, không commit key)
 - **AI** (`AI_PROVIDER=mock`): trả lời mẫu, không gọi AWS. Muốn thử AI thật thì đổi thành `bedrock` trong `apps/api/.env.local` và đăng nhập AWS (`aws configure` hoặc chạy trong CloudShell); mỗi lần gọi tính tiền theo lượt. Hoặc đặt `AI_PROVIDER=openai` và `OPENAI_API_KEY` (mặc định model `gpt-4.1-mini`, đổi bằng `OPENAI_MODEL`); chỉ đặt key cho tiến trình API, không bao giờ commit hay đưa vào app Android.
 
 ## Kiểm tra code

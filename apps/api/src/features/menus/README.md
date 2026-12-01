@@ -100,7 +100,9 @@ regeneration. Order module integration is still required. DELETE never hard-dele
 Local: `STORAGE_DRIVER=local` (files under apps/api/.uploads when running Next.js), `AI_PROVIDER=mock`.
 The mock returns synthetic items, **not** OCR results. AWS: `STORAGE_DRIVER=s3`, private `S3_BUCKET`,
 `AI_PROVIDER=bedrock`, `APP_REGION=ap-southeast-1`, and optionally
-`BEDROCK_MODEL_ID=global.amazon.nova-2-lite-v1:0`. AWS SDK uses the server's default
+`BEDROCK_MODEL_ID=global.amazon.nova-2-lite-v1:0`. Cloudinary instead of S3: `STORAGE_DRIVER=cloudinary` and
+`CLOUDINARY_URL=cloudinary://<api_key>:<api_secret>@<cloud_name>` (optional `CLOUDINARY_FOLDER`, default `moomoo`).
+Images are private raw assets; the app uploads to the API, which forwards them, and every read checks the sha256. AWS SDK uses the server's default
 credential chain (Amplify compute role in production). Never configure AWS credentials on mobile.
 
 OpenAI: `AI_PROVIDER=openai`, `OPENAI_API_KEY` (API process only) and optionally `OPENAI_MODEL`
