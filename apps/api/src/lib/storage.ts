@@ -219,9 +219,118 @@ class S3StorageService implements StorageService {
   }
 }
 
+/** Parses `cloudinary://<api_key>:<api_secret>@<cloud_name>` (the format Cloudinary shows in its console). */
+export function cloudinaryConfig(url: string | undefined) {
+  const match = /^cloudinary:\/\/([^:@\s]+):([^@\s]+)@([a-z0-9_-]+)$/i.exec(url?.trim() ?? '');
+  if (!match) throw new HttpError(503, 'storage_unavailable', 'Image storage is not configured');
+  return { apiKey: match[1], apiSecret: match[2], cloudName: match[3] };
+}
+
+/** Cloudinary request signature: sorted `key=value` pairs joined by `&`, then the API secret, SHA-1 hex. */
+export function cloudinarySignature(params: Record<string, string>, apiSecret: string) {
+  const payload = Object.keys(params)
+    .sort()
+    .map((name) => name + '=' + params[name])
+    .join('&');
+  return createHash('sha1')
+    .update(payload + apiSecret)
+    .digest('hex');
+}
+
+/**
+ * Stores each image as a private raw asset, so Cloudinary keeps the exact bytes (the key's sha256 is checked
+ * on every read) and nothing is reachable without a signed request. The app still uploads to this API,
+ * which forwards the bytes; the API secret never leaves the server.
+ */
+export class CloudinaryStorageService implements StorageService {
+  private readonly api: string;
+  constructor(
+    private readonly config: { apiKey: string; apiSecret: string; cloudName: string },
+    private readonly folder = 'moomoo',
+    private readonly fetcher: typeof fetch = fetch,
+  ) {
+    this.api = 'https://api.cloudinary.com/v1_1/' + encodeURIComponent(config.cloudName);
+  }
+  private publicId(key: string) {
+    metadata(key);
+    return this.folder ? this.folder + '/' + key : key;
+  }
+  private signed(params: Record<string, string>) {
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const all = { ...params, timestamp };
+    return {
+      ...all,
+      api_key: this.config.apiKey,
+      signature: cloudinarySignature(all, this.config.apiSecret),
+    };
+  }
+  private async call(input: string, init: RequestInit, timeoutMs: number) {
+    try {
+      return await this.fetcher(input, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    } catch {
+      throw new HttpError(503, 'storage_unavailable', 'Image storage is unavailable');
+    }
+  }
+  async upload(key: string, localUrl: string): Promise<Upload> {
+    return {
+      method: 'PUT',
+      url: localUrl,
+      headers: { 'Content-Type': metadata(key).mime },
+      expiresIn: IMAGE_UPLOAD_TTL_SECONDS,
+    };
+  }
+  async writeLocal(key: string, bytes: Buffer) {
+    return this.write(key, bytes);
+  }
+  async write(key: string, bytes: Buffer) {
+    const { mime } = metadata(key);
+    verifyImage(key, bytes);
+    const form = new FormData();
+    // overwrite=false keeps retries idempotent: the checksum is part of the key, so the stored bytes are the same.
+    for (const [name, value] of Object.entries(
+      this.signed({ public_id: this.publicId(key), type: 'private', overwrite: 'false' }),
+    ))
+      form.append(name, value);
+    form.append('file', new Blob([new Uint8Array(bytes)], { type: mime }), key.split('/').pop());
+    const res = await this.call(this.api + '/raw/upload', { method: 'POST', body: form }, 25_000);
+    if (!res.ok) throw new HttpError(503, 'storage_unavailable', 'Image storage is unavailable');
+  }
+  async exists(key: string) {
+    // Admin API lookup: answers 404 for a missing asset without downloading the file.
+    const auth = Buffer.from(this.config.apiKey + ':' + this.config.apiSecret).toString('base64');
+    const url =
+      this.api + '/resources/raw/private/' + this.publicId(key).split('/').map(encodeURIComponent).join('/');
+    const res = await this.call(url, { method: 'GET', headers: { authorization: 'Basic ' + auth } }, 5_000);
+    if (res.status === 404) return false;
+    if (!res.ok) throw new HttpError(503, 'storage_unavailable', 'Image storage is unavailable');
+    return true;
+  }
+  async read(key: string) {
+    metadata(key);
+    const query = new URLSearchParams(this.signed({ public_id: this.publicId(key), type: 'private' }));
+    const res = await this.call(this.api + '/raw/download?' + query, { method: 'GET' }, 25_000);
+    if (res.status === 404) throw notFound('Image has not been uploaded', 'image_not_uploaded');
+    if (!res.ok) throw new HttpError(503, 'storage_unavailable', 'Image storage is unavailable');
+    return verifyImage(key, Buffer.from(await res.arrayBuffer()));
+  }
+  async remove(key: string) {
+    const body = new URLSearchParams(
+      this.signed({ public_id: this.publicId(key), type: 'private', invalidate: 'true' }),
+    );
+    const res = await this.call(this.api + '/raw/destroy', { method: 'POST', body }, 5_000);
+    if (!res.ok) throw new HttpError(503, 'storage_unavailable', 'Image storage is unavailable');
+  }
+}
+
 export function storage(): StorageService {
   const driver = process.env.STORAGE_DRIVER ?? 's3';
   if (driver === 'local') return new LocalStorageService();
+  if (driver === 'cloudinary') {
+    return new CloudinaryStorageService(
+      cloudinaryConfig(process.env.CLOUDINARY_URL),
+      process.env.CLOUDINARY_FOLDER || 'moomoo',
+    );
+  }
   if (driver !== 's3' || !process.env.S3_BUCKET) {
     throw new HttpError(503, 'storage_unavailable', 'Image storage is not configured');
   }
