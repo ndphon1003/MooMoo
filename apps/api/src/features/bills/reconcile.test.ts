@@ -149,6 +149,18 @@ describe('Highlands receipt variants', () => {
     ];
     const matches = proposeMatches(highlands, withVolume, members, hints);
     expect(matches.map((match) => match.orderItemId)).toEqual(['small', 'medium', 'pate', 'freeze']);
+    // "PhinDi" vs "Phin Di" and the cup volume are not reported as a different item.
+    expect(audit(highlands, withVolume, members, matches)).toEqual([]);
+  });
+
+  it('still asks when the bill name is really different from the menu name', () => {
+    const renamed = variants.map((item) =>
+      item.id === 'pate' ? { ...item, itemName: 'Bánh mì que Patê' } : item,
+    );
+    const matches = proposeMatches(highlands, renamed, members, mockSuggestions(highlands, variants));
+    expect(audit(highlands, renamed, members, matches).map((difference) => difference.type)).toContain(
+      'ITEM',
+    );
   });
 
   it('still refuses a volume-only size the bill does not print', () => {

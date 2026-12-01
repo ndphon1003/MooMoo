@@ -71,8 +71,10 @@ function variantSuffix(value: string, item: ExpectedItem) {
   return prefix;
 }
 
+// Spacing is the only difference forgiven: "Phin Di Hạnh Nhân" on the bill is "PhinDi Hạnh Nhân" on the menu.
 function samePrintedVariant(item: ExpectedItem, name: string) {
-  return variantSuffix(name, item) === label(item.itemName);
+  const printed = variantSuffix(name, item);
+  return printed !== null && printed.replace(/ /gu, '') === label(item.itemName).replace(/ /gu, '');
 }
 
 // Development-only stand-in for the model. Production must use its own proposed IDs.

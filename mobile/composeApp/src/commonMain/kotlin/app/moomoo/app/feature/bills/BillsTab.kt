@@ -106,10 +106,10 @@ internal fun BillsTab(
     members: Map<String, String>,
     canAddBill: Boolean,
     showSampleBill: Boolean,
-    onConfirmed: () -> Unit,
+    onPlanChanged: () -> Unit,
     onRequestPayment: () -> Unit,
 ) {
-    val vm: BillsViewModel = viewModel(key = "bills-$planId") { BillsViewModel(repository, payments, groupId, planId, onConfirmed) }
+    val vm: BillsViewModel = viewModel(key = "bills-$planId") { BillsViewModel(repository, payments, groupId, planId, onPlanChanged) }
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(vm) { vm.load() }
     val colors = MaterialTheme.colorScheme

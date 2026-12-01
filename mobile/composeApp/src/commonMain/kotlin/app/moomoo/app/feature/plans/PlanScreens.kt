@@ -300,7 +300,7 @@ fun PlanScreen(
                     members = state.members,
                     canAddBill = state.canManageOrder,
                     showSampleBill = showSampleMenu,
-                    onConfirmed = vm::refresh,
+                    onPlanChanged = vm::refresh,
                     onRequestPayment = { sheet = PocScreen.RequestPayment },
                 )
             }
