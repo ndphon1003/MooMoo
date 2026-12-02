@@ -139,6 +139,44 @@ describe('bill AI adapter', () => {
     await expect(readReceipt(image)).rejects.toMatchObject({ code: 'bill_ai_invalid' });
   });
 
+  it('ignores oversized optional purchase time without rejecting valid amounts', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    send.mockResolvedValue(
+      toolResponse('read_bill', { ...receipt, purchasedAt: '2025-01-24T14:37' + 'x'.repeat(80) }),
+    );
+    expect(await readReceipt(image)).toEqual({ ...receipt, purchasedAt: null });
+  });
+
+  it('deduplicates grounded hints and quarantines unknown or conflicting bill references', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    const first = '00000000-0000-4000-8000-000000000001';
+    const second = '00000000-0000-4000-8000-000000000002';
+    const unknown = '00000000-0000-4000-8000-000000000003';
+    const order = [first, second].map((id) => ({
+      id,
+      memberId: id,
+      itemName: 'Cà phê mẫu',
+      quantity: 1,
+      remaining: 1,
+      unitPrice: 40000n,
+    }));
+    const threeLines = { ...receipt, items: [receipt.items[0], receipt.items[0], receipt.items[0]] };
+    send.mockResolvedValue(
+      toolResponse('match_bill', {
+        suggestions: [
+          { billIndex: '0', orderItemIds: [first, first] },
+          { billIndex: 0, orderItemIds: [first] },
+          { billIndex: 1, orderItemIds: [first, unknown] },
+          { billIndex: 1, orderItemIds: [first] },
+          { billIndex: 2, orderItemIds: [first] },
+          { billIndex: 2, orderItemIds: [second] },
+          { billIndex: 99, orderItemIds: [second] },
+        ],
+      }),
+    );
+    expect(await suggestReceiptMatches(threeLines, order)).toEqual([{ billIndex: 0, orderItemIds: [first] }]);
+  });
+
   it('passes selected variants and remaining quantities, not member identities, to matching', async () => {
     vi.stubEnv('AI_PROVIDER', 'bedrock');
     const id = '00000000-0000-4000-8000-000000000001';
@@ -214,6 +252,22 @@ describe('bill AI on OpenAI', () => {
     await expect(readReceipt(image)).rejects.toMatchObject({ code: 'bill_ai_invalid' });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('detail', { status: 429 })));
     await expect(readReceipt(image)).rejects.toMatchObject({ status: 503, code: 'ai_unavailable' });
+  });
+
+  it('leaves a malformed or stale hint unmatched instead of failing the entire review', async () => {
+    vi.stubEnv('AI_PROVIDER', 'openai');
+    vi.stubEnv('OPENAI_API_KEY', 'test-key');
+    const id = '00000000-0000-4000-8000-000000000001';
+    openAi('match_bill', {
+      suggestions: [
+        { billIndex: 0, orderItemIds: ['invalid-id'] },
+        { billIndex: 1, orderItemIds: [id] },
+      ],
+    });
+    const result = await suggestReceiptMatches(receipt, [
+      { id, memberId: id, itemName: 'Cà phê mẫu', quantity: 1, remaining: 1, unitPrice: 40000n },
+    ]);
+    expect(result).toEqual([{ billIndex: 1, orderItemIds: [id] }]);
   });
 
   it('matches with text only and without member identities', async () => {
