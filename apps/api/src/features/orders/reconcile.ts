@@ -54,20 +54,23 @@ function parseQuantityItem(body: string) {
   return { quantity, body: match[2] };
 }
 
-function simpleRequest(message: Message): Request | undefined {
+function simpleRequest(message: Message, catalog: CatalogItem[]): Request | undefined {
   const text = normalizeName(message.content);
   const prefix = requestPrefix.exec(text);
   if (!prefix || !isExplicitAddition(message.content)) return;
-  const request = parseQuantityItem(text.slice(prefix[0].length));
-  if (!request) return;
-  const body = request.body.replace(/(?: (?:nua|nha|nhe|cho minh|cho toi))+$/g, '');
+  const remainder = text.slice(prefix[0].length);
+  const request = parseQuantityItem(remainder);
+  const body = (request?.body ?? remainder).replace(/(?: (?:nua|nha|nhe|cho minh|cho toi))+$/g, '');
   if (/\b(?:va|hoac|doi|bo|huy|khong|it|nhieu|them|bot)\b/.test(body)) return;
   const size = /(?: size)? ([sml])$/.exec(body);
   const name = size ? body.slice(0, size.index) : body;
   if (!name) return;
+  // An explicit "thêm <dish>" can mean one item, but only if the catalog grounds
+  // the complete name. Do not apply this to vague quantities or conversational text.
+  if (!request && (!prefix[1].includes('them') || !candidates(catalog, name).length)) return;
   return {
     name,
-    quantity: request.quantity,
+    quantity: request?.quantity ?? 1,
     size: size?.[1] as Size | undefined,
     addition: prefix[1].includes('them'),
   };
@@ -86,12 +89,21 @@ function candidates(catalog: CatalogItem[], raw: string) {
   }
   const compact = (s: string) => normalizeName(s).replace(/ /g, '');
   const exact = catalog.filter((item) => compact(item.name) === compact(name));
-  if (exact.length) return exact;
   const short = name.replace(/^banh mi que /, '');
   if (short !== name) {
+    if (exact.length) return exact;
     const matches = catalog.filter((item) => normalizeName(item.name) === short);
     if (matches.length) return matches;
+  } else {
+    // Reverse the existing category alias. Keep every matching product so a
+    // short name shared across multiple menus/variants remains ambiguous.
+    const aliases = catalog.filter((item) => {
+      const full = normalizeName(item.name);
+      return full.startsWith('banh mi que ') && full.slice('banh mi que '.length) === name;
+    });
+    if (aliases.length) return [...exact, ...aliases];
   }
+  if (exact.length) return exact;
   if (compact(name).length < 5) return [];
   // Require a prefix ending at a catalog word boundary, allowing PhinDi / Phin Di spacing.
   return catalog.filter((item) => {
@@ -837,10 +849,10 @@ export function reconcileExplicitRequests(data: OrderInput, reviewed: Output): O
   const output = structuredClone(reviewed);
   const histories = new Map<string, Message[]>();
   for (const [index, message] of data.messages.entries()) {
-    const direct = simpleRequest(message);
+    const direct = simpleRequest(message, data.catalog);
     const copy = copyRequest(message, data.members);
     const earlier = copy ? (histories.get(copy.memberId) ?? []).filter((entry) => !nonOrder(entry)) : [];
-    const original = earlier.length === 1 ? simpleRequest(earlier[0]) : undefined;
+    const original = earlier.length === 1 ? simpleRequest(earlier[0], data.catalog) : undefined;
     const reference = copy && original?.quantity === 1 ? earlier[0] : undefined;
     const request =
       direct ??
@@ -852,7 +864,7 @@ export function reconcileExplicitRequests(data: OrderInput, reviewed: Output): O
 
     // A later update, cancellation, or unclear message may change this request. Leave it to AI.
     const later = data.messages.slice(index + 1).filter((entry) => entry.memberId === message.memberId);
-    if (later.some((entry) => !nonOrder(entry) && !simpleRequest(entry)?.addition)) continue;
+    if (later.some((entry) => !nonOrder(entry) && !simpleRequest(entry, data.catalog)?.addition)) continue;
     const related = output.lines.filter((line) =>
       ownSources(line).some((source) => source.messageId === message.id),
     );
