@@ -118,6 +118,18 @@ function invalidReview(reason: ReviewReason): never {
   throw new InvalidReviewError(reason);
 }
 
+type SourceReason =
+  | 'source_message_not_found'
+  | 'source_member_mismatch'
+  | 'source_member_not_found'
+  | 'source_type_conflict'
+  | 'source_missing_own_request';
+
+function reportSource(reason: SourceReason, action: 'normalized' | 'confirmation' | 'rejected') {
+  // Fixed labels only: never log chat, IDs, raw model output or credentials.
+  console.warn('[moomoo]', { event: 'order.review.source', reason, action });
+}
+
 export function validateReview(data: OrderInput, raw: unknown): Output {
   assertCredentialFree(raw);
   const parsed = reviewSchema.safeParse(raw);
@@ -130,8 +142,17 @@ export function validateReview(data: OrderInput, raw: unknown): Output {
   const kept: Output['lines'] = [];
   const unresolved = new Set<string>();
   for (const entry of output.needsChoice) {
-    if (messages.get(entry.sourceMessageId)?.memberId !== entry.memberId || !memberIds.has(entry.memberId)) {
+    const message = messages.get(entry.sourceMessageId);
+    if (!message || !memberIds.has(message.memberId)) {
+      reportSource(message ? 'source_member_not_found' : 'source_message_not_found', 'rejected');
       invalidReview('source');
+    }
+    if (message.memberId !== entry.memberId) {
+      reportSource('source_member_mismatch', 'normalized');
+      entry.memberId = message.memberId;
+      // The proposed question/candidates may belong to someone else.
+      entry.question = 'Vui lòng xác nhận nội dung đặt, đổi hoặc hủy món trong tin nhắn này.';
+      entry.candidateMenuItemIds = [];
     }
     // Invalid candidates are suggestions, not order evidence. Remove them rather than inventing IDs.
     entry.candidateMenuItemIds = [...new Set(entry.candidateMenuItemIds)].filter((id) => catalog.has(id));
@@ -156,21 +177,55 @@ export function validateReview(data: OrderInput, raw: unknown): Output {
     M: /^(?:size\s+)?(m|vừa)(\s|\(|-|$)/i,
     L: /^(?:size\s+)?(l|lớn)(\s|\(|-|$)/i,
   };
-  // Check each line before pricing. A valid own source is required even to request confirmation.
-  // Never move an unattributable request to another member or use an invented price.
+  // Never price a line whose ownership or request history is uncertain. Quarantine it
+  // against real messages of the declared member; only infer a missing member from
+  // unanimous, existing own sources. Do not silently reassign a valid member.
   for (const line of output.lines) {
     const unique = new Map<string, (typeof line.sources)[number]>();
+    let conflict = false;
     for (const source of line.sources) {
       const previous = unique.get(source.messageId);
-      if (previous && previous.sourceType !== source.sourceType) invalidReview('source');
+      if (previous && previous.sourceType !== source.sourceType) conflict = true;
       unique.set(source.messageId, source);
+    }
+    const originalOwn = line.sources.filter((source) => source.sourceType !== 'REFERENCE');
+    const senders = new Set(originalOwn.map((source) => messages.get(source.messageId)?.memberId));
+    const [sender] = senders;
+    if (!memberIds.has(line.memberId) && senders.size === 1 && sender && memberIds.has(sender)) {
+      reportSource('source_member_not_found', 'normalized');
+      line.memberId = sender;
+    }
+    const ownMessages = originalOwn
+      .map((source) => messages.get(source.messageId))
+      .filter((message) => message?.memberId === line.memberId);
+    const reason: SourceReason | undefined = !memberIds.has(line.memberId)
+      ? 'source_member_not_found'
+      : conflict
+        ? 'source_type_conflict'
+        : !originalOwn.length
+          ? 'source_missing_own_request'
+          : originalOwn.some((source) => !messages.has(source.messageId))
+            ? 'source_message_not_found'
+            : originalOwn.some((source) => messages.get(source.messageId)?.memberId !== line.memberId)
+              ? 'source_member_mismatch'
+              : undefined;
+    if (reason) {
+      // A REFERENCE alone is not evidence of a purchase. If there is no real own
+      // request, keep the bounded AI repair/422 path instead of inventing an anchor.
+      if (!memberIds.has(line.memberId) || !ownMessages.length) {
+        reportSource(reason, 'rejected');
+        invalidReview('source');
+      }
+      reportSource(reason, 'confirmation');
+      for (const message of ownMessages) {
+        if (!message) continue;
+        represented.add(message.id);
+        confirm(message.id, message.memberId, 'Vui lòng xác nhận món và thay đổi trong tin nhắn này.');
+      }
+      continue;
     }
     line.sources = [...unique.values()];
     const own = line.sources.filter((source) => source.sourceType !== 'REFERENCE');
-    if (!own.length || !memberIds.has(line.memberId)) invalidReview('source');
-    for (const source of own) {
-      if (messages.get(source.messageId)?.memberId !== line.memberId) invalidReview('source');
-    }
     const ordered = own.map((source) => messages.get(source.messageId)!).sort((a, b) => a.index - b.index);
     const latest = ordered[ordered.length - 1];
     const references = line.sources.filter((source) => source.sourceType === 'REFERENCE');

@@ -1,3 +1,5 @@
+import { suggestionsSchema } from './schema';
+
 // Repair AI bill output only where the value has one certain meaning. Amounts are still
 // completed by completeReceipt, and only when the other fields imply one unique value.
 
@@ -29,7 +31,7 @@ const pad = (value: string) => value.padStart(2, '0');
 export function purchaseTimeText(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const text = value.trim();
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(text)) return text;
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(text)) return text.length <= 64 ? text : null;
   const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})[ ,]+(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(text);
   if (iso) {
     const [, y, m, d, h, min, s] = iso;
@@ -107,4 +109,50 @@ export function normalizeSuggestions(value: unknown): unknown {
         isRecord(entry) ? { billIndex: count(entry.billIndex), orderItemIds: entry.orderItemIds } : entry,
       ),
   };
+}
+
+// Matching output is a set of hints, not financial evidence. Keep a receipt line
+// unmatched if its hints conflict or refer outside the actual order snapshot.
+// Preserve the strict root/capacity checks and never invent an order ID.
+export function normalizeGroundedSuggestions(
+  value: unknown,
+  receiptLength: number,
+  activeOrderIds: ReadonlySet<string>,
+): unknown {
+  if (!isRecord(value) || !Array.isArray(value.suggestions) || value.suggestions.length > 100) {
+    return value;
+  }
+  const hints = new Map<number, string[]>();
+  const rejected = new Set<number>();
+  const report = (reason: 'invalid_bill_index' | 'invalid_order_reference' | 'conflicting_hints') =>
+    console.warn('[moomoo]', { event: 'bill.ai.match', reason });
+  for (const entry of value.suggestions) {
+    const index = isRecord(entry) ? count(entry.billIndex) : undefined;
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= receiptLength) {
+      report('invalid_bill_index');
+      continue;
+    }
+    if (rejected.has(index)) continue;
+    const ids = isRecord(entry) && Array.isArray(entry.orderItemIds) ? entry.orderItemIds : [];
+    const parsed = suggestionsSchema.shape.suggestions.element.safeParse({
+      billIndex: index,
+      orderItemIds: [...new Set(ids)],
+    });
+    if (!parsed.success || parsed.data.orderItemIds.some((id) => !activeOrderIds.has(id))) {
+      report('invalid_order_reference');
+      rejected.add(index);
+      hints.delete(index);
+      continue;
+    }
+    const next = [...parsed.data.orderItemIds].sort();
+    const prior = hints.get(index);
+    if (prior && (prior.length !== next.length || prior.some((id, i) => id !== next[i]))) {
+      report('conflicting_hints');
+      rejected.add(index);
+      hints.delete(index);
+      continue;
+    }
+    hints.set(index, next);
+  }
+  return { suggestions: [...hints].map(([billIndex, orderItemIds]) => ({ billIndex, orderItemIds })) };
 }
