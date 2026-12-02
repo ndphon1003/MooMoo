@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readReceipt, suggestReceiptMatches } from './ai';
 import { billExtractionPrompt, billReconciliationPrompt } from './prompt';
+import { audit, proposeMatches } from './reconcile';
 import { aiReceiptSchema, receiptSchema, suggestionsSchema } from './schema';
 
 const { send, destroy } = vi.hoisted(() => ({ send: vi.fn(), destroy: vi.fn() }));
@@ -175,6 +176,38 @@ describe('bill AI adapter', () => {
       }),
     );
     expect(await suggestReceiptMatches(threeLines, order)).toEqual([{ billIndex: 0, orderItemIds: [first] }]);
+  });
+
+  it('keeps invalid AI assignments blocking through the reconciliation audit', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    const id = '00000000-0000-4000-8000-000000000001';
+    const order = [
+      {
+        id,
+        memberId: id,
+        itemName: receipt.items[0].itemName,
+        quantity: receipt.items[0].quantity,
+        remaining: receipt.items[0].quantity,
+        unitPrice: BigInt(receipt.items[0].unitPrice),
+      },
+    ];
+    send.mockResolvedValue(
+      toolResponse('match_bill', {
+        suggestions: [
+          { billIndex: 0, orderItemIds: [id] },
+          { billIndex: 1, orderItemIds: ['invalid-id'] },
+        ],
+      }),
+    );
+    const members = new Set([id]);
+    const hints = await suggestReceiptMatches(receipt, order);
+    const matches = proposeMatches(receipt, order, members, hints);
+    expect(matches).toEqual([
+      { billIndex: 0, orderItemId: id, memberId: id, quantity: receipt.items[0].quantity },
+    ]);
+    expect(audit(receipt, order, members, matches)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ type: 'MEMBER', billIndex: 1 })]),
+    );
   });
 
   it('passes selected variants and remaining quantities, not member identities, to matching', async () => {
