@@ -240,11 +240,87 @@ describe('Bedrock order review', () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
-  it('still rejects an invalid CHANGE source even when the flag can be derived', () => {
+  it('quarantines a foreign CHANGE without charging the wrong member', () => {
     const { data, reviewed } = scenario();
     const changed = reviewed.lines.find((line) => line.isChanged)!;
     changed.sources.push({ messageId: 'highlands-3', sourceType: 'CHANGE' });
+    const output = validateReview(data, reviewed);
+    expect(output.lines.some((line) => line.memberId === members[0])).toBe(false);
+    expect(output.lines.some((line) => line.memberId === members[1] && line.menuItemId === id(10))).toBe(true);
+    expect(output.needsChoice).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sourceMessageId: 'highlands-2', memberId: members[0] }),
+        expect.objectContaining({ sourceMessageId: 'highlands-6', memberId: members[0] }),
+      ]),
+    );
+  });
+
+  it('derives a nonexistent member from unanimous real own sources', () => {
+    const { data, expected, reviewed } = scenario();
+    reviewed.lines.find((line) => line.menuItemId === id(12))!.memberId = id(999);
+    expect(validateReview(data, reviewed)).toEqual(expected);
+  });
+
+  it('corrects a choice sender from the real message without retaining suspect candidates', () => {
+    const { data, reviewed } = scenario();
+    reviewed.needsChoice[0].memberId = members[0];
+    const output = validateReview(data, reviewed);
+    expect(output.needsChoice).toEqual([
+      expect.objectContaining({
+        memberId: members[3],
+        sourceMessageId: 'highlands-10',
+        candidateMenuItemIds: [],
+      }),
+    ]);
+  });
+
+  it('quarantines a source type conflict even if another role would be valid', () => {
+    const { data, reviewed } = scenario();
+    const line = reviewed.lines.find((entry) => entry.menuItemId === id(12))!;
+    line.sources.push({ messageId: 'highlands-5', sourceType: 'CHANGE' });
+    const output = validateReview(data, reviewed);
+    expect(output.lines.some((entry) => entry.menuItemId === id(12))).toBe(false);
+    expect(output.needsChoice).toEqual(
+      expect.arrayContaining([expect.objectContaining({ sourceMessageId: 'highlands-5' })]),
+    );
+  });
+
+  it('quarantines unknown own sources when a real own request anchors the confirmation', () => {
+    const { data, reviewed } = scenario();
+    const line = reviewed.lines.find((entry) => entry.menuItemId === id(12))!;
+    line.sources.push({ messageId: 'unknown', sourceType: 'CHANGE' });
+    const output = validateReview(data, reviewed);
+    expect(output.lines.some((entry) => entry.menuItemId === id(12))).toBe(false);
+    expect(output.needsChoice).toEqual(
+      expect.arrayContaining([expect.objectContaining({ sourceMessageId: 'highlands-5' })]),
+    );
+  });
+
+  it('rejects a line with no verifiable own anchor instead of inventing a member or purchase', () => {
+    const { data, reviewed } = scenario();
+    const line = reviewed.lines.find((entry) => entry.menuItemId === id(12))!;
+    line.sources = [{ messageId: 'highlands-2', sourceType: 'REFERENCE' }];
     expect(() => validateReview(data, reviewed)).toThrow('inconsistent: source');
+    line.sources = [{ messageId: 'unknown', sourceType: 'REQUEST' }];
+    expect(() => validateReview(data, reviewed)).toThrow('inconsistent: source');
+    line.sources = [{ messageId: 'highlands-2', sourceType: 'REQUEST' }];
+    expect(() => validateReview(data, reviewed)).toThrow('inconsistent: source');
+  });
+
+  it('rejects an ambiguity that cannot be grounded in a real message', () => {
+    const { data, reviewed } = scenario();
+    reviewed.needsChoice[0].sourceMessageId = 'unknown';
+    expect(() => validateReview(data, reviewed)).toThrow('inconsistent: source');
+  });
+
+  it('recovers a grounded source error through the generation pipeline without another AI call', async () => {
+    vi.stubEnv('AI_PROVIDER', 'bedrock');
+    const { data, expected, reviewed } = scenario();
+    reviewed.lines.find((line) => line.menuItemId === id(12))!.memberId = id(999);
+    send.mockResolvedValueOnce(response('build_order', expected));
+    send.mockResolvedValueOnce(response('review_order', reviewed));
+    await expect(buildOrder(data)).resolves.toEqual({ provider: 'bedrock', output: expected });
+    expect(send).toHaveBeenCalledTimes(2);
   });
 
   it('repairs invalid coverage with one additional bounded review', async () => {
