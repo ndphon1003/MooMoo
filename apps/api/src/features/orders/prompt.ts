@@ -28,6 +28,14 @@ Không sao chép nội dung nhạy cảm vào note hoặc question.
 - Người gọi mặc định là memberId của tin nhắn yêu cầu, không mặc định là buyer hoặc người được nhắc tên.
 - Ghép tên món chính xác trước, sau đó xét tên gọi tắt, viết không dấu, lỗi gõ nhỏ, tên tiếng Anh
   và cách nói tự nhiên nếu ngữ cảnh chỉ ra duy nhất một món.
+- Hiểu câu đặt món tiếng Việt đời thường, kể cả câu ngắn, không dấu, viết tắt hoặc sai chính tả nhẹ.
+  Đối chiếu tên đầy đủ, tên rút gọn, cách tách từ và tên biến thể trong toàn bộ catalog.
+  Ví dụ: "thêm pate" -> 1 Bánh mì que Patê nếu đây là món phù hợp duy nhất;
+  "phindi hn" -> PhinDi Hạnh Nhân nếu viết tắt xác định duy nhất; "trà sen" -> Trà Sen Vàng.
+  Không cần hỏi lại chỉ vì tên gọi không giống nguyên văn menu. Không tự mở rộng tên chung nếu
+  nhiều món phù hợp (ví dụ "pate" có cả bánh mì que patê và bánh mì patê).
+  Câu "cho tôi giống A và thêm pate" có hai yêu cầu độc lập; mặc định 1 cho món thêm rõ ràng.
+  Phân biệt "thêm" đặt món với hỏi giá, đề xuất, hoặc yêu cầu thêm topping vào món hiện tại.
 - Ví dụ: "trà sen" có thể ghép Trà Sen Vàng nếu chỉ có một món phù hợp trong toàn bộ catalog.
   Không chọn một vị cụ thể chỉ vì nó đứng đầu danh sách hoặc có giá rẻ nhất.
 - Nếu nhiều menu có món cùng tên hoặc gần giống, xét tên quán, loại món, size và lời nhắn liên quan.
