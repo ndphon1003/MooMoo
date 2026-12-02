@@ -6,7 +6,7 @@ import type { StoredImage } from '@/lib/storage';
 import { assertCredentialFree } from '@/features/orders';
 import { aiReceiptSchema, suggestionsSchema, type Receipt } from './schema';
 import { completeReceipt } from './complete-receipt';
-import { normalizeReceiptOutput, normalizeSuggestions } from './normalize';
+import { normalizeGroundedSuggestions, normalizeReceiptOutput } from './normalize';
 import { billExtractionPrompt, billReconciliationPrompt } from './prompt';
 import { mockSuggestions, type ExpectedItem } from './reconcile';
 
@@ -171,6 +171,8 @@ export async function suggestReceiptMatches(receipt: Receipt, order: ExpectedIte
     throw new HttpError(422, 'bill_ai_limit', 'Bill AI input is too large');
   }
   const text = JSON.stringify(data);
+  const activeOrderIds = new Set(data.order.map((item) => item.id));
+  const normalize = (raw: unknown) => normalizeGroundedSuggestions(raw, receipt.items.length, activeOrderIds);
   const result =
     selected === 'openai'
       ? await invokeOpenAi(
@@ -178,14 +180,14 @@ export async function suggestReceiptMatches(receipt: Receipt, order: ExpectedIte
           billReconciliationPrompt,
           [{ type: 'input_text', text }],
           suggestionsSchema,
-          normalizeSuggestions,
+          normalize,
         )
       : await invokeBedrock(
           'match_bill',
           billReconciliationPrompt,
           [{ text }],
           suggestionsSchema,
-          normalizeSuggestions,
+          normalize,
         );
   return result.suggestions;
 }
