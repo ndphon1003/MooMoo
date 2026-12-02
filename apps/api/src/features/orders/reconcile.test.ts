@@ -107,6 +107,52 @@ function scenario() {
   return { data, output };
 }
 
+describe('grounded Vietnamese short names', () => {
+  function data(content: string, catalog = [food(18, 'Bánh mì que Patê', 19000)]) {
+    return {
+      catalog,
+      members: [{ id: members[0], name: 'Buyer' }],
+      messages: [{ id: 'm1', memberId: members[0], content, createdAt: new Date(0).toISOString() }],
+    };
+  }
+
+  it.each([
+    ['thêm pate', 1],
+    ['cho tôi thêm Patê nha', 1],
+    ['cho tôi 2 pate', 2],
+    ['thêm hai patê', 2],
+  ])('resolves %s against the full menu label', (content, quantity) => {
+    const result = reconcileExplicitRequests(data(content), { lines: [], needsChoice: [] });
+    expect(result.lines).toEqual([
+      expect.objectContaining({
+        memberId: members[0],
+        menuItemId: id(18),
+        quantity,
+        sources: [{ messageId: 'm1', sourceType: 'REQUEST' }],
+      }),
+    ]);
+    expect(result.needsChoice).toEqual([]);
+  });
+
+  it('keeps a short label ambiguous when it belongs to more than one catalog item', () => {
+    const result = reconcileExplicitRequests(
+      data('thêm pate', [food(18, 'Bánh mì que Patê', 19000), food(19, 'Patê', 25000)]),
+      { lines: [], needsChoice: [] },
+    );
+    expect(result.lines).toEqual([]);
+    expect(result.needsChoice).toEqual([
+      expect.objectContaining({ candidateMenuItemIds: [id(19), id(18)] }),
+    ]);
+  });
+
+  it.each(['thêm vài pate', 'thêm thông tin', 'pate giá bao nhiêu'])(
+    'does not invent a single purchase for %s',
+    (content) => {
+      expect(reconcileExplicitRequests(data(content), { lines: [], needsChoice: [] }).lines).toEqual([]);
+    },
+  );
+});
+
 describe('explicit catalog and temporal reconciliation', () => {
   it('repairs the observed result with the extracted 31-item catalog, without inventing combo options', () => {
     const { data, output } = scenario();
