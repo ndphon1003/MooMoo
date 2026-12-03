@@ -230,7 +230,7 @@ Lệnh seed chỉ chạy trên database có tên dạng `moomoo_demo` hoặc `mo
    DEMO_PASSWORD=<mật khẩu chung cho 4 tài khoản demo, 12–128 ký tự>
    ```
 
-3. Chạy migration, seed và API:
+3. Dừng `pnpm dev` nếu đang chạy (Ctrl+C), vì API đang mở giữ kết nối tới database cũ. Rồi chạy migration, seed và API:
 
    ```bash
    pnpm --filter api db:migrate
