@@ -27,3 +27,13 @@ read back 200 image/jpeg 313473 bytes; same as sent: true
 ```
 
 No `apps/api/.uploads/` folder was created, so the bytes came from Cloudinary, not local disk.
+
+## Fresh clone check (03/12, after the submission fixes)
+
+Cloned `docs/readme-install-screenshots` from GitHub into an empty folder and followed the README as written (own Docker project so the existing local DB was untouched):
+
+- `pnpm local:setup`, the `node -e` JWT_SECRET line (wrote a 64-hex secret), `pnpm --filter api db:migrate` (all 19 migrations), `pnpm dev` on port 3000. `/api/health` ok, `POST /api/auth/register` 201, `POST /api/auth/login` 200.
+- Demo database: `docker compose exec db createdb -U moomoo moomoo_demo`, the `.env.local` values from the README, migrate, `db:seed:demo` twice (both "Demo accounts and Sasin fixtures are ready."), `pnpm dev`. `GET /api/auth/demo-accounts` lists Phôn, Vũ, Thảo, Giám khảo; logging in as Giám khảo with `DEMO_PASSWORD` works; all four wallets hold 500000.
+- The Google Drive APK link opens without sign-in, and the downloaded file has the same SHA-256 as the Release asset.
+
+Not run here: the Gradle build of the demo APK.
