@@ -24,6 +24,50 @@ Giao diện app bằng tiếng Việt. Tiền luôn là số nguyên VND (`BIGIN
 | Thanh toán MoMo         | Gửi yêu cầu thanh toán, chuyển tiền vào ví MoMo của người nhận (có idempotency key), màn hình chuyển thành công, và người nhận xác nhận "Đã nhận" (có hoàn tác). **Ví và giao dịch là mô phỏng (`provider: MOCK`); không gọi API MoMo thật.**    |
 | Chế độ demo             | Khi bật `DEMO_MODE=true` trên một database demo riêng, API tạo sẵn tài khoản mẫu và app hiện màn chọn tài khoản một chạm. Nếu không, app dùng đăng nhập thật bằng số điện thoại + mật khẩu.                                                      |
 
+## Cài app Android
+
+Bản cài sẵn nằm ở GitHub Release [v1.0.0](https://github.com/ndphon1003/MooMoo/releases/tag/v1.0.0): file **MooMoo-v1.0.0.apk** (khoảng 10 MB). APK này trỏ tới API đã deploy ở `https://moomoo-api.onrender.com`, nên chỉ cần cài là dùng được, không phải chạy server. Đăng nhập bằng số điện thoại + mật khẩu; chưa có tài khoản thì bấm "Đăng ký".
+
+Server dùng gói miễn phí của Render, ngủ sau 15 phút không ai dùng. Nếu lần mở đầu báo lỗi kết nối, mở https://moomoo-api.onrender.com/api/health trên trình duyệt, chờ khoảng 1 phút đến khi thấy `"ok":true` rồi thử lại trong app.
+
+### Cài trên emulator Android
+
+1. Mở Android Studio → **Device Manager** → tạo một thiết bị ảo (ví dụ Pixel, Android 14 hoặc 15) rồi bấm ▶ để bật.
+2. Tải `MooMoo-v1.0.0.apk` từ trang Release về máy tính.
+3. Cài bằng một trong hai cách:
+   - Kéo thả file `.apk` vào cửa sổ emulator.
+   - Hoặc dùng `adb` (có sẵn trong Android SDK, thư mục `platform-tools`):
+
+     ```bash
+     adb devices                                   # tìm tên emulator, ví dụ emulator-5554
+     adb -s emulator-5554 install -r MooMoo-v1.0.0.apk
+     ```
+
+4. Mở app **MooMoo** trong danh sách ứng dụng của emulator.
+
+Nếu `adb install` báo `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, emulator đang có một bản MooMoo ký bằng key khác. Gỡ bản cũ rồi cài lại: `adb -s emulator-5554 uninstall app.moomoo` (lệnh này xóa phiên đăng nhập đang lưu trong app).
+
+### Cài trên điện thoại Android thật
+
+Cách 1, tải thẳng trên điện thoại:
+
+1. Mở trang [Release v1.0.0](https://github.com/ndphon1003/MooMoo/releases/tag/v1.0.0) bằng Chrome trên điện thoại, mục **Assets**, bấm `MooMoo-v1.0.0.apk` để tải.
+2. Mở file vừa tải (thông báo tải xuống hoặc app **Files**). Khi Android hỏi, cho phép Chrome (hoặc Files) **cài ứng dụng không rõ nguồn gốc**, rồi bấm **Cài đặt**.
+3. Nếu Play Protect cảnh báo ứng dụng lạ, chọn **Chi tiết khác → Vẫn cài đặt**. APK được ký bằng debug key nên Play Protect không nhận ra nhà phát triển.
+
+Cách 2, cài qua cáp USB từ máy tính:
+
+1. Trên điện thoại: **Cài đặt → Thông tin điện thoại**, chạm **Số hiệu bản tạo** 7 lần để bật **Tùy chọn nhà phát triển**, rồi bật **Gỡ lỗi USB** trong đó.
+2. Cắm cáp, chọn **Cho phép** trên hộp thoại gỡ lỗi USB của điện thoại.
+3. Trên máy tính:
+
+   ```bash
+   adb devices                                   # điện thoại hiện dạng <serial>  device
+   adb -s <serial> install -r MooMoo-v1.0.0.apk
+   ```
+
+Tên các mục cài đặt có thể khác một chút giữa các hãng (Samsung, Xiaomi, Oppo…). Nếu máy đã có bản MooMoo ký bằng key khác, gỡ bản cũ trước.
+
 ## Kiến trúc
 
 ```
@@ -99,13 +143,53 @@ npx dotenv -e .env.local -- npx next dev -p 3040
 
 Bedrock dùng cách đăng nhập AWS thông thường (ví dụ `aws configure`, SSO, hoặc API key của Bedrock trong `AWS_BEARER_TOKEN_BEDROCK`). API key của Bedrock có hạn dùng, nên cần làm mới trước buổi demo.
 
+### Chạy với ảnh thật trên Cloudinary (không dùng mock)
+
+Mặc định `.env.example` dùng `STORAGE_DRIVER=local` (ảnh nằm trong `apps/api/.uploads/`) và `AI_PROVIDER=mock` (AI trả lời mẫu). Để chạy giống bản đã deploy, ảnh menu và hóa đơn được lưu thật trên Cloudinary và AI đọc ảnh thật:
+
+1. Tạo tài khoản ở [cloudinary.com](https://cloudinary.com) (gói Free là đủ). Trong Console, vào **Settings → API Keys** và chép dòng **API environment variable**, có dạng `cloudinary://<api_key>:<api_secret>@<cloud_name>`.
+2. Sửa `apps/api/.env.local` (file này nằm trong .gitignore, không commit):
+
+   ```bash
+   STORAGE_DRIVER=cloudinary
+   CLOUDINARY_URL=cloudinary://<api_key>:<api_secret>@<cloud_name>
+   CLOUDINARY_FOLDER=moomoo-dev        # thư mục trên Cloudinary, để trống thì là "moomoo"
+   AI_PROVIDER=openai                  # hoặc bedrock; giữ mock nếu chỉ muốn thử lưu ảnh
+   OPENAI_API_KEY=<key của bạn>
+   OPENAI_MODEL=gpt-4.1
+   JWT_SECRET=<chuỗi ngẫu nhiên, tạo bằng lệnh bên dưới>
+   DEMO_MODE=false
+   ```
+
+   Tạo `JWT_SECRET`: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+
+3. Bật database và chạy API:
+
+   ```bash
+   pnpm local:up                 # Postgres local (đã tạo bằng pnpm local:setup)
+   pnpm --filter api db:migrate
+   cd apps/api
+   npx dotenv -e .env.local -- npx next dev -p 3040
+   ```
+
+4. Mở http://localhost:3040/api/health, phải thấy `"storage":"cloudinary"` và `"ai":"openai"`.
+5. Build APK trỏ về API này (xem mục [APK Android](#apk-android) bên dưới) rồi cài như mục [Cài app Android](#cài-app-android):
+   - Emulator: `MOOMOO_API_URL=http://10.0.2.2:3040`.
+   - Điện thoại thật cùng Wi-Fi: `MOOMOO_API_URL=http://<IP LAN của laptop>:3040`. Xem IP bằng `ipconfig` (Windows) hoặc `ipconfig getifaddr en0` (macOS). Trên Windows, lần đầu chạy Node sẽ hỏi Firewall: cho phép mạng **Private**, nếu không điện thoại không gọi được API.
+6. Trong app, đăng ký tài khoản, tạo nhóm và plan, rồi tải ảnh menu hoặc chụp hóa đơn. Ảnh được lưu dạng private trong thư mục `CLOUDINARY_FOLDER` (Media Library, loại **raw**). App chỉ xem được ảnh qua API có kiểm tra quyền, không có link công khai.
+
+Muốn dùng database Supabase dùng chung thay cho Postgres local thì đặt `DATABASE_URL` và `DIRECT_URL` theo hướng dẫn trong `.env.example`. Đây là dữ liệu thật của cả nhóm, nên chạy migration bằng `npx dotenv -e .env.local -- pnpm run db:deploy` (trong `apps/api`), không dùng `db:migrate`.
+
 ### APK Android
 
 ```bash
 cd mobile
 ./gradlew :shared:testDebugUnitTest
 MOOMOO_API_URL=http://10.0.2.2:3040 ./gradlew :composeApp:assembleDebug --no-daemon
+adb -s emulator-5554 install -r composeApp/build/outputs/apk/debug/composeApp-debug.apk
 ```
+
+Trên Windows PowerShell thì đặt biến trước: `$env:MOOMOO_API_URL="http://10.0.2.2:3040"; .\gradlew.bat :composeApp:assembleDebug --no-daemon`.
 
 APK nằm ở `mobile/composeApp/build/outputs/apk/debug/`. `MOOMOO_API_URL` được gắn vào lúc build:
 
