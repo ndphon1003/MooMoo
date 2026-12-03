@@ -73,7 +73,7 @@ Cần máy Mac có Xcode. Phần Kotlin đã sẵn (`iosArm64`, `iosSimulatorArm
 ## CI và phát hành
 
 - Mỗi PR có thay đổi trong `mobile/`: chạy test `shared`, Android lint, build APK debug (tải về ở tab Actions → Artifacts).
-- Khi phát hành phiên bản (`v0.1.0`…): build APK release trỏ tới `MOOMOO_API_URL` (biến của repo, đặt bằng `WebUrl` mà `cdk deploy` in ra) và đính kèm vào trang Release để giám khảo tải về cài.
+- Khi phát hành phiên bản (`v0.1.0`…): build APK release trỏ tới `MOOMOO_API_URL` (biến của repo, đặt bằng địa chỉ `https://….onrender.com` của API trên Render) và đính kèm vào trang Release để giám khảo tải về cài.
 - APK demo được ký bằng debug key để cài trực tiếp được. Không dùng bản này để đưa lên Play Store.
 
 ## Quy ước khi code

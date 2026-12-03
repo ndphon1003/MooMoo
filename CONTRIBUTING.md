@@ -23,13 +23,13 @@ Nhãn `owner:...` cho biết ai phụ trách. Nhận một issue thì tự gán 
 
 ## Nhánh và PR
 
-1. Tạo nhánh từ `main` mới nhất, đặt tên theo phần việc: `backend/...`, `mobile/...`, `infra/...`, `docs/...`.
+1. Tạo nhánh từ `main` mới nhất, đặt tên theo phần việc: `backend/...`, `mobile/...`, `deploy/...`, `docs/...`.
 2. Commit nhỏ, mô tả rõ thay đổi.
 3. Trước khi mở PR, chạy:
-   - `pnpm check` nếu sửa TypeScript (`apps/`, `packages/`, `infra/`)
+   - `pnpm check` nếu sửa TypeScript (`apps/`, `packages/`)
    - `./gradlew :shared:testDebugUnitTest :composeApp:assembleDebug` trong `mobile/` nếu sửa app
 4. Mở PR vào `main`, ghi `Closes #<số issue>` trong mô tả để issue tự đóng khi merge.
-5. Cần CI xanh và ít nhất một người khác duyệt trước khi merge. Không push thẳng lên `main` hay `release`.
+5. Cần CI xanh và ít nhất một người khác duyệt trước khi merge. Không push thẳng lên `main`.
 
 Đổi schema database: luôn commit file migration cùng thay đổi schema, để máy khác và AWS tạo được đúng bảng.
 
@@ -60,10 +60,7 @@ Một feature không import file bên trong feature khác (ESLint chặn bên AP
 
 ## Phát hành
 
-1. Trên GitHub: **Releases → Draft a new release**, tạo tag mới dạng `v0.1.0` từ `main`.
-2. Bấm **Publish release** (không chọn pre-release).
-3. Workflow `Release` chạy lại mọi kiểm tra, rồi deploy API lên AWS và đính kèm APK vào trang Release.
+- API: Render tự deploy mỗi khi `main` có commit sửa API (xem [Deploy API lên Render](README.md#deploy-api-lên-render)). Không cần bước thủ công.
+- APK: trên GitHub, **Releases → Draft a new release**, tạo tag mới dạng `v0.1.0` từ `main` rồi bấm **Publish release**. Workflow `Release` chạy lại mọi kiểm tra và đính kèm APK release trỏ tới `MOOMOO_API_URL`.
 
-Sau **03/12 23:59:59** (giờ Việt Nam) workflow tự từ chối phát hành, đúng luật cuộc thi. Chỉ đặt biến repo `ALLOW_AFTER_FREEZE=true` khi BTC cho phép.
-
-Chi tiết hạ tầng và cách deploy lần đầu ở [infra/README.md](infra/README.md).
+Sau **03/12 23:59:59** (giờ Việt Nam) không được sửa app đang chạy, đúng luật cuộc thi: tắt Auto-Deploy của service trên Render, trừ khi BTC cho phép.

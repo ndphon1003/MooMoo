@@ -14,9 +14,12 @@ export const MAX_MEMBERS = MAX_INITIAL_MEMBERS + 1;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** The link people share. It opens a small page on the API that hands over to the app. */
+/**
+ * The link people share. It opens a small page on the API that hands over to the app.
+ * Base: PUBLIC_APP_URL, else the https address Render gives the service, else the request origin.
+ */
 export function inviteUrl(origin: string, code: string) {
-  const base = (process.env.PUBLIC_APP_URL || origin).replace(/\/+$/, '');
+  const base = (process.env.PUBLIC_APP_URL || process.env.RENDER_EXTERNAL_URL || origin).replace(/\/+$/, '');
   return `${base}/join/${formatCode(code)}`;
 }
 

@@ -11,8 +11,8 @@
 
 generator client {
   provider      = "prisma-client-js"
-  // "native" for your machine and CI, rhel-openssl-3.0.x for Amplify (Amazon Linux 2023).
-  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+  // "native" is the machine running `prisma generate`: your laptop, CI, or Render's build (Ubuntu).
+  binaryTargets = ["native"]
 }
 
 datasource db {

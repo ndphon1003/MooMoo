@@ -60,7 +60,7 @@ jobs:
       - name: Formatting diagnostics
         if: failure() && steps.formatting.outcome == 'failure'
         run: |
-          pnpm exec prettier --write apps/api/src/features/bills apps/api/src/features/groups apps/api/src/features/orders/service.ts apps/api/src/features/menus/service.ts apps/api/src/features/users apps/api/src/lib/purchase-coverage.ts infra/lib/moomoo-stack.ts apps/api/app/api/plans apps/api/src/lib/storage.ts apps/api/prisma/tests/bills.integration.test.ts
+          pnpm exec prettier --write apps/api/src/features/bills apps/api/src/features/groups apps/api/src/features/orders/service.ts apps/api/src/features/menus/service.ts apps/api/src/features/users apps/api/src/lib/purchase-coverage.ts apps/api/app/api/plans apps/api/src/lib/storage.ts apps/api/prisma/tests/bills.integration.test.ts
           git diff -- apps/api/src apps/api/prisma/tests/bills.integration.test.ts
       - name: Typecheck
         run: pnpm typecheck
@@ -80,5 +80,3 @@ jobs:
           pnpm exec vitest run apps/api/prisma/tests/users.integration.test.ts
       - name: Build API
         run: pnpm --filter api build
-      - name: Synthesize AWS stack
-        run: pnpm --filter infra synth -q -c alertEmail=ci@example.com

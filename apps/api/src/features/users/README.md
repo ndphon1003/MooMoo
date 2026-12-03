@@ -99,6 +99,6 @@ known Prisma error codes and fixed reasons. No raw exception, stack, cause, requ
 body, query arguments, password, hash or token is logged. Do not enable Prisma query
 logging or verbose debug tracing. Configure proxies and monitoring to redact
 Authorization and X-Demo-Reset-Token. Reset credentials are intentionally not
-forwarded by the current public Amplify configuration.
+enabled on the public Render service (`DEMO_RESET_ENABLED=false`).
 
 See [integration test instructions](../../../prisma/tests/USER-MANAGEMENT.md).
