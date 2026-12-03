@@ -26,16 +26,20 @@ Giao diện app bằng tiếng Việt. Tiền luôn là số nguyên VND (`BIGIN
 
 ## Cài app Android
 
-Bản cài sẵn nằm ở GitHub Release [v1.0.0](https://github.com/ndphon1003/MooMoo/releases/tag/v1.0.0): file **MooMoo-v1.0.0.apk** (khoảng 10 MB). APK này trỏ tới API đã deploy ở `https://moomoo-api.onrender.com`, nên chỉ cần cài là dùng được, không phải chạy server. Đăng nhập bằng số điện thoại + mật khẩu; chưa có tài khoản thì bấm "Đăng ký".
+**Tải APK:** [MooMoo-v1.0.0.apk trên Google Drive](https://drive.google.com/file/d/1NXWU8ZncgqmIS9CtlyzO-mKpezrE4KCn/view?usp=drive_link) (khoảng 10 MB, mở được không cần đăng nhập). Cùng file đó cũng nằm ở GitHub Release [v1.0.0](https://github.com/ndphon1003/MooMoo/releases/tag/v1.0.0), SHA-256 `dc15e056c2470e64e3b9cd163923a8f2a5108aac9791f16030a9f014eef7be5d`.
 
-Repo đang để private, nên trang Release chỉ mở được khi đã đăng nhập GitHub bằng tài khoản có quyền vào repo (nếu không sẽ thấy trang 404). Người ngoài nhóm, ví dụ giám khảo, thì nhận thẳng file APK qua Google Drive, Zalo hoặc cáp USB.
+APK này trỏ tới API đã deploy ở `https://moomoo-api.onrender.com`, nên chỉ cần cài là dùng được, không phải chạy server. Đăng nhập bằng số điện thoại + mật khẩu; chưa có tài khoản thì bấm "Chưa có tài khoản? Đăng ký".
+
+**Quyền truy cập:** repo `ndphon1003/MooMoo` đang để private. Trang Release và source code chỉ mở được bằng tài khoản GitHub đã được thêm vào repo (nếu không sẽ thấy trang 404). Ban tổ chức và giám khảo cần được nhóm mời làm collaborator (quyền Read) để xem code; APK thì tải từ link Google Drive ở trên.
+
+Tài khoản mới đăng ký có ví MoMo mô phỏng 0 ₫, nên trên bản này chưa thử được bước chuyển tiền; luồng thanh toán đầy đủ thử bằng [database demo](#database-demo-và-tài-khoản-có-sẵn-số-dư).
 
 Server dùng gói miễn phí của Render, ngủ sau 15 phút không ai dùng. Nếu lần mở đầu báo lỗi kết nối, mở https://moomoo-api.onrender.com/api/health trên trình duyệt, chờ khoảng 1 phút đến khi thấy `"ok":true` rồi thử lại trong app.
 
 ### Cài trên emulator Android
 
 1. Mở Android Studio → **Device Manager** → tạo một thiết bị ảo (ví dụ Pixel, Android 14 hoặc 15) rồi bấm ▶ để bật.
-2. Tải `MooMoo-v1.0.0.apk` từ trang Release về máy tính.
+2. Tải `MooMoo-v1.0.0.apk` từ link Google Drive ở trên (hoặc trang Release) về máy tính.
 3. Cài bằng một trong hai cách:
    - Kéo thả file `.apk` vào cửa sổ emulator.
    - Hoặc dùng `adb` (có sẵn trong Android SDK, thư mục `platform-tools`):
@@ -53,7 +57,7 @@ Nếu `adb install` báo `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, emulator đang c�
 
 Cách 1, tải thẳng trên điện thoại:
 
-1. Mở trang [Release v1.0.0](https://github.com/ndphon1003/MooMoo/releases/tag/v1.0.0) bằng Chrome trên điện thoại (đăng nhập GitHub trước), mục **Assets**, bấm `MooMoo-v1.0.0.apk` để tải. Hoặc mở file APK được gửi qua Drive hay Zalo.
+1. Mở [link Google Drive](https://drive.google.com/file/d/1NXWU8ZncgqmIS9CtlyzO-mKpezrE4KCn/view?usp=drive_link) bằng Chrome trên điện thoại, bấm nút tải xuống (⤓). Thành viên có quyền vào repo cũng có thể tải ở trang Release, mục **Assets**.
 2. Mở file vừa tải: bấm vào thông báo tải xuống, hoặc mở app **Files** → **Tệp đã tải xuống** rồi chạm `MooMoo-v1.0.0.apk`.
 3. Lần đầu, Android chặn với thông báo "Để bảo mật, điện thoại của bạn hiện không được phép cài đặt các ứng dụng không xác định từ nguồn này". Bấm **Cài đặt** trên hộp thoại đó.
 4. Bật **Cho phép từ nguồn này**, rồi bấm mũi tên quay lại.
@@ -126,20 +130,20 @@ Cần: Node 22, Docker, pnpm (`corepack enable`), và để build app thì cần
 
 ### API
 
+Mọi hướng dẫn bên dưới dùng **cổng 3000** cho API.
+
 ```bash
+git clone https://github.com/ndphon1003/MooMoo.git && cd MooMoo
 pnpm local:setup              # cài thư viện, chép .env.example thành apps/api/.env.local, bật Postgres
+# Bắt buộc: tạo JWT_SECRET ngẫu nhiên trong apps/api/.env.local (thiếu thì không đăng ký/đăng nhập được)
+node -e "const fs=require('fs'),f='apps/api/.env.local';fs.writeFileSync(f,fs.readFileSync(f,'utf8').replace(/^JWT_SECRET=.*$/m,'JWT_SECRET='+require('crypto').randomBytes(32).toString('hex')))"
 pnpm --filter api db:migrate  # chạy migration lên Postgres local
 pnpm dev                      # API ở http://localhost:3000
 ```
 
-Mở http://localhost:3000/api/health để kiểm tra trạng thái database, driver lưu ảnh và nhà cung cấp AI.
+`JWT_SECRET` phải dài ít nhất 32 byte. Nếu để trống, API vẫn chạy và `/api/health` vẫn báo `ok`, nhưng đăng ký và đăng nhập trả lỗi `503 auth_unavailable`. Lệnh `node -e` ở trên chạy được cả trong bash lẫn PowerShell; cũng có thể tự mở `apps/api/.env.local` và dán một chuỗi ngẫu nhiên 64 ký tự hex vào dòng `JWT_SECRET=`.
 
-Chạy ở cổng khác, ví dụ cổng mà APK đang trỏ tới:
-
-```bash
-cd apps/api
-npx dotenv -e .env.local -- npx next dev -p 3040
-```
+Mở http://localhost:3000/api/health để kiểm tra trạng thái database, driver lưu ảnh và nhà cung cấp AI. Với `.env.example` mặc định, ảnh lưu trên máy (`local`) và AI trả lời mẫu (`mock`), không cần key nào. Muốn chạy với ảnh và AI thật, xem [Chạy với ảnh thật trên Cloudinary](#chạy-với-ảnh-thật-trên-cloudinary-không-dùng-mock).
 
 | Lệnh                                | Việc                                            |
 | ----------------------------------- | ----------------------------------------------- |
@@ -179,25 +183,23 @@ Mặc định `.env.example` dùng `STORAGE_DRIVER=local` (ảnh nằm trong `ap
    AI_PROVIDER=openai                  # hoặc bedrock; giữ mock nếu chỉ muốn thử lưu ảnh
    OPENAI_API_KEY=<key của bạn>
    OPENAI_MODEL=gpt-4.1
-   JWT_SECRET=<chuỗi ngẫu nhiên, tạo bằng lệnh bên dưới>
    DEMO_MODE=false
    ```
 
-   Tạo `JWT_SECRET`: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+   `JWT_SECRET` giữ nguyên giá trị đã tạo ở mục [API](#api).
 
 3. Bật database và chạy API:
 
    ```bash
    pnpm local:up                 # Postgres local (đã tạo bằng pnpm local:setup)
    pnpm --filter api db:migrate
-   cd apps/api
-   npx dotenv -e .env.local -- npx next dev -p 3040
+   pnpm dev                      # API ở http://localhost:3000
    ```
 
-4. Mở http://localhost:3040/api/health, phải thấy `"storage":"cloudinary"` và `"ai":"openai"`.
+4. Mở http://localhost:3000/api/health, phải thấy `"storage":"cloudinary"` và `"ai":"openai"`.
 5. Build APK trỏ về API này (xem mục [APK Android](#apk-android) bên dưới) rồi cài như mục [Cài app Android](#cài-app-android):
-   - Emulator: `MOOMOO_API_URL=http://10.0.2.2:3040`.
-   - Điện thoại thật cùng Wi-Fi: `MOOMOO_API_URL=http://<IP LAN của laptop>:3040`. Xem IP bằng `ipconfig` (Windows) hoặc `ipconfig getifaddr en0` (macOS). Trên Windows, lần đầu chạy Node sẽ hỏi Firewall: cho phép mạng **Private**, nếu không điện thoại không gọi được API.
+   - Emulator: `MOOMOO_API_URL=http://10.0.2.2:3000`.
+   - Điện thoại thật cùng Wi-Fi: `MOOMOO_API_URL=http://<IP LAN của laptop>:3000`. Xem IP bằng `ipconfig` (Windows) hoặc `ipconfig getifaddr en0` (macOS). Trên Windows, lần đầu chạy Node sẽ hỏi Firewall: cho phép mạng **Private**, nếu không điện thoại không gọi được API.
 6. Trong app, đăng ký tài khoản, tạo nhóm và plan, rồi tải ảnh menu hoặc chụp hóa đơn. Ảnh được lưu dạng private trong thư mục `CLOUDINARY_FOLDER` (Media Library, loại **raw**). App chỉ xem được ảnh qua API có kiểm tra quyền, không có link công khai.
 
 | Tải ảnh menu trong plan ("Thêm menu → Chụp hoặc chọn ảnh menu") | AI đọc ảnh thành danh sách món                           | Hóa đơn sau khi AI đọc, chờ chốt                     |
@@ -206,16 +208,55 @@ Mặc định `.env.example` dùng `STORAGE_DRIVER=local` (ảnh nằm trong `ap
 
 Muốn dùng database Supabase dùng chung thay cho Postgres local thì đặt `DATABASE_URL` và `DIRECT_URL` theo hướng dẫn trong `.env.example`. Đây là dữ liệu thật của cả nhóm, nên chạy migration bằng `npx dotenv -e .env.local -- pnpm run db:deploy` (trong `apps/api`), không dùng `db:migrate`.
 
+### Database demo và tài khoản có sẵn số dư
+
+Tài khoản mới đăng ký có ví MoMo mô phỏng với số dư 0 ₫, và chưa có chức năng nạp tiền, nên không chuyển tiền được. Để thử trọn luồng thanh toán, tạo một database demo riêng rồi seed sẵn 4 tài khoản (Phôn, Vũ, Thảo, Giám khảo), mỗi ví **500.000 ₫**, kèm nhóm "Demo Sasin" có sẵn menu và plan.
+
+Lệnh seed chỉ chạy trên database có tên dạng `moomoo_demo` hoặc `moomoo_demo_<hậu tố>`, và kiểm tra lại tên này trước khi ghi, nên không thể seed nhầm vào database `moomoo` hay Supabase.
+
+1. Tạo database `moomoo_demo` trong Postgres local (đã bật bằng `pnpm local:setup`):
+
+   ```bash
+   docker compose exec db createdb -U moomoo moomoo_demo
+   ```
+
+2. Sửa `apps/api/.env.local`:
+
+   ```bash
+   DATABASE_URL=postgresql://moomoo:moomoo@localhost:5432/moomoo_demo
+   DIRECT_URL=postgresql://moomoo:moomoo@localhost:5432/moomoo_demo
+   DEMO_MODE=true
+   DEMO_DATABASE_NAME=moomoo_demo
+   DEMO_PASSWORD=<mật khẩu chung cho 4 tài khoản demo, 12–128 ký tự>
+   ```
+
+3. Chạy migration, seed và API:
+
+   ```bash
+   pnpm --filter api db:migrate
+   pnpm --filter api db:seed:demo   # chạy lại nhiều lần vẫn an toàn
+   pnpm dev
+   ```
+
+4. Build APK demo trỏ về API này, gắn sẵn mật khẩu demo để đăng nhập một chạm (xem [APK Android](#apk-android)):
+
+   ```bash
+   cd mobile
+   MOOMOO_API_URL=http://10.0.2.2:3000 MOOMOO_DEMO_PASSWORD=<DEMO_PASSWORD ở trên> ./gradlew :composeApp:assembleDebug --no-daemon
+   ```
+
+   Mở app sẽ thấy màn chọn 4 tài khoản demo thay cho màn đăng nhập. Muốn quay về database thường thì trả `DATABASE_URL`, `DIRECT_URL` về `.../moomoo` và đặt `DEMO_MODE=false`.
+
 ### APK Android
 
 ```bash
 cd mobile
 ./gradlew :shared:testDebugUnitTest
-MOOMOO_API_URL=http://10.0.2.2:3040 ./gradlew :composeApp:assembleDebug --no-daemon
+MOOMOO_API_URL=http://10.0.2.2:3000 ./gradlew :composeApp:assembleDebug --no-daemon
 adb -s emulator-5554 install -r composeApp/build/outputs/apk/debug/composeApp-debug.apk
 ```
 
-Trên Windows PowerShell thì đặt biến trước: `$env:MOOMOO_API_URL="http://10.0.2.2:3040"; .\gradlew.bat :composeApp:assembleDebug --no-daemon`.
+Trên Windows PowerShell thì đặt biến trước: `$env:MOOMOO_API_URL="http://10.0.2.2:3000"; .\gradlew.bat :composeApp:assembleDebug --no-daemon`.
 
 APK nằm ở `mobile/composeApp/build/outputs/apk/debug/`. `MOOMOO_API_URL` được gắn vào lúc build:
 
@@ -228,6 +269,47 @@ APK nằm ở `mobile/composeApp/build/outputs/apk/debug/`. `MOOMOO_API_URL` đ�
 ## CI và phát hành
 
 Mỗi PR chạy lint, format, typecheck, test, build API, kiểm tra migration khớp schema và `cdk synth`; PR sửa `mobile/` còn chạy test Kotlin, Android lint và build APK debug. Chỉ khi phát hành một GitHub Release (ví dụ `v1.0.0`) thì API mới được deploy lên AWS và APK release được đính kèm. Xem [infra/README.md](infra/README.md).
+
+## Tài sản và dữ liệu có sẵn
+
+Nhóm không dùng ảnh stock, bộ icon, font hay tài nguyên thiết kế trả phí nào.
+
+| Tài sản                                                                                                   | Nguồn                                                                                                                                                              |
+| --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Ảnh menu và hóa đơn Highlands Coffee (`docs/evidence/`, dữ liệu test trong `orders/highlands-fixture.ts`) | Thành viên nhóm tự chụp tại quán, chỉ dùng để kiểm thử AI đọc ảnh. Tên và nhãn hiệu Highlands Coffee thuộc chủ sở hữu, nhóm không có liên kết với thương hiệu này. |
+| Menu mẫu "Mì cay Sasin" trong seed demo (`users/demo-fixture.ts`)                                         | Nhóm tự gõ để làm dữ liệu demo. Tên món và giá chỉ để minh họa, không lấy từ menu chính thức của quán.                                                             |
+| Chat mẫu đánh giá AI (`apps/api/fixtures/ai/orders.json`)                                                 | Do AI (Claude) viết theo kiểu chat nhóm, không thu thập từ người thật. Giá chỉ để minh họa.                                                                        |
+| 23 màn thiết kế (`docs/screens/`)                                                                         | Nhóm tự thiết kế (POC v4, 24/11/2026) trong tài liệu đặc tả.                                                                                                       |
+| Ảnh chụp màn hình (`docs/evidence/`, `docs/readme/`, `mobile/screenshots/`)                               | Chụp từ app MooMoo trên emulator trong các lần kiểm thử.                                                                                                           |
+| Icon, font, logo                                                                                          | Icon trong app vẽ bằng Compose, font là font hệ thống Android (Roboto), icon launcher là icon mặc định của Android.                                                |
+| Ví và giao dịch MoMo                                                                                      | Mô phỏng hoàn toàn (`provider: MOCK`), không gọi API hay dùng tài sản thương hiệu của MoMo.                                                                        |
+
+## Thư viện mã nguồn mở
+
+Tất cả là thư viện mã nguồn mở, dùng đúng giấy phép gốc; danh sách đầy đủ có phiên bản nằm trong `package.json`, `apps/api/package.json`, `pnpm-lock.yaml` và `mobile/gradle/libs.versions.toml`.
+
+| Phần           | Thư viện                                                                                                                                                                                                                                                                                                                                                                                                           | Giấy phép          |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------ |
+| API            | [Next.js](https://github.com/vercel/next.js), [React](https://github.com/facebook/react), [Zod](https://github.com/colinhacks/zod), [node-postgres (`pg`)](https://github.com/brianc/node-postgres)                                                                                                                                                                                                                | MIT                |
+| API            | [Prisma](https://github.com/prisma/prisma) (`prisma`, `@prisma/client`), [AWS SDK for JavaScript v3](https://github.com/aws/aws-sdk-js-v3) (Bedrock Runtime, S3)                                                                                                                                                                                                                                                   | Apache-2.0         |
+| Công cụ dev    | [TypeScript](https://github.com/microsoft/TypeScript)                                                                                                                                                                                                                                                                                                                                                              | Apache-2.0         |
+| Công cụ dev    | [Vitest](https://github.com/vitest-dev/vitest), [ESLint](https://github.com/eslint/eslint), [typescript-eslint](https://github.com/typescript-eslint/typescript-eslint), [Prettier](https://github.com/prettier/prettier), [tsx](https://github.com/privatenumber/tsx), [dotenv-cli](https://github.com/entropitor/dotenv-cli)                                                                                     | MIT                |
+| Mobile         | [Kotlin](https://github.com/JetBrains/kotlin), [Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform) (Material 3, Navigation, Lifecycle), [kotlinx.coroutines / serialization / datetime](https://github.com/Kotlin), [Ktor client](https://github.com/ktor/ktor), [AndroidX Activity](https://developer.android.com/jetpack/androidx), [Turbine](https://github.com/cashapp/turbine) (test) | Apache-2.0         |
+| Database local | [PostgreSQL 16](https://www.postgresql.org/) (image Docker `postgres:16-alpine`)                                                                                                                                                                                                                                                                                                                                   | PostgreSQL License |
+
+Dịch vụ bên thứ ba (không phải thư viện, dùng theo điều khoản của từng nhà cung cấp): Supabase (Postgres), Render (chạy API), Cloudinary (lưu ảnh), OpenAI API và Amazon Bedrock (AI).
+
+## Công cụ AI
+
+**AI tích hợp trong sản phẩm** (người dùng gặp khi dùng app):
+
+- **OpenAI** (Responses API, model `gpt-4.1` trên bản đã deploy, `gpt-4.1-mini` mặc định khi chạy local) và **Amazon Bedrock** (`amazon.nova-2-lite`, tùy chọn): đọc ảnh menu, lên đơn từ chat của plan, đọc ảnh hóa đơn và đề xuất ghép dòng bill với đơn.
+- AI chỉ đề xuất. Server kiểm tra mọi kết quả bằng Zod và tự tính toàn bộ số tiền (chia bill, giảm giá, công nợ); AI không quyết định ai trả bao nhiêu. AI chỉ được đọc chat của plan sau khi nhóm cho phép.
+
+**AI hỗ trợ quá trình phát triển** (không chạy trong sản phẩm):
+
+- **Claude Code** (Anthropic) và **OpenAI Codex**: hỗ trợ viết code, test, tài liệu và review trong quá trình làm. Các commit có AI tham gia ghi `Co-Authored-By: Claude`; nhánh do Codex tạo có tiền tố `codex/`.
+- Chat mẫu dùng để đo độ chính xác AI (`apps/api/fixtures/ai/orders.json`) do Claude viết.
 
 ## Thành viên
 
