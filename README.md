@@ -49,20 +49,20 @@ Server dùng gói miễn phí của Render, ngủ sau 15 phút không ai dùng. 
      adb -s emulator-5554 install -r MooMoo-v1.0.0.apk
      ```
 
-4. Mở app **MooMoo** trong danh sách ứng dụng của emulator.
+4. Mở app **MooMoo** trong danh sách ứng dụng của emulator, rồi làm tiếp như mục [Sau khi cài](#sau-khi-cài-emulator-và-điện-thoại-như-nhau).
 
 Nếu `adb install` báo `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, emulator đang có một bản MooMoo ký bằng key khác. Gỡ bản cũ rồi cài lại: `adb -s emulator-5554 uninstall app.moomoo` (lệnh này xóa phiên đăng nhập đang lưu trong app).
 
 ### Cài trên điện thoại Android thật
 
-Cách 1, tải thẳng trên điện thoại:
+#### Cách 1: tải thẳng trên điện thoại
 
 1. Mở [link Google Drive](https://drive.google.com/file/d/1NXWU8ZncgqmIS9CtlyzO-mKpezrE4KCn/view?usp=drive_link) bằng Chrome trên điện thoại, bấm nút tải xuống (⤓). Thành viên có quyền vào repo cũng có thể tải ở trang Release, mục **Assets**.
 2. Mở file vừa tải: bấm vào thông báo tải xuống, hoặc mở app **Files** → **Tệp đã tải xuống** rồi chạm `MooMoo-v1.0.0.apk`.
 3. Lần đầu, Android chặn với thông báo "Để bảo mật, điện thoại của bạn hiện không được phép cài đặt các ứng dụng không xác định từ nguồn này". Bấm **Cài đặt** trên hộp thoại đó.
 4. Bật **Cho phép từ nguồn này**, rồi bấm mũi tên quay lại.
 5. Hộp thoại "Bạn có muốn cài đặt ứng dụng này không?" hiện ra, bấm **Cài đặt**. Nếu không thấy, chạm lại file APK một lần nữa.
-6. Khi thấy "Ứng dụng đã được cài đặt", bấm **Mở**.
+6. Khi thấy "Ứng dụng đã được cài đặt", bấm **Mở**, rồi làm tiếp như mục [Sau khi cài](#sau-khi-cài-emulator-và-điện-thoại-như-nhau).
 7. Nếu Play Protect cảnh báo ứng dụng lạ, chọn **Chi tiết khác → Vẫn cài đặt**. APK được ký bằng debug key nên Play Protect không nhận ra nhà phát triển.
 
 | Bước 2: chạm file APK                                        | Bước 3: Android chặn nguồn lạ                                 | Bước 4: Cho phép từ nguồn này                                  |
@@ -73,7 +73,9 @@ Cách 1, tải thẳng trên điện thoại:
 
 Ảnh chụp trên Android 15 tiếng Việt (emulator, file mở từ Tệp đã tải xuống). Trên điện thoại thật, nguồn ở bước 3–4 là **Chrome** hoặc **Files** thay vì "Trình quản lý Tải xuống", và tên mục có thể khác một chút theo hãng.
 
-Cách 2, cài qua cáp USB từ máy tính:
+#### Cách 2: cài qua cáp USB từ máy tính
+
+Cách này chỉ dành cho điện thoại thật. Với emulator thì dùng lệnh `adb` ở mục [Cài trên emulator Android](#cài-trên-emulator-android), không cần bật gỡ lỗi USB.
 
 1. Trên điện thoại: **Cài đặt → Thông tin điện thoại**, chạm **Số hiệu bản tạo** 7 lần để bật **Tùy chọn nhà phát triển**, rồi bật **Gỡ lỗi USB** trong đó.
 2. Cắm cáp, chọn **Cho phép** trên hộp thoại gỡ lỗi USB của điện thoại.
@@ -86,9 +88,9 @@ Cách 2, cài qua cáp USB từ máy tính:
 
 Tên các mục cài đặt có thể khác một chút giữa các hãng (Samsung, Xiaomi, Oppo…). Nếu máy đã có bản MooMoo ký bằng key khác, gỡ bản cũ trước.
 
-### Sau khi cài
+### Sau khi cài (emulator và điện thoại như nhau)
 
-Lần đầu mở app, bấm "Chưa có tài khoản? Đăng ký" để tạo tài khoản (mật khẩu từ 12 đến 128 ký tự), các lần sau đăng nhập bằng số điện thoại + mật khẩu. Vào được trang chủ là app đã nói chuyện được với server.
+Phần này dùng chung cho cả emulator lẫn điện thoại thật: app giống hệt nhau. Lần đầu mở app, bấm "Chưa có tài khoản? Đăng ký" để tạo tài khoản (mật khẩu từ 12 đến 128 ký tự), các lần sau đăng nhập bằng số điện thoại + mật khẩu. Vào được trang chủ là app đã nói chuyện được với server.
 
 | 1. Đăng nhập                                           | 2. Đăng ký                                           | 3. Trang chủ                                           |
 | ------------------------------------------------------ | ---------------------------------------------------- | ------------------------------------------------------ |
