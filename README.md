@@ -1,6 +1,6 @@
 # MooMoo
 
-**Trợ lý AI đặt món theo nhóm và chia bill.** MooMoo là bài dự thi MoMo Techday 2027 (đề "Chia Bill Nhóm").
+**Trợ lý AI đặt món theo nhóm và chia bill.** MooMoo là bài dự thi MoMo TechDay 2026 (đề "Chia Bill Nhóm").
 
 Cả nhóm mở một plan, thêm menu của quán và nhắn trong chat xem mỗi người muốn gì. AI đọc ảnh menu và chat rồi gom thành một đơn chung. Mua xong, người mua chụp hóa đơn: AI đọc bill, ghép từng dòng với đơn và báo chỗ nào không khớp. Sau đó server chia số tiền thực trả (đã tính giảm giá, voucher và phí), bù trừ công nợ trong nhóm, và mọi người trả nhau qua ví MoMo.
 
