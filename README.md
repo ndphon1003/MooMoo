@@ -28,6 +28,8 @@ Giao diện app bằng tiếng Việt. Tiền luôn là số nguyên VND (`BIGIN
 
 Bản cài sẵn nằm ở GitHub Release [v1.0.0](https://github.com/ndphon1003/MooMoo/releases/tag/v1.0.0): file **MooMoo-v1.0.0.apk** (khoảng 10 MB). APK này trỏ tới API đã deploy ở `https://moomoo-api.onrender.com`, nên chỉ cần cài là dùng được, không phải chạy server. Đăng nhập bằng số điện thoại + mật khẩu; chưa có tài khoản thì bấm "Đăng ký".
 
+Repo đang để private, nên trang Release chỉ mở được khi đã đăng nhập GitHub bằng tài khoản có quyền vào repo (nếu không sẽ thấy trang 404). Người ngoài nhóm, ví dụ giám khảo, thì nhận thẳng file APK qua Google Drive, Zalo hoặc cáp USB.
+
 Server dùng gói miễn phí của Render, ngủ sau 15 phút không ai dùng. Nếu lần mở đầu báo lỗi kết nối, mở https://moomoo-api.onrender.com/api/health trên trình duyệt, chờ khoảng 1 phút đến khi thấy `"ok":true` rồi thử lại trong app.
 
 ### Cài trên emulator Android
@@ -51,7 +53,7 @@ Nếu `adb install` báo `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, emulator đang c�
 
 Cách 1, tải thẳng trên điện thoại:
 
-1. Mở trang [Release v1.0.0](https://github.com/ndphon1003/MooMoo/releases/tag/v1.0.0) bằng Chrome trên điện thoại, mục **Assets**, bấm `MooMoo-v1.0.0.apk` để tải.
+1. Mở trang [Release v1.0.0](https://github.com/ndphon1003/MooMoo/releases/tag/v1.0.0) bằng Chrome trên điện thoại (đăng nhập GitHub trước), mục **Assets**, bấm `MooMoo-v1.0.0.apk` để tải. Hoặc mở file APK được gửi qua Drive hay Zalo.
 2. Mở file vừa tải (thông báo tải xuống hoặc app **Files**). Khi Android hỏi, cho phép Chrome (hoặc Files) **cài ứng dụng không rõ nguồn gốc**, rồi bấm **Cài đặt**.
 3. Nếu Play Protect cảnh báo ứng dụng lạ, chọn **Chi tiết khác → Vẫn cài đặt**. APK được ký bằng debug key nên Play Protect không nhận ra nhà phát triển.
 
@@ -67,6 +69,14 @@ Cách 2, cài qua cáp USB từ máy tính:
    ```
 
 Tên các mục cài đặt có thể khác một chút giữa các hãng (Samsung, Xiaomi, Oppo…). Nếu máy đã có bản MooMoo ký bằng key khác, gỡ bản cũ trước.
+
+### Sau khi cài
+
+Lần đầu mở app, bấm "Đăng ký" để tạo tài khoản (mật khẩu từ 12 đến 128 ký tự), các lần sau đăng nhập bằng số điện thoại + mật khẩu. Vào được trang chủ là app đã nói chuyện được với server.
+
+| 1. Đăng ký                                           | 2. Đăng nhập                                           | 3. Trang chủ                                           |
+| ---------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------ |
+| <img src="docs/readme/01-dang-ky.jpg" width="220" /> | <img src="docs/readme/02-dang-nhap.jpg" width="220" /> | <img src="docs/readme/03-trang-chu.jpg" width="220" /> |
 
 ## Kiến trúc
 
@@ -177,6 +187,10 @@ Mặc định `.env.example` dùng `STORAGE_DRIVER=local` (ảnh nằm trong `ap
    - Emulator: `MOOMOO_API_URL=http://10.0.2.2:3040`.
    - Điện thoại thật cùng Wi-Fi: `MOOMOO_API_URL=http://<IP LAN của laptop>:3040`. Xem IP bằng `ipconfig` (Windows) hoặc `ipconfig getifaddr en0` (macOS). Trên Windows, lần đầu chạy Node sẽ hỏi Firewall: cho phép mạng **Private**, nếu không điện thoại không gọi được API.
 6. Trong app, đăng ký tài khoản, tạo nhóm và plan, rồi tải ảnh menu hoặc chụp hóa đơn. Ảnh được lưu dạng private trong thư mục `CLOUDINARY_FOLDER` (Media Library, loại **raw**). App chỉ xem được ảnh qua API có kiểm tra quyền, không có link công khai.
+
+| Tải ảnh menu trong plan ("Thêm menu → Chụp hoặc chọn ảnh menu") | AI đọc ảnh thành danh sách món                           | Hóa đơn sau khi AI đọc, chờ chốt                     |
+| --------------------------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------- |
+| <img src="docs/readme/04-them-anh-menu.jpg" width="220" />      | <img src="docs/readme/05-menu-ai-doc.jpg" width="220" /> | <img src="docs/readme/06-hoa-don.jpg" width="220" /> |
 
 Muốn dùng database Supabase dùng chung thay cho Postgres local thì đặt `DATABASE_URL` và `DIRECT_URL` theo hướng dẫn trong `.env.example`. Đây là dữ liệu thật của cả nhóm, nên chạy migration bằng `npx dotenv -e .env.local -- pnpm run db:deploy` (trong `apps/api`), không dùng `db:migrate`.
 
