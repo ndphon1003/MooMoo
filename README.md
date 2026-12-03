@@ -54,8 +54,20 @@ Nếu `adb install` báo `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, emulator đang c�
 Cách 1, tải thẳng trên điện thoại:
 
 1. Mở trang [Release v1.0.0](https://github.com/ndphon1003/MooMoo/releases/tag/v1.0.0) bằng Chrome trên điện thoại (đăng nhập GitHub trước), mục **Assets**, bấm `MooMoo-v1.0.0.apk` để tải. Hoặc mở file APK được gửi qua Drive hay Zalo.
-2. Mở file vừa tải (thông báo tải xuống hoặc app **Files**). Khi Android hỏi, cho phép Chrome (hoặc Files) **cài ứng dụng không rõ nguồn gốc**, rồi bấm **Cài đặt**.
-3. Nếu Play Protect cảnh báo ứng dụng lạ, chọn **Chi tiết khác → Vẫn cài đặt**. APK được ký bằng debug key nên Play Protect không nhận ra nhà phát triển.
+2. Mở file vừa tải: bấm vào thông báo tải xuống, hoặc mở app **Files** → **Tệp đã tải xuống** rồi chạm `MooMoo-v1.0.0.apk`.
+3. Lần đầu, Android chặn với thông báo "Để bảo mật, điện thoại của bạn hiện không được phép cài đặt các ứng dụng không xác định từ nguồn này". Bấm **Cài đặt** trên hộp thoại đó.
+4. Bật **Cho phép từ nguồn này**, rồi bấm mũi tên quay lại.
+5. Hộp thoại "Bạn có muốn cài đặt ứng dụng này không?" hiện ra, bấm **Cài đặt**. Nếu không thấy, chạm lại file APK một lần nữa.
+6. Khi thấy "Ứng dụng đã được cài đặt", bấm **Mở**.
+7. Nếu Play Protect cảnh báo ứng dụng lạ, chọn **Chi tiết khác → Vẫn cài đặt**. APK được ký bằng debug key nên Play Protect không nhận ra nhà phát triển.
+
+| Bước 2: chạm file APK                                        | Bước 3: Android chặn nguồn lạ                                 | Bước 4: Cho phép từ nguồn này                                  |
+| ------------------------------------------------------------ | ------------------------------------------------------------- | -------------------------------------------------------------- |
+| <img src="docs/readme/cai-1-mo-file-apk.jpg" width="220" />  | <img src="docs/readme/cai-2-chan-nguon-la.jpg" width="220" /> | <img src="docs/readme/cai-3-cho-phep-nguon.jpg" width="220" /> |
+| **Bước 5: bấm Cài đặt**                                      | **Bước 6: đã cài, bấm Mở**                                    | **Màn hình đầu tiên của app**                                  |
+| <img src="docs/readme/cai-4-xac-nhan-cai.jpg" width="220" /> | <img src="docs/readme/cai-5-da-cai.jpg" width="220" />        | <img src="docs/readme/02-dang-nhap.jpg" width="220" />         |
+
+Ảnh chụp trên Android 15 tiếng Việt (emulator, file mở từ Tệp đã tải xuống). Trên điện thoại thật, nguồn ở bước 3–4 là **Chrome** hoặc **Files** thay vì "Trình quản lý Tải xuống", và tên mục có thể khác một chút theo hãng.
 
 Cách 2, cài qua cáp USB từ máy tính:
 
@@ -72,11 +84,11 @@ Tên các mục cài đặt có thể khác một chút giữa các hãng (Samsu
 
 ### Sau khi cài
 
-Lần đầu mở app, bấm "Đăng ký" để tạo tài khoản (mật khẩu từ 12 đến 128 ký tự), các lần sau đăng nhập bằng số điện thoại + mật khẩu. Vào được trang chủ là app đã nói chuyện được với server.
+Lần đầu mở app, bấm "Chưa có tài khoản? Đăng ký" để tạo tài khoản (mật khẩu từ 12 đến 128 ký tự), các lần sau đăng nhập bằng số điện thoại + mật khẩu. Vào được trang chủ là app đã nói chuyện được với server.
 
-| 1. Đăng ký                                           | 2. Đăng nhập                                           | 3. Trang chủ                                           |
-| ---------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------ |
-| <img src="docs/readme/01-dang-ky.jpg" width="220" /> | <img src="docs/readme/02-dang-nhap.jpg" width="220" /> | <img src="docs/readme/03-trang-chu.jpg" width="220" /> |
+| 1. Đăng nhập                                           | 2. Đăng ký                                           | 3. Trang chủ                                           |
+| ------------------------------------------------------ | ---------------------------------------------------- | ------------------------------------------------------ |
+| <img src="docs/readme/02-dang-nhap.jpg" width="220" /> | <img src="docs/readme/01-dang-ky.jpg" width="220" /> | <img src="docs/readme/03-trang-chu.jpg" width="220" /> |
 
 ## Kiến trúc
 
